@@ -13,7 +13,6 @@ import com.example.game.SeatConfig
 import com.example.game.ThreeSixesPenalty
 import com.example.game.WinCondition
 import com.google.firebase.Firebase
-import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -56,10 +55,23 @@ data class OnlineRoom(
   val members: List<OnlineMember> = emptyList(),
   val rules: LudoRules = LudoRules.classic(),
   val winnerUids: List<String> = emptyList(),
+  val standingsUids: List<String> = emptyList(),
+  val firstOpeningUid: String = "",
+  val firstHomeUid: String = "",
+  val dayKey: String = "",
+  val actionSummaryByUid: Map<String, OnlineActionSummary> = emptyMap(),
+  val tournamentId: String = "",
+  val tournamentMatchId: String = "",
   val seq: Int = 0,
 ) {
   val isQuickMatch: Boolean
-    get() = matchMode == "quick"
+    get() = matchMode == "random" || matchMode == "quick"
+
+  val isTournamentMatch: Boolean
+    get() = matchMode == "tournament"
+
+  val isCoinRankedMatch: Boolean
+    get() = isQuickMatch || isTournamentMatch
 
   fun buildMatchConfig(): MatchConfig {
     val targetCount = maxPlayers.coerceIn(maxOf(2, members.size), 4)
@@ -156,7 +168,7 @@ class OnlineMatchRepository(
         .limit(20)
         .snapshots()
         .map { snapshot ->
-          snapshot.documents.mapNotNull { parseRoom(it) }
+          snapshot.documents.mapNotNull(::parseRoomStatic)
             .filter { it.status == "waiting" && it.memberUids.size < it.maxPlayers }
         }
         .catch { error ->
@@ -178,7 +190,7 @@ class OnlineMatchRepository(
     val docRef = db.collection("online_rooms").document(roomId)
     emitAll(
       docRef.snapshots()
-        .map { snap -> if (snap.exists()) parseRoom(snap) else null }
+        .map { snap -> if (snap.exists()) parseRoomStatic(snap) else null }
         .catch { error ->
           val firestoreError = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
@@ -203,7 +215,7 @@ class OnlineMatchRepository(
         .whereArrayContains("memberUids", uid)
         .snapshots(com.google.firebase.firestore.MetadataChanges.EXCLUDE)
         .map { snapshot ->
-          snapshot.documents.mapNotNull { parseEvent(it) }
+          snapshot.documents.mapNotNull(::parseEvent)
             .sortedWith(compareBy<OnlineEvent> { it.seq }.thenBy { it.createdAtMs }.thenBy { it.id })
         }
         .catch { error ->
@@ -226,15 +238,26 @@ class OnlineMatchRepository(
     publicRoom: Boolean,
     config: MatchConfig,
     matchMode: String = "friends",
+    explicitRoomCode: String? = null,
+    tournamentId: String = "",
+    tournamentMatchId: String = "",
   ): Result<OnlineRoom> {
     var path = "online_rooms"
     return try {
       val uid = requireUserId()
       val safeName = playerName.trim().ifBlank { "Player 1" }.take(24)
       val safeAvatar = avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID)
-      val normalizedMode = if (matchMode == "quick") "quick" else "friends"
-      val effectivePublic = if (normalizedMode == "quick") true else publicRoom
-      val maxPlayers = config.playerCount.coerceIn(2, 4)
+      val normalizedMode = when (matchMode) {
+        "random", "quick" -> "random"
+        "tournament" -> "tournament"
+        else -> "friends"
+      }
+      val effectivePublic = when (normalizedMode) {
+        "random" -> true
+        "tournament" -> false
+        else -> publicRoom
+      }
+      val maxPlayers = if (normalizedMode == "tournament") 2 else config.playerCount.coerceIn(2, 4)
       val hostColor = config.seats.firstOrNull()?.color ?: PlayerColor.RED
       val normalizedRules = config.rules.copy(
         tokensPerPlayer = config.rules.tokensPerPlayer.coerceIn(1, 4),
@@ -242,13 +265,15 @@ class OnlineMatchRepository(
         teamMode = config.rules.teamMode && LudoRules.isTeamModeSupported(maxPlayers),
       )
 
-      var roomCode = generateRoomCode()
+      var roomCode = explicitRoomCode?.trim()?.uppercase()?.take(16) ?: generateRoomCode()
       var docRef = db.collection("online_rooms").document(roomCode)
-      repeat(3) {
-        val snap = docRef.get().await()
-        if (!snap.exists()) return@repeat
-        roomCode = generateRoomCode()
-        docRef = db.collection("online_rooms").document(roomCode)
+      if (explicitRoomCode == null) {
+        repeat(3) {
+          val snap = docRef.get().await()
+          if (!snap.exists()) return@repeat
+          roomCode = generateRoomCode()
+          docRef = db.collection("online_rooms").document(roomCode)
+        }
       }
       path = docRef.path
 
@@ -273,6 +298,13 @@ class OnlineMatchRepository(
         "members" to membersList,
         "rules" to encodeRules(normalizedRules),
         "winnerUids" to emptyList<String>(),
+        "standingsUids" to emptyList<String>(),
+        "firstOpeningUid" to "",
+        "firstHomeUid" to "",
+        "dayKey" to "",
+        "actionSummaryByUid" to emptyMap<String, Any>(),
+        "tournamentId" to tournamentId.take(32),
+        "tournamentMatchId" to tournamentMatchId.take(16),
         "seq" to 0,
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp(),
@@ -294,6 +326,13 @@ class OnlineMatchRepository(
           members = listOf(member),
           rules = normalizedRules,
           winnerUids = emptyList(),
+          standingsUids = emptyList(),
+          firstOpeningUid = "",
+          firstHomeUid = "",
+          dayKey = "",
+          actionSummaryByUid = emptyMap(),
+          tournamentId = tournamentId.take(32),
+          tournamentMatchId = tournamentMatchId.take(16),
           seq = 0,
         ),
       )
@@ -303,6 +342,30 @@ class OnlineMatchRepository(
       handleFirestoreError(e, OperationType.CREATE, path)
       Result.failure(e)
     }
+  }
+
+  suspend fun createTournamentDuelRoom(
+    roomCode: String,
+    playerName: String,
+    avatarId: Int,
+    tokensPerPlayer: Int,
+    tourneyId: String,
+    matchId: String,
+  ): Result<OnlineRoom> {
+    val config = MatchConfig(
+      playerCount = 2,
+      rules = LudoRules.classic().copy(tokensPerPlayer = tokensPerPlayer.coerceIn(1, 4)),
+    )
+    return createRoom(
+      playerName = playerName,
+      avatarId = avatarId,
+      publicRoom = false,
+      config = config,
+      matchMode = "tournament",
+      explicitRoomCode = roomCode,
+      tournamentId = tourneyId,
+      tournamentMatchId = matchId,
+    )
   }
 
   suspend fun joinRoom(
@@ -325,7 +388,7 @@ class OnlineMatchRepository(
         if (!snap.exists()) {
           throw IllegalStateException("Room $roomCode not found.")
         }
-        val room = parseRoom(snap)
+        val room = parseRoomStatic(snap)
           ?: throw IllegalStateException("Room $roomCode data is invalid.")
 
         if (uid in room.memberUids) {
@@ -369,7 +432,7 @@ class OnlineMatchRepository(
     }
   }
 
-  suspend fun quickMatch(
+  suspend fun randomMatch(
     playerName: String,
     avatarId: Int,
     fallbackConfig: MatchConfig,
@@ -378,14 +441,14 @@ class OnlineMatchRepository(
       val uid = requireUserId()
       val candidates = db.collection("online_rooms")
         .whereEqualTo("publicListing", true)
-        .limit(12)
+        .limit(16)
         .get()
         .await()
         .documents
-        .mapNotNull { parseRoom(it) }
+        .mapNotNull(::parseRoomStatic)
         .filter { room ->
           room.status == "waiting" &&
-            room.matchMode == "quick" &&
+            room.isQuickMatch &&
             room.hostUid != uid &&
             uid !in room.memberUids &&
             room.memberUids.size < room.maxPlayers
@@ -401,7 +464,7 @@ class OnlineMatchRepository(
         avatarId = avatarId,
         publicRoom = true,
         config = fallbackConfig,
-        matchMode = "quick",
+        matchMode = "random",
       )
     } catch (e: CancellationException) {
       throw e
@@ -410,6 +473,12 @@ class OnlineMatchRepository(
       Result.failure(e)
     }
   }
+
+  suspend fun quickMatch(
+    playerName: String,
+    avatarId: Int,
+    fallbackConfig: MatchConfig,
+  ): Result<OnlineRoom> = randomMatch(playerName, avatarId, fallbackConfig)
 
   suspend fun updateHostLobbyConfig(
     roomCode: String,
@@ -423,7 +492,7 @@ class OnlineMatchRepository(
       val uid = requireUserId()
       db.runTransaction { tx ->
         val snap = tx.get(docRef)
-        val room = parseRoom(snap) ?: throw IllegalStateException("Room no longer exists.")
+        val room = parseRoomStatic(snap) ?: throw IllegalStateException("Room no longer exists.")
         check(room.hostUid == uid) { "Only the host can modify room settings." }
         check(room.status == "waiting") { "Room has already started." }
 
@@ -449,7 +518,7 @@ class OnlineMatchRepository(
           }
         }
 
-        val effectivePublic = if (room.matchMode == "quick") true else publicRoom
+        val effectivePublic = if (room.isQuickMatch) true else if (room.isTournamentMatch) false else publicRoom
         tx.update(
           docRef,
           mapOf(
@@ -479,7 +548,7 @@ class OnlineMatchRepository(
       db.runTransaction { tx ->
         val snap = tx.get(docRef)
         if (!snap.exists()) return@runTransaction
-        val room = parseRoom(snap) ?: return@runTransaction
+        val room = parseRoomStatic(snap) ?: return@runTransaction
         if (room.status in setOf("finished", "closed")) return@runTransaction
 
         if (room.hostUid == uid) {
@@ -489,6 +558,11 @@ class OnlineMatchRepository(
               "status" to "closed",
               "publicListing" to false,
               "winnerUids" to emptyList<String>(),
+              "standingsUids" to emptyList<String>(),
+              "firstOpeningUid" to "",
+              "firstHomeUid" to "",
+              "dayKey" to "",
+              "actionSummaryByUid" to emptyMap<String, Any>(),
               "updatedAt" to FieldValue.serverTimestamp(),
             ),
           )
@@ -520,12 +594,11 @@ class OnlineMatchRepository(
     val docRef = db.collection("online_rooms").document(room.roomCode)
     return try {
       val uid = requireUserId()
-      val config = room.buildMatchConfig()
       check(room.hostUid == uid) { "Only host can start match." }
       check(room.memberUids.size >= 2) { "At least 2 online players are needed to start." }
 
       val usedColors = mutableSetOf<PlayerColor>()
-      val finalizedMembers = room.members.take(4).mapIndexed { idx, m ->
+      val finalizedMembers = room.members.take(4).map { m ->
         val c = if (m.color !in usedColors) m.color else PlayerColor.ALL_COLORS.first { it !in usedColors }
         usedColors += c
         m.copy(color = c)
@@ -554,6 +627,11 @@ class OnlineMatchRepository(
     roomCode: String,
     finishStatus: String,
     winnerUids: List<String> = emptyList(),
+    standingsUids: List<String> = winnerUids,
+    firstOpeningUid: String = "",
+    firstHomeUid: String = "",
+    dayKey: String = MatchRewardCalculator.currentDayKey(),
+    actionSummaryByUid: Map<String, OnlineActionSummary> = emptyMap(),
   ): Result<Unit> {
     val docRef = db.collection("online_rooms").document(roomCode)
     return try {
@@ -561,16 +639,29 @@ class OnlineMatchRepository(
       db.runTransaction { tx ->
         val snap = tx.get(docRef)
         if (!snap.exists()) return@runTransaction
-        val room = parseRoom(snap) ?: return@runTransaction
+        val room = parseRoomStatic(snap) ?: return@runTransaction
         if (room.hostUid != uid) return@runTransaction
         if (room.status in setOf("finished", "closed")) return@runTransaction
         val targetStatus = if (room.status == "waiting") "closed" else finishStatus
+
+        val encodedSummary = actionSummaryByUid.mapValues { (_, summary) ->
+          mapOf(
+            "sixes" to summary.sixes.coerceIn(0, 50),
+            "captures" to summary.captures.coerceIn(0, 25),
+            "homes" to summary.homes.coerceIn(0, 8),
+          )
+        }
         tx.update(
           docRef,
           mapOf(
             "status" to targetStatus,
             "publicListing" to false,
-            "winnerUids" to winnerUids.take(4),
+            "winnerUids" to if (targetStatus == "closed") emptyList() else winnerUids.take(4),
+            "standingsUids" to if (targetStatus == "closed") emptyList() else standingsUids.take(4),
+            "firstOpeningUid" to if (targetStatus == "closed") "" else firstOpeningUid.take(128),
+            "firstHomeUid" to if (targetStatus == "closed") "" else firstHomeUid.take(128),
+            "dayKey" to if (targetStatus == "closed") "" else dayKey.take(12),
+            "actionSummaryByUid" to if (targetStatus == "closed") emptyMap<String, Any>() else encodedSummary,
             "updatedAt" to FieldValue.serverTimestamp(),
           ),
         )
@@ -625,57 +716,12 @@ class OnlineMatchRepository(
     }
   }
 
-  private fun parseRoom(doc: DocumentSnapshot): OnlineRoom? {
-    val data = doc.data ?: return null
-    val roomCode = (data["roomCode"] as? String) ?: doc.id
-    val hostUid = (data["hostUid"] as? String) ?: return null
-    val hostName = (data["hostName"] as? String) ?: "Host"
-    val status = (data["status"] as? String) ?: "waiting"
-    val matchMode = (data["matchMode"] as? String)?.takeIf { it == "quick" || it == "friends" } ?: "friends"
-    val publicRoom = (data["publicRoom"] as? Boolean) ?: true
-    val publicListing = (data["publicListing"] as? Boolean) ?: (publicRoom && status == "waiting")
-    val maxPlayers = ((data["maxPlayers"] as? Number)?.toInt() ?: 4).coerceIn(2, 4)
-    val hostColor = (data["hostColor"] as? String)?.let { parseColor(it) } ?: PlayerColor.RED
-    val memberUids = (data["memberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
-    val rawMembers = (data["members"] as? List<*>) ?: emptyList<Any>()
-    val members = rawMembers.mapNotNull { entry ->
-      val m = entry as? Map<*, *> ?: return@mapNotNull null
-      val uid = (m["uid"] as? String) ?: return@mapNotNull null
-      OnlineMember(
-        uid = uid,
-        name = (m["name"] as? String) ?: "Player",
-        avatarId = ((m["avatarId"] as? Number)?.toInt() ?: 0).coerceIn(0, LudoStats.MAX_AVATAR_ID),
-        color = (m["color"] as? String)?.let(::parseColor) ?: PlayerColor.RED,
-      )
-    }
-    val rules = decodeRules(data["rules"] as? Map<*, *>)
-    val winnerUids = (data["winnerUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
-    val seq = ((data["seq"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
-
-    return OnlineRoom(
-      roomCode = roomCode,
-      hostUid = hostUid,
-      hostName = hostName,
-      status = status,
-      matchMode = matchMode,
-      publicRoom = publicRoom,
-      publicListing = publicListing,
-      maxPlayers = maxPlayers,
-      hostColor = hostColor,
-      memberUids = memberUids,
-      members = members,
-      rules = rules,
-      winnerUids = winnerUids,
-      seq = seq,
-    )
-  }
-
   private fun parseEvent(doc: DocumentSnapshot): OnlineEvent? {
     val data = doc.data ?: return null
     val roomId = (data["roomId"] as? String) ?: return null
     val senderUid = (data["senderUid"] as? String) ?: return null
     val kind = (data["kind"] as? String) ?: return null
-    val color = (data["playerColor"] as? String)?.let(::parseColor) ?: PlayerColor.RED
+    val color = (data["playerColor"] as? String)?.let(::parseColorStatic) ?: PlayerColor.RED
     val memberUids = (data["memberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
     val seq = ((data["seq"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
     val diceValues = (data["diceValues"] as? List<*>)
@@ -732,44 +778,6 @@ class OnlineMatchRepository(
     "turnTimerSeconds" to r.turnTimerSeconds,
   )
 
-  private fun decodeRules(raw: Map<*, *>?): LudoRules {
-    val classic = LudoRules.classic()
-    if (raw == null) return classic
-    return LudoRules(
-      needSixToLeaveHome = (raw["needSixToLeaveHome"] as? Boolean) ?: classic.needSixToLeaveHome,
-      needOneOrSixToLeaveHome = (raw["needOneOrSixToLeaveHome"] as? Boolean) ?: classic.needOneOrSixToLeaveHome,
-      tokensPerPlayer = ((raw["tokensPerPlayer"] as? Number)?.toInt() ?: classic.tokensPerPlayer).coerceIn(1, 4),
-      captureMode = (raw["captureMode"] as? String)
-        ?.let { n -> enumValues<CaptureMode>().firstOrNull { it.name == n } }
-        ?: classic.captureMode,
-      needSixToCapture = (raw["needSixToCapture"] as? Boolean) ?: classic.needSixToCapture,
-      capturePenalty = (raw["capturePenalty"] as? String)
-        ?.let { n -> enumValues<CapturePenalty>().firstOrNull { it.name == n } }
-        ?: classic.capturePenalty,
-      safeStarSquares = (raw["safeStarSquares"] as? Boolean) ?: classic.safeStarSquares,
-      extraTurnOnSix = (raw["extraTurnOnSix"] as? Boolean) ?: classic.extraTurnOnSix,
-      extraTurnOnCapture = (raw["extraTurnOnCapture"] as? Boolean) ?: classic.extraTurnOnCapture,
-      extraTurnOnCenter = (raw["extraTurnOnCenter"] as? Boolean) ?: classic.extraTurnOnCenter,
-      threeSixesPenalty = (raw["threeSixesPenalty"] as? String)
-        ?.let { n -> enumValues<ThreeSixesPenalty>().firstOrNull { it.name == n } }
-        ?: classic.threeSixesPenalty,
-      diceCount = ((raw["diceCount"] as? Number)?.toInt() ?: classic.diceCount).coerceIn(1, 2),
-      blockingEnabled = (raw["blockingEnabled"] as? Boolean) ?: classic.blockingEnabled,
-      exactRollToCenter = (raw["exactRollToCenter"] as? Boolean) ?: classic.exactRollToCenter,
-      mustMoveIfAvailable = (raw["mustMoveIfAvailable"] as? Boolean) ?: classic.mustMoveIfAvailable,
-      stackedTokensMoveTogether = (raw["stackedTokensMoveTogether"] as? Boolean) ?: classic.stackedTokensMoveTogether,
-      winCondition = (raw["winCondition"] as? String)
-        ?.let { n -> enumValues<WinCondition>().firstOrNull { it.name == n } }
-        ?: classic.winCondition,
-      teamMode = (raw["teamMode"] as? Boolean) ?: classic.teamMode,
-      turnTimerSeconds = ((raw["turnTimerSeconds"] as? Number)?.toInt() ?: classic.turnTimerSeconds).coerceAtLeast(0),
-    )
-  }
-
-  private fun parseColor(raw: String): PlayerColor {
-    return enumValues<PlayerColor>().firstOrNull { it.name == raw } ?: PlayerColor.RED
-  }
-
   companion object {
     private val ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val ROOM_CODE_REGEX = Regex("^[A-Z0-9_\\-]{4,16}$")
@@ -778,6 +786,119 @@ class OnlineMatchRepository(
       repeat(6) {
         append(ROOM_CODE_ALPHABET[Random.nextInt(ROOM_CODE_ALPHABET.length)])
       }
+    }
+
+    fun parseRoomStatic(doc: DocumentSnapshot): OnlineRoom? {
+      val data = doc.data ?: return null
+      val roomCode = (data["roomCode"] as? String) ?: doc.id
+      val hostUid = (data["hostUid"] as? String) ?: return null
+      val hostName = (data["hostName"] as? String) ?: "Host"
+      val status = (data["status"] as? String) ?: "waiting"
+      val matchMode = (data["matchMode"] as? String)
+        ?.takeIf { it in setOf("random", "quick", "friends", "tournament") }
+        ?: "friends"
+      val publicRoom = (data["publicRoom"] as? Boolean) ?: true
+      val publicListing = (data["publicListing"] as? Boolean) ?: (publicRoom && status == "waiting")
+      val maxPlayers = ((data["maxPlayers"] as? Number)?.toInt() ?: 4).coerceIn(2, 4)
+      val hostColor = (data["hostColor"] as? String)?.let(::parseColorStatic) ?: PlayerColor.RED
+      val memberUids = (data["memberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+      val rawMembers = (data["members"] as? List<*>) ?: emptyList<Any>()
+      val members = rawMembers.mapNotNull { entry ->
+        val m = entry as? Map<*, *> ?: return@mapNotNull null
+        val uid = (m["uid"] as? String) ?: return@mapNotNull null
+        OnlineMember(
+          uid = uid,
+          name = (m["name"] as? String) ?: "Player",
+          avatarId = ((m["avatarId"] as? Number)?.toInt() ?: 0).coerceIn(0, LudoStats.MAX_AVATAR_ID),
+          color = (m["color"] as? String)?.let(::parseColorStatic) ?: PlayerColor.RED,
+        )
+      }
+      val rules = decodeRulesStatic(data["rules"] as? Map<*, *>)
+      val winnerUids = (data["winnerUids"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+      val standingsUids = (data["standingsUids"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+      val firstOpeningUid = (data["firstOpeningUid"] as? String).orEmpty()
+      val firstHomeUid = (data["firstHomeUid"] as? String).orEmpty()
+      val dayKey = (data["dayKey"] as? String).orEmpty()
+      val rawSummaryMap = (data["actionSummaryByUid"] as? Map<*, *>).orEmpty()
+      val actionSummaryByUid = buildMap {
+        rawSummaryMap.forEach { (k, v) ->
+          val uid = k as? String ?: return@forEach
+          val map = v as? Map<*, *> ?: return@forEach
+          put(
+            uid,
+            OnlineActionSummary(
+              sixes = ((map["sixes"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+              captures = ((map["captures"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+              homes = ((map["homes"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+            ),
+          )
+        }
+      }
+      val tournamentId = (data["tournamentId"] as? String).orEmpty()
+      val tournamentMatchId = (data["tournamentMatchId"] as? String).orEmpty()
+      val seq = ((data["seq"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+
+      return OnlineRoom(
+        roomCode = roomCode,
+        hostUid = hostUid,
+        hostName = hostName,
+        status = status,
+        matchMode = matchMode,
+        publicRoom = publicRoom,
+        publicListing = publicListing,
+        maxPlayers = maxPlayers,
+        hostColor = hostColor,
+        memberUids = memberUids,
+        members = members,
+        rules = rules,
+        winnerUids = winnerUids,
+        standingsUids = standingsUids,
+        firstOpeningUid = firstOpeningUid,
+        firstHomeUid = firstHomeUid,
+        dayKey = dayKey,
+        actionSummaryByUid = actionSummaryByUid,
+        tournamentId = tournamentId,
+        tournamentMatchId = tournamentMatchId,
+        seq = seq,
+      )
+    }
+
+    private fun decodeRulesStatic(raw: Map<*, *>?): LudoRules {
+      val classic = LudoRules.classic()
+      if (raw == null) return classic
+      return LudoRules(
+        needSixToLeaveHome = (raw["needSixToLeaveHome"] as? Boolean) ?: classic.needSixToLeaveHome,
+        needOneOrSixToLeaveHome = (raw["needOneOrSixToLeaveHome"] as? Boolean) ?: classic.needOneOrSixToLeaveHome,
+        tokensPerPlayer = ((raw["tokensPerPlayer"] as? Number)?.toInt() ?: classic.tokensPerPlayer).coerceIn(1, 4),
+        captureMode = (raw["captureMode"] as? String)
+          ?.let { n -> enumValues<CaptureMode>().firstOrNull { it.name == n } }
+          ?: classic.captureMode,
+        needSixToCapture = (raw["needSixToCapture"] as? Boolean) ?: classic.needSixToCapture,
+        capturePenalty = (raw["capturePenalty"] as? String)
+          ?.let { n -> enumValues<CapturePenalty>().firstOrNull { it.name == n } }
+          ?: classic.capturePenalty,
+        safeStarSquares = (raw["safeStarSquares"] as? Boolean) ?: classic.safeStarSquares,
+        extraTurnOnSix = (raw["extraTurnOnSix"] as? Boolean) ?: classic.extraTurnOnSix,
+        extraTurnOnCapture = (raw["extraTurnOnCapture"] as? Boolean) ?: classic.extraTurnOnCapture,
+        extraTurnOnCenter = (raw["extraTurnOnCenter"] as? Boolean) ?: classic.extraTurnOnCenter,
+        threeSixesPenalty = (raw["threeSixesPenalty"] as? String)
+          ?.let { n -> enumValues<ThreeSixesPenalty>().firstOrNull { it.name == n } }
+          ?: classic.threeSixesPenalty,
+        diceCount = ((raw["diceCount"] as? Number)?.toInt() ?: classic.diceCount).coerceIn(1, 2),
+        blockingEnabled = (raw["blockingEnabled"] as? Boolean) ?: classic.blockingEnabled,
+        exactRollToCenter = (raw["exactRollToCenter"] as? Boolean) ?: classic.exactRollToCenter,
+        mustMoveIfAvailable = (raw["mustMoveIfAvailable"] as? Boolean) ?: classic.mustMoveIfAvailable,
+        stackedTokensMoveTogether = (raw["stackedTokensMoveTogether"] as? Boolean) ?: classic.stackedTokensMoveTogether,
+        winCondition = (raw["winCondition"] as? String)
+          ?.let { n -> enumValues<WinCondition>().firstOrNull { it.name == n } }
+          ?: classic.winCondition,
+        teamMode = (raw["teamMode"] as? Boolean) ?: classic.teamMode,
+        turnTimerSeconds = ((raw["turnTimerSeconds"] as? Number)?.toInt() ?: classic.turnTimerSeconds).coerceAtLeast(0),
+      )
+    }
+
+    private fun parseColorStatic(raw: String): PlayerColor {
+      return enumValues<PlayerColor>().firstOrNull { it.name == raw } ?: PlayerColor.RED
     }
   }
 }

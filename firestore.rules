@@ -14,12 +14,94 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 16 && code.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function isValidTourneyCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 16 && code.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function isValidDayKey(dayKey) {
+      return dayKey is string && dayKey.matches('^20[2-9][0-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
 
     function existing() {
       return resource.data;
+    }
+
+    function starterBoardIds() {
+      return ['board_classic', 'board_classic_wood', 'board_futuristic_neon', 'board_candy'];
+    }
+
+    function starterDiceIds() {
+      return ['dice_ivory', 'dice_slate', 'dice_walnut'];
+    }
+
+    function starterTokenIds() {
+      return ['token_classic', 'token_chess_pawn'];
+    }
+
+    function starterAllIds() {
+      return [
+        'board_classic',
+        'board_classic_wood',
+        'board_futuristic_neon',
+        'board_candy',
+        'dice_ivory',
+        'dice_slate',
+        'dice_walnut',
+        'token_classic',
+        'token_chess_pawn'
+      ];
+    }
+
+    function shopCostMap() {
+      return {
+        'board_emerald': 150,
+        'board_midnight': 250,
+        'dice_ruby': 140,
+        'dice_gold': 150,
+        'dice_emerald': 160,
+        'dice_sapphire': 180,
+        'dice_dark': 200,
+        'dice_neon': 240,
+        'dice_rose': 280,
+        'token_chess_knight': 120,
+        'token_royal_gem': 150,
+        'token_star_emblem': 180,
+        'token_chess_king': 200,
+        'token_cyber_neon': 220,
+        'token_obsidian_gold': 260
+      };
+    }
+
+    function missionSpec(questId) {
+      return questId == 'win_online_3' ? {
+        'target': 3, 'base': 60, 'repeat': 80, 'skin': 'token_celestial_lotus', 'badge': ''
+      } : (questId == 'roll_six_5' ? {
+        'target': 5, 'base': 35, 'repeat': 50, 'skin': '', 'badge': 'badge_lucky_six'
+      } : (questId == 'capture_opponent_4' ? {
+        'target': 4, 'base': 40, 'repeat': 70, 'skin': 'token_candy_swirl', 'badge': ''
+      } : (questId == 'reach_home_4' ? {
+        'target': 4, 'base': 40, 'repeat': 55, 'skin': '', 'badge': 'badge_homebound_ace'
+      } : {
+        'target': 2, 'base': 50, 'repeat': 50, 'skin': '', 'badge': 'badge_arena_veteran'
+      })));
+    }
+
+    function isValidMissionId(questId) {
+      return questId in [
+        'win_online_3',
+        'roll_six_5',
+        'capture_opponent_4',
+        'reach_home_4',
+        'play_quick_online_2'
+      ];
     }
 
     function isValidLeagueFamily(family) {
@@ -78,6 +160,9 @@ service cloud.firestore {
              data.bestStreak is int &&
              data.bestStreak >= 0 &&
              data.bestStreak <= 1000000 &&
+             data.wins <= data.gamesPlayed &&
+             data.bestStreak <= data.wins &&
+             data.trophies <= data.gamesPlayed * 22 + data.wins * 55 + data.totalCaptures * 4 &&
              data.createdAt is timestamp &&
              data.createdAt <= request.time &&
              data.updatedAt is timestamp &&
@@ -129,17 +214,23 @@ service cloud.firestore {
              data.dailyQuestStreak is int &&
              data.dailyQuestStreak >= 0 &&
              data.dailyQuestStreak <= 10000 &&
+             data.lastLedgerTxId is string &&
+             data.lastLedgerTxId.size() <= 128 &&
              data.createdAt is timestamp &&
              data.createdAt <= request.time &&
              data.updatedAt is timestamp &&
              data.updatedAt <= request.time;
     }
 
+    function hasEquippedUnlocked(data) {
+      return (data.equippedBoardTheme in starterAllIds() || data.equippedBoardTheme in data.unlockedItems) &&
+             (data.equippedDiceTheme in starterAllIds() || data.equippedDiceTheme in data.unlockedItems) &&
+             (data.equippedTokenStyle in starterAllIds() || data.equippedTokenStyle in data.unlockedItems) &&
+             (data.equippedBadgeId == '' || data.equippedBadgeId in data.unlockedBadges);
+    }
+
     function isValidOnlineRoom(data) {
-      return data.roomCode is string &&
-             data.roomCode.size() >= 4 &&
-             data.roomCode.size() <= 16 &&
-             data.roomCode.matches('^[A-Z0-9_\\-]+$') &&
+      return isValidRoomCode(data.roomCode) &&
              data.hostUid is string &&
              data.hostUid.size() >= 1 &&
              data.hostUid.size() <= 128 &&
@@ -147,7 +238,7 @@ service cloud.firestore {
              data.hostName.size() >= 1 &&
              data.hostName.size() <= 24 &&
              data.status in ['waiting', 'playing', 'finished', 'closed'] &&
-             data.matchMode in ['quick', 'friends'] &&
+             data.matchMode in ['quick', 'random', 'friends', 'tournament'] &&
              data.publicRoom is bool &&
              data.publicListing is bool &&
              data.publicListing == (data.publicRoom && data.status == 'waiting') &&
@@ -174,6 +265,21 @@ service cloud.firestore {
              data.winnerUids is list &&
              data.winnerUids.size() <= 4 &&
              (data.winnerUids.size() == 0 || data.winnerUids[0] is string) &&
+             data.standingsUids is list &&
+             data.standingsUids.size() <= 4 &&
+             (data.standingsUids.size() == 0 || data.standingsUids[0] is string) &&
+             data.firstOpeningUid is string &&
+             data.firstOpeningUid.size() <= 128 &&
+             data.firstHomeUid is string &&
+             data.firstHomeUid.size() <= 128 &&
+             data.dayKey is string &&
+             data.dayKey.size() <= 12 &&
+             data.actionSummaryByUid is map &&
+             data.actionSummaryByUid.size() <= 4 &&
+             data.tournamentId is string &&
+             data.tournamentId.size() <= 32 &&
+             data.tournamentMatchId is string &&
+             data.tournamentMatchId.size() <= 16 &&
              data.seq is int &&
              data.seq >= 0 &&
              data.seq <= 100000 &&
@@ -184,9 +290,7 @@ service cloud.firestore {
     }
 
     function isValidOnlineEvent(data) {
-      return data.roomId is string &&
-             data.roomId.size() >= 4 &&
-             data.roomId.size() <= 16 &&
+      return isValidRoomCode(data.roomId) &&
              data.memberUids is list &&
              data.memberUids.size() >= 1 &&
              data.memberUids.size() <= 4 &&
@@ -225,8 +329,289 @@ service cloud.firestore {
              data.createdAt <= request.time;
     }
 
+    function isValidOnlineTournament(data) {
+      return isValidTourneyCode(data.tourneyId) &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 36 &&
+             data.hostUid is string &&
+             data.hostUid.size() >= 1 &&
+             data.hostUid.size() <= 128 &&
+             data.hostName is string &&
+             data.hostName.size() >= 1 &&
+             data.hostName.size() <= 24 &&
+             data.status in ['waiting', 'playing', 'finished', 'cancelled'] &&
+             data.bracketSize in [4, 8] &&
+             data.entryFee in [40, 100, 200, 500] &&
+             data.tokensPerPlayer in [1, 2, 4] &&
+             data.publicListing is bool &&
+             data.publicListing == (data.status == 'waiting') &&
+             data.participantUids is list &&
+             data.participantUids.size() <= data.bracketSize &&
+             data.participants is list &&
+             data.participants.size() == data.participantUids.size() &&
+             data.refundedUids is list &&
+             data.refundedUids.size() <= data.bracketSize &&
+             data.payoutClaimedUids is list &&
+             data.payoutClaimedUids.size() <= 2 &&
+             data.matches is list &&
+             data.matches.size() <= 7 &&
+             data.championUid is string &&
+             data.championUid.size() <= 128 &&
+             data.runnerUpUid is string &&
+             data.runnerUpUid.size() <= 128 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function proofRoomScore(roomId, uid, dayKey, questId) {
+      let room = get(/databases/$(database)/documents/online_rooms/$(roomId)).data;
+      let eligible = room.status == 'finished' &&
+                     room.matchMode in ['random', 'quick', 'tournament'] &&
+                     room.dayKey == dayKey &&
+                     uid in room.memberUids &&
+                     room.memberUids.size() >= 2;
+      return !eligible ? 0 : (
+        questId == 'win_online_3' ? (room.standingsUids.size() > 0 && room.standingsUids[0] == uid ? 1 : 0) : (
+        questId == 'play_quick_online_2' ? 1 : (
+        questId == 'roll_six_5' ? ((uid in room.actionSummaryByUid && room.actionSummaryByUid[uid].sixes is int && room.actionSummaryByUid[uid].sixes >= 0 && room.actionSummaryByUid[uid].sixes <= 50) ? room.actionSummaryByUid[uid].sixes : 0) : (
+        questId == 'capture_opponent_4' ? ((uid in room.actionSummaryByUid && room.actionSummaryByUid[uid].captures is int && room.actionSummaryByUid[uid].captures >= 0 && room.actionSummaryByUid[uid].captures <= 25) ? room.actionSummaryByUid[uid].captures : 0) : (
+        (uid in room.actionSummaryByUid && room.actionSummaryByUid[uid].homes is int && room.actionSummaryByUid[uid].homes >= 0 && room.actionSummaryByUid[uid].homes <= 8) ? room.actionSummaryByUid[uid].homes : 0))))
+      );
+    }
+
+    function sumProofContribution(ids, uid, dayKey, questId) {
+      return (ids.size() >= 1 ? proofRoomScore(ids[0], uid, dayKey, questId) : 0) +
+             (ids.size() >= 2 ? proofRoomScore(ids[1], uid, dayKey, questId) : 0) +
+             (ids.size() >= 3 ? proofRoomScore(ids[2], uid, dayKey, questId) : 0) +
+             (ids.size() >= 4 ? proofRoomScore(ids[3], uid, dayKey, questId) : 0) +
+             (ids.size() >= 5 ? proofRoomScore(ids[4], uid, dayKey, questId) : 0);
+    }
+
+    function hasDistinctProofIds(ids) {
+      return ids is list &&
+             ids.size() >= 1 &&
+             ids.size() <= 5 &&
+             ids[0] is string &&
+             (ids.size() < 2 || (ids[1] is string && ids[1] != ids[0])) &&
+             (ids.size() < 3 || (ids[2] is string && ids[2] != ids[0] && ids[2] != ids[1])) &&
+             (ids.size() < 4 || (ids[3] is string && ids[3] != ids[0] && ids[3] != ids[1] && ids[3] != ids[2])) &&
+             (ids.size() < 5 || (ids[4] is string && ids[4] != ids[0] && ids[4] != ids[1] && ids[4] != ids[2] && ids[4] != ids[3]));
+    }
+
+    function expectedRandomMatchDelta(room, uid) {
+      let eligible = room.status == 'finished' &&
+                     room.matchMode in ['random', 'quick'] &&
+                     uid in room.memberUids &&
+                     room.memberUids.size() >= 2;
+      let rankBonus = room.standingsUids.size() >= 1 && room.standingsUids[0] == uid ? 100 : (
+                      room.standingsUids.size() >= 2 && room.standingsUids[1] == uid ? 40 : (
+                      room.standingsUids.size() >= 3 && room.standingsUids[2] == uid ? 10 : 0));
+      return !eligible ? -1 : (
+        rankBonus +
+        (room.firstOpeningUid == uid ? 15 : 0) +
+        (room.firstHomeUid == uid ? 25 : 0)
+      );
+    }
+
+    function isShopPurchaseLedger(beforeUser, data) {
+      let costs = shopCostMap();
+      return data.unlockedItem in costs &&
+             !(data.unlockedItem in beforeUser.unlockedItems) &&
+             data.unlockedBadge == '' &&
+             data.roomId == '' &&
+             data.tourneyId == '' &&
+             data.questId == '' &&
+             data.proofRoomIds.size() == 0 &&
+             data.delta == -costs[data.unlockedItem] &&
+             data.balanceBefore >= costs[data.unlockedItem];
+    }
+
+    function isRandomMatchLedger(userId, txId, data) {
+      let room = get(/databases/$(database)/documents/online_rooms/$(data.roomId)).data;
+      let expected = expectedRandomMatchDelta(room, userId);
+      return isValidRoomCode(data.roomId) &&
+             txId == ('match_' + data.roomId) &&
+             data.unlockedItem == '' &&
+             data.unlockedBadge == '' &&
+             data.tourneyId == '' &&
+             data.questId == '' &&
+             data.proofRoomIds.size() == 0 &&
+             expected > 0 &&
+             data.delta == expected;
+    }
+
+    function isTournamentEntryLedger(userId, txId, data) {
+      let tourney = getAfter(/databases/$(database)/documents/online_tournaments/$(data.tourneyId)).data;
+      return isValidTourneyCode(data.tourneyId) &&
+             txId == ('tourney_in_' + data.tourneyId + '_' + userId) &&
+             data.unlockedItem == '' &&
+             data.unlockedBadge == '' &&
+             data.roomId == '' &&
+             data.questId == '' &&
+             data.proofRoomIds.size() == 0 &&
+             tourney.status == 'waiting' &&
+             userId in tourney.participantUids &&
+             !(userId in tourney.refundedUids) &&
+             data.delta == -tourney.entryFee &&
+             data.balanceBefore >= tourney.entryFee;
+    }
+
+    function isTournamentRefundLedger(userId, txId, data) {
+      let tBefore = get(/databases/$(database)/documents/online_tournaments/$(data.tourneyId)).data;
+      let tAfter = getAfter(/databases/$(database)/documents/online_tournaments/$(data.tourneyId)).data;
+      return isValidTourneyCode(data.tourneyId) &&
+             txId == ('tourney_ref_' + data.tourneyId + '_' + userId) &&
+             data.unlockedItem == '' &&
+             data.unlockedBadge == '' &&
+             data.roomId == '' &&
+             data.questId == '' &&
+             data.proofRoomIds.size() == 0 &&
+             exists(/databases/$(database)/documents/users/$(userId)/coin_ledger/$('tourney_in_' + data.tourneyId + '_' + userId)) &&
+             (
+               (tBefore.status == 'cancelled' && userId in tBefore.participantUids) ||
+               (tBefore.status == 'waiting' && !(userId in tAfter.participantUids) && userId in tAfter.refundedUids)
+             ) &&
+             data.delta == tBefore.entryFee;
+    }
+
+    function isTournamentPayoutLedger(userId, txId, data) {
+      let t = get(/databases/$(database)/documents/online_tournaments/$(data.tourneyId)).data;
+      let finalRoomCode = t.matches[t.matches.size() - 1].roomCode;
+      let finalRoom = get(/databases/$(database)/documents/online_rooms/$(finalRoomCode)).data;
+      let pot = t.entryFee * t.bracketSize;
+      return isValidTourneyCode(data.tourneyId) &&
+             txId == ('tourney_out_' + data.tourneyId) &&
+             data.unlockedItem == '' &&
+             data.unlockedBadge == '' &&
+             data.roomId == '' &&
+             data.questId == '' &&
+             data.proofRoomIds.size() == 0 &&
+             exists(/databases/$(database)/documents/users/$(userId)/coin_ledger/$('tourney_in_' + data.tourneyId + '_' + userId)) &&
+             !exists(/databases/$(database)/documents/users/$(userId)/coin_ledger/$('tourney_ref_' + data.tourneyId + '_' + userId)) &&
+             t.status == 'finished' &&
+             t.matches.size() == t.bracketSize - 1 &&
+             userId in [t.championUid, t.runnerUpUid] &&
+             isValidRoomCode(finalRoomCode) &&
+             finalRoom.status == 'finished' &&
+             finalRoom.matchMode == 'tournament' &&
+             finalRoom.tournamentId == data.tourneyId &&
+             finalRoom.winnerUids.size() >= 1 &&
+             finalRoom.winnerUids[0] == t.championUid &&
+             t.runnerUpUid in finalRoom.memberUids &&
+             data.delta == (userId == t.championUid ? ((pot * 3) / 4) : (pot / 4));
+    }
+
+    function isDailyMissionLedger(userId, txId, beforeUser, data) {
+      let spec = missionSpec(data.questId);
+      let expectedBadge = (spec.badge != '' && !(spec.badge in beforeUser.unlockedBadges)) ? spec.badge : '';
+      let expectedItem = (spec.skin != '' && !(spec.skin in beforeUser.unlockedItems)) ? spec.skin : '';
+      return isValidDayKey(data.dayKey) &&
+             isValidMissionId(data.questId) &&
+             txId == ('quest_' + data.dayKey + '_' + data.questId) &&
+             data.roomId == '' &&
+             data.tourneyId == '' &&
+             hasDistinctProofIds(data.proofRoomIds) &&
+             sumProofContribution(data.proofRoomIds, userId, data.dayKey, data.questId) >= spec.target &&
+             data.unlockedBadge == expectedBadge &&
+             data.unlockedItem == expectedItem &&
+             data.delta == (spec.base + ((expectedBadge == '' && expectedItem == '') ? spec.repeat : 0));
+    }
+
+    function isDailyGrandChestLedger(userId, txId, beforeUser, data) {
+      let expectedBadge = !('badge_quest_legend' in beforeUser.unlockedBadges) ? 'badge_quest_legend' : '';
+      return isValidDayKey(data.dayKey) &&
+             data.questId == 'daily_grand_chest' &&
+             txId == ('quest_' + data.dayKey + '_daily_grand_chest') &&
+             data.roomId == '' &&
+             data.tourneyId == '' &&
+             data.proofRoomIds.size() == 0 &&
+             data.unlockedItem == '' &&
+             exists(/databases/$(database)/documents/users/$(userId)/coin_ledger/$('quest_' + data.dayKey + '_win_online_3')) &&
+             exists(/databases/$(database)/documents/users/$(userId)/coin_ledger/$('quest_' + data.dayKey + '_roll_six_5')) &&
+             exists(/databases/$(database)/documents/users/$(userId)/coin_ledger/$('quest_' + data.dayKey + '_capture_opponent_4')) &&
+             exists(/databases/$(database)/documents/users/$(userId)/coin_ledger/$('quest_' + data.dayKey + '_reach_home_4')) &&
+             exists(/databases/$(database)/documents/users/$(userId)/coin_ledger/$('quest_' + data.dayKey + '_play_quick_online_2')) &&
+             data.unlockedBadge == expectedBadge &&
+             data.delta == (120 + (expectedBadge == '' ? 80 : 0));
+    }
+
+    function isValidCoinLedgerEntry(userId, txId, data) {
+      let beforeUser = get(/databases/$(database)/documents/users/$(userId)).data;
+      let afterUser = getAfter(/databases/$(database)/documents/users/$(userId)).data;
+      return data.txId == txId &&
+             data.userId == userId &&
+             data.delta is int &&
+             data.balanceBefore is int &&
+             data.balanceAfter is int &&
+             data.balanceBefore == beforeUser.coins &&
+             data.balanceAfter == data.balanceBefore + data.delta &&
+             data.balanceAfter >= 0 &&
+             data.balanceAfter <= 10000000 &&
+             data.unlockedItem is string &&
+             data.unlockedItem.size() <= 48 &&
+             data.unlockedBadge is string &&
+             data.unlockedBadge.size() <= 48 &&
+             data.roomId is string &&
+             data.roomId.size() <= 32 &&
+             data.tourneyId is string &&
+             data.tourneyId.size() <= 32 &&
+             data.questId is string &&
+             data.questId.size() <= 48 &&
+             data.dayKey is string &&
+             data.dayKey.size() <= 12 &&
+             data.proofRoomIds is list &&
+             data.proofRoomIds.size() <= 5 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             afterUser.lastLedgerTxId == txId &&
+             afterUser.coins == data.balanceAfter &&
+             (
+               (data.type == 'SHOP_PURCHASE' && isShopPurchaseLedger(beforeUser, data)) ||
+               (data.type == 'RANDOM_MATCH_REWARD' && isRandomMatchLedger(userId, txId, data)) ||
+               (data.type == 'TOURNAMENT_ENTRY' && isTournamentEntryLedger(userId, txId, data)) ||
+               (data.type == 'TOURNAMENT_REFUND' && isTournamentRefundLedger(userId, txId, data)) ||
+               (data.type == 'TOURNAMENT_PAYOUT' && isTournamentPayoutLedger(userId, txId, data)) ||
+               (data.type == 'DAILY_MISSION_CLAIM' && isDailyMissionLedger(userId, txId, beforeUser, data)) ||
+               (data.type == 'DAILY_GRAND_CHEST' && isDailyGrandChestLedger(userId, txId, beforeUser, data))
+             );
+    }
+
+    function isAtomicUserEconomyUpdate(userId) {
+      let txId = incoming().lastLedgerTxId;
+      let ledger = getAfter(/databases/$(database)/documents/users/$(userId)/coin_ledger/$(txId)).data;
+      return txId.size() >= 3 &&
+             txId != existing().lastLedgerTxId &&
+             existsAfter(/databases/$(database)/documents/users/$(userId)/coin_ledger/$(txId)) &&
+             ledger.userId == userId &&
+             ledger.balanceAfter == incoming().coins &&
+             (
+               (ledger.unlockedItem == '' && incoming().unlockedItems == existing().unlockedItems) ||
+               (ledger.unlockedItem != '' && incoming().unlockedItems.hasAll(existing().unlockedItems) && incoming().unlockedItems.size() == existing().unlockedItems.size() + 1 && ledger.unlockedItem in incoming().unlockedItems)
+             ) &&
+             (
+               (ledger.unlockedBadge == '' && incoming().unlockedBadges == existing().unlockedBadges) ||
+               (ledger.unlockedBadge != '' && incoming().unlockedBadges.hasAll(existing().unlockedBadges) && incoming().unlockedBadges.size() == existing().unlockedBadges.size() + 1 && ledger.unlockedBadge in incoming().unlockedBadges)
+             ) &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'coins',
+               'unlockedItems',
+               'unlockedBadges',
+               'equippedBoardTheme',
+               'equippedDiceTheme',
+               'equippedTokenStyle',
+               'equippedBadgeId',
+               'dailyQuestStreak',
+               'lastLedgerTxId',
+               'updatedAt'
+             ]);
+    }
+
     match /users/{userId} {
-      // Newly registered users can read (including non-existent check) and create/update their own profile & game data.
+      // Newly registered users can check, create, and read their own profile.
+      // Delete is permanently forbidden to prevent reset-farming starter coins.
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
       allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
 
@@ -234,6 +619,14 @@ service cloud.firestore {
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
+                       incoming().coins == 250 &&
+                       incoming().unlockedItems.size() == 0 &&
+                       incoming().unlockedBadges.size() == 0 &&
+                       incoming().lastLedgerTxId == '' &&
+                       incoming().equippedBoardTheme in starterBoardIds() &&
+                       incoming().equippedDiceTheme in starterDiceIds() &&
+                       incoming().equippedTokenStyle in starterTokenIds() &&
+                       incoming().equippedBadgeId == '' &&
                        incoming().keys().hasAll([
                          'userId',
                          'displayName',
@@ -250,6 +643,7 @@ service cloud.firestore {
                          'unlockedItems',
                          'unlockedBadges',
                          'dailyQuestStreak',
+                         'lastLedgerTxId',
                          'createdAt',
                          'updatedAt'
                        ]) &&
@@ -269,6 +663,7 @@ service cloud.firestore {
                          'unlockedItems',
                          'unlockedBadges',
                          'dailyQuestStreak',
+                         'lastLedgerTxId',
                          'createdAt',
                          'updatedAt'
                        ]) &&
@@ -278,32 +673,84 @@ service cloud.firestore {
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        isValidUserProfile(incoming()) &&
+                       hasEquippedUnlocked(incoming()) &&
                        incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'displayName',
-                         'avatarId',
-                         'coins',
-                         'gamesPlayed',
-                         'gamesWon',
-                         'totalCaptures',
-                         'totalSixes',
-                         'equippedBoardTheme',
-                         'equippedDiceTheme',
-                         'equippedTokenStyle',
-                         'equippedBadgeId',
-                         'unlockedItems',
-                         'unlockedBadges',
-                         'dailyQuestStreak',
-                         'updatedAt'
-                       ]);
+                       incoming().createdAt == existing().createdAt && (
+                         // Branch 1: Non-economy profile, stats, and equip updates (cannot alter coins, unlocks, or ledger pointer)
+                         (
+                           incoming().coins == existing().coins &&
+                           incoming().unlockedItems == existing().unlockedItems &&
+                           incoming().unlockedBadges == existing().unlockedBadges &&
+                           incoming().lastLedgerTxId == existing().lastLedgerTxId &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'displayName',
+                             'avatarId',
+                             'gamesPlayed',
+                             'gamesWon',
+                             'totalCaptures',
+                             'totalSixes',
+                             'equippedBoardTheme',
+                             'equippedDiceTheme',
+                             'equippedTokenStyle',
+                             'equippedBadgeId',
+                             'dailyQuestStreak',
+                             'updatedAt'
+                           ])
+                         ) ||
+                         // Branch 2: Atomic ledger-verified economy update
+                         isAtomicUserEconomyUpdate(userId)
+                       );
 
-      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow delete: if false;
+
+      match /coin_ledger/{txId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(txId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId && resource.data.userId == request.auth.uid;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(txId) &&
+                         request.auth.uid == userId &&
+                         incoming().keys().hasAll([
+                           'txId',
+                           'userId',
+                           'type',
+                           'delta',
+                           'balanceBefore',
+                           'balanceAfter',
+                           'unlockedItem',
+                           'unlockedBadge',
+                           'roomId',
+                           'tourneyId',
+                           'questId',
+                           'dayKey',
+                           'proofRoomIds',
+                           'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'txId',
+                           'userId',
+                           'type',
+                           'delta',
+                           'balanceBefore',
+                           'balanceAfter',
+                           'unlockedItem',
+                           'unlockedBadge',
+                           'roomId',
+                           'tourneyId',
+                           'questId',
+                           'dayKey',
+                           'proofRoomIds',
+                           'createdAt'
+                         ]) &&
+                         isValidCoinLedgerEntry(userId, txId, incoming());
+
+        allow update, delete: if false;
+      }
     }
 
     match /leaderboard/{userId} {
       // Signed-in players can read ranked entries (and own missing doc check on sign-up).
-      // Client queries filter with whereGreaterThanOrEqualTo("trophies", 0) to match list guard.
       allow get: if isSignedIn() &&
                     isValidId(userId) &&
                     (request.auth.uid == userId || (resource != null && existing().trophies >= 0));
@@ -365,18 +812,42 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 
+    function isAuthorizedTournamentRoomCreate(data) {
+      let t = get(/databases/$(database)/documents/online_tournaments/$(data.tournamentId)).data;
+      return isValidTourneyCode(data.tournamentId) &&
+             data.tournamentMatchId.size() >= 1 &&
+             data.maxPlayers == 2 &&
+             exists(/databases/$(database)/documents/online_tournaments/$(data.tournamentId)) &&
+             t.status == 'playing' &&
+             request.auth.uid in t.participantUids;
+    }
+
+    function isValidTournamentFinish(tourneyId, data) {
+      let finalMatch = data.matches[data.matches.size() - 1];
+      let finalRoom = get(/databases/$(database)/documents/online_rooms/$(finalMatch.roomCode)).data;
+      return data.championUid != '' &&
+             data.runnerUpUid != '' &&
+             finalMatch.winnerUid == data.championUid &&
+             isValidRoomCode(finalMatch.roomCode) &&
+             exists(/databases/$(database)/documents/online_rooms/$(finalMatch.roomCode)) &&
+             finalRoom.status == 'finished' &&
+             finalRoom.matchMode == 'tournament' &&
+             finalRoom.tournamentId == tourneyId &&
+             finalRoom.winnerUids.size() >= 1 &&
+             finalRoom.winnerUids[0] == data.championUid &&
+             data.runnerUpUid in finalRoom.memberUids;
+    }
+
     match /online_rooms/{roomId} {
-      // Direct code lookup allowed while waiting or non-existent check; in-match/finished rooms readable only by members.
       allow get: if isSignedIn() &&
-                    isValidId(roomId) &&
+                    isValidRoomCode(roomId) &&
                     (resource == null || existing().status == 'waiting' || request.auth.uid in existing().memberUids);
 
-      // List queries allowed ONLY for public waiting rooms or rooms where user is a member.
       allow list: if isSignedIn() &&
                      (resource.data.publicListing == true || request.auth.uid in resource.data.memberUids);
 
       allow create: if isSignedIn() &&
-                       isValidId(roomId) &&
+                       isValidRoomCode(roomId) &&
                        incoming().roomCode == roomId &&
                        incoming().hostUid == request.auth.uid &&
                        incoming().status == 'waiting' &&
@@ -385,7 +856,16 @@ service cloud.firestore {
                        incoming().members.size() == 1 &&
                        incoming().members[0].uid == request.auth.uid &&
                        incoming().winnerUids.size() == 0 &&
+                       incoming().standingsUids.size() == 0 &&
+                       incoming().firstOpeningUid == '' &&
+                       incoming().firstHomeUid == '' &&
+                       incoming().dayKey == '' &&
+                       incoming().actionSummaryByUid.size() == 0 &&
                        incoming().seq == 0 &&
+                       (
+                         (incoming().matchMode != 'tournament' && incoming().tournamentId == '' && incoming().tournamentMatchId == '') ||
+                         (incoming().matchMode == 'tournament' && isAuthorizedTournamentRoomCreate(incoming()))
+                       ) &&
                        incoming().keys().hasAll([
                          'roomCode',
                          'hostUid',
@@ -400,6 +880,13 @@ service cloud.firestore {
                          'members',
                          'rules',
                          'winnerUids',
+                         'standingsUids',
+                         'firstOpeningUid',
+                         'firstHomeUid',
+                         'dayKey',
+                         'actionSummaryByUid',
+                         'tournamentId',
+                         'tournamentMatchId',
                          'seq',
                          'createdAt',
                          'updatedAt'
@@ -418,6 +905,13 @@ service cloud.firestore {
                          'members',
                          'rules',
                          'winnerUids',
+                         'standingsUids',
+                         'firstOpeningUid',
+                         'firstHomeUid',
+                         'dayKey',
+                         'actionSummaryByUid',
+                         'tournamentId',
+                         'tournamentMatchId',
                          'seq',
                          'createdAt',
                          'updatedAt'
@@ -425,12 +919,14 @@ service cloud.firestore {
                        isValidOnlineRoom(incoming());
 
       allow update: if isSignedIn() &&
-                       isValidId(roomId) &&
+                       isValidRoomCode(roomId) &&
                        isValidOnlineRoom(incoming()) &&
                        !(existing().status in ['finished', 'closed']) &&
                        incoming().roomCode == existing().roomCode &&
                        incoming().hostUid == existing().hostUid &&
                        incoming().matchMode == existing().matchMode &&
+                       incoming().tournamentId == existing().tournamentId &&
+                       incoming().tournamentMatchId == existing().tournamentMatchId &&
                        incoming().createdAt == existing().createdAt && (
                          // Action 1: Join a waiting room
                          (
@@ -490,7 +986,7 @@ service cloud.firestore {
                              'updatedAt'
                            ])
                          ) ||
-                         // Action 5: Host transitions to terminal finished/closed state
+                         // Action 5: Host transitions to terminal finished/closed state with standings & action proofs
                          (
                            request.auth.uid == existing().hostUid &&
                            (
@@ -498,27 +994,40 @@ service cloud.firestore {
                              (existing().status == 'playing' && incoming().status in ['finished', 'closed'])
                            ) &&
                            incoming().publicListing == false &&
+                           (
+                             incoming().status == 'closed' ||
+                             (
+                               isValidDayKey(incoming().dayKey) &&
+                               incoming().winnerUids.size() >= 1 &&
+                               incoming().standingsUids.size() >= 1
+                             )
+                           ) &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'status',
                              'publicListing',
                              'winnerUids',
+                             'standingsUids',
+                             'firstOpeningUid',
+                             'firstHomeUid',
+                             'dayKey',
+                             'actionSummaryByUid',
                              'updatedAt'
                            ])
                          )
                        );
 
-      allow delete: if isSignedIn() && isValidId(roomId) && request.auth.uid == existing().hostUid;
+      allow delete: if isSignedIn() && isValidRoomCode(roomId) && request.auth.uid == existing().hostUid;
 
       match /events/{eventId} {
         allow get: if isSignedIn() &&
-                      isValidId(roomId) &&
+                      isValidRoomCode(roomId) &&
                       isValidId(eventId) &&
                       request.auth.uid in existing().memberUids;
 
         allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
 
         allow create: if isSignedIn() &&
-                         isValidId(roomId) &&
+                         isValidRoomCode(roomId) &&
                          isValidId(eventId) &&
                          incoming().keys().hasAll([
                            'roomId',
@@ -560,6 +1069,163 @@ service cloud.firestore {
 
         allow update, delete: if false;
       }
+    }
+
+    match /online_tournaments/{tourneyId} {
+      allow get: if isSignedIn() && isValidTourneyCode(tourneyId);
+      allow list: if isSignedIn() &&
+                     (resource.data.publicListing == true || request.auth.uid in resource.data.participantUids);
+
+      allow create: if isSignedIn() &&
+                       isValidTourneyCode(tourneyId) &&
+                       incoming().tourneyId == tourneyId &&
+                       incoming().hostUid == request.auth.uid &&
+                       incoming().status == 'waiting' &&
+                       incoming().publicListing == true &&
+                       incoming().participantUids == [request.auth.uid] &&
+                       incoming().participants.size() == 1 &&
+                       incoming().participants[0].uid == request.auth.uid &&
+                       incoming().refundedUids.size() == 0 &&
+                       incoming().payoutClaimedUids.size() == 0 &&
+                       incoming().matches.size() == 0 &&
+                       incoming().championUid == '' &&
+                       incoming().runnerUpUid == '' &&
+                       existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_in_' + tourneyId + '_' + request.auth.uid)) &&
+                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_in_' + tourneyId + '_' + request.auth.uid)).data.type == 'TOURNAMENT_ENTRY' &&
+                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_in_' + tourneyId + '_' + request.auth.uid)).data.delta == -incoming().entryFee &&
+                       incoming().keys().hasAll([
+                         'tourneyId',
+                         'title',
+                         'hostUid',
+                         'hostName',
+                         'status',
+                         'bracketSize',
+                         'entryFee',
+                         'tokensPerPlayer',
+                         'publicListing',
+                         'participantUids',
+                         'participants',
+                         'refundedUids',
+                         'payoutClaimedUids',
+                         'matches',
+                         'championUid',
+                         'runnerUpUid',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'tourneyId',
+                         'title',
+                         'hostUid',
+                         'hostName',
+                         'status',
+                         'bracketSize',
+                         'entryFee',
+                         'tokensPerPlayer',
+                         'publicListing',
+                         'participantUids',
+                         'participants',
+                         'refundedUids',
+                         'payoutClaimedUids',
+                         'matches',
+                         'championUid',
+                         'runnerUpUid',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       isValidOnlineTournament(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidTourneyCode(tourneyId) &&
+                       isValidOnlineTournament(incoming()) &&
+                       existing().status != 'cancelled' &&
+                       incoming().tourneyId == existing().tourneyId &&
+                       incoming().hostUid == existing().hostUid &&
+                       incoming().hostName == existing().hostName &&
+                       incoming().bracketSize == existing().bracketSize &&
+                       incoming().entryFee == existing().entryFee &&
+                       incoming().tokensPerPlayer == existing().tokensPerPlayer &&
+                       incoming().createdAt == existing().createdAt && (
+                         existing().status == 'waiting' ? (
+                           // Action A: Join waiting tournament (atomic entry fee debit required)
+                           (
+                             incoming().status == 'waiting' &&
+                             !(request.auth.uid in existing().participantUids) &&
+                             !(request.auth.uid in existing().refundedUids) &&
+                             request.auth.uid in incoming().participantUids &&
+                             incoming().participantUids.size() == existing().participantUids.size() + 1 &&
+                             incoming().participantUids.size() <= existing().bracketSize &&
+                             incoming().participantUids.hasAll(existing().participantUids) &&
+                             incoming().participants.size() == existing().participants.size() + 1 &&
+                             existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_in_' + tourneyId + '_' + request.auth.uid)) &&
+                             getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_in_' + tourneyId + '_' + request.auth.uid)).data.type == 'TOURNAMENT_ENTRY' &&
+                             getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_in_' + tourneyId + '_' + request.auth.uid)).data.delta == -existing().entryFee &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'participants', 'updatedAt'])
+                           ) ||
+                           // Action B: Non-host leaves waiting tournament (atomic entry refund required)
+                           (
+                             incoming().status == 'waiting' &&
+                             request.auth.uid in existing().participantUids &&
+                             request.auth.uid != existing().hostUid &&
+                             !(request.auth.uid in existing().refundedUids) &&
+                             !(request.auth.uid in incoming().participantUids) &&
+                             request.auth.uid in incoming().refundedUids &&
+                             incoming().refundedUids.hasAll(existing().refundedUids) &&
+                             incoming().refundedUids.size() == existing().refundedUids.size() + 1 &&
+                             existing().participantUids.hasAll(incoming().participantUids) &&
+                             incoming().participantUids.size() == existing().participantUids.size() - 1 &&
+                             incoming().participants.size() == existing().participants.size() - 1 &&
+                             existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_ref_' + tourneyId + '_' + request.auth.uid)) &&
+                             getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_ref_' + tourneyId + '_' + request.auth.uid)).data.type == 'TOURNAMENT_REFUND' &&
+                             getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_ref_' + tourneyId + '_' + request.auth.uid)).data.delta == existing().entryFee &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'participants', 'refundedUids', 'updatedAt'])
+                           ) ||
+                           // Action C: Host cancels waiting tournament (members claim atomic refund individually)
+                           (
+                             request.auth.uid == existing().hostUid &&
+                             incoming().status == 'cancelled' &&
+                             incoming().publicListing == false &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'publicListing', 'updatedAt'])
+                           ) ||
+                           // Action D: Host starts filled bracket
+                           (
+                             request.auth.uid == existing().hostUid &&
+                             incoming().status == 'playing' &&
+                             existing().participantUids.size() == existing().bracketSize &&
+                             incoming().publicListing == false &&
+                             incoming().matches.size() == existing().bracketSize - 1 &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'publicListing', 'matches', 'updatedAt'])
+                           )
+                         ) : (
+                           existing().status == 'playing' ? (
+                             // Action E & F: Bracket participant binds roomCode, advances match winner, or crowns verified Final champion + runner-up
+                             incoming().status in ['playing', 'finished'] &&
+                             request.auth.uid in existing().participantUids &&
+                             incoming().matches.size() == existing().matches.size() &&
+                             (incoming().championUid == '' || incoming().championUid in existing().participantUids) &&
+                             (incoming().runnerUpUid == '' || (incoming().runnerUpUid in existing().participantUids && incoming().runnerUpUid != incoming().championUid)) &&
+                             (incoming().status == 'playing' || isValidTournamentFinish(tourneyId, incoming())) &&
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly(['matches', 'updatedAt']) ||
+                               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matches', 'championUid', 'runnerUpUid', 'updatedAt'])
+                             )
+                           ) : (
+                             // Action G: Champion or Runner-Up marks their payout claimed atomically with TOURNAMENT_PAYOUT ledger entry
+                             existing().status == 'finished' &&
+                             incoming().status == 'finished' &&
+                             request.auth.uid in [existing().championUid, existing().runnerUpUid] &&
+                             !(request.auth.uid in existing().payoutClaimedUids) &&
+                             request.auth.uid in incoming().payoutClaimedUids &&
+                             incoming().payoutClaimedUids.hasAll(existing().payoutClaimedUids) &&
+                             incoming().payoutClaimedUids.size() == existing().payoutClaimedUids.size() + 1 &&
+                             existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_out_' + tourneyId)) &&
+                             getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_out_' + tourneyId)).data.type == 'TOURNAMENT_PAYOUT' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['payoutClaimedUids', 'updatedAt'])
+                           )
+                         )
+                       );
+
+      allow delete: if false;
     }
   }
 }

@@ -10,6 +10,8 @@ import com.example.bluetooth.BluetoothMessage
 import com.example.bluetooth.BluetoothRole
 import com.example.bluetooth.BluetoothUiState
 import com.example.bluetooth.DiscoveredBluetoothDevice
+import com.example.data.CoinEconomyCatalog
+import com.example.data.CoinEconomyRepository
 import com.example.data.DailyMissionType
 import com.example.data.LudoStats
 import com.example.data.LudoStatsRepository
@@ -17,12 +19,17 @@ import com.example.data.MatchReplay
 import com.example.data.MatchReplayCodec
 import com.example.data.MatchReplayRepository
 import com.example.data.MatchRewardCalculator
+import com.example.data.OnlineActionSummary
+import com.example.data.OnlineDailyQuestSnapshot
 import com.example.data.OnlineEvent
 import com.example.data.OnlineMatchRepository
 import com.example.data.OnlineRoom
+import com.example.data.OnlineTournament
+import com.example.data.OnlineTournamentRepository
 import com.example.data.ReplayEventType
 import com.example.data.ReplayFrame
 import com.example.data.ShopCategory
+import com.example.data.UserProfile
 import com.example.data.UserProfileRepository
 import com.example.game.AiDifficulty
 import com.example.game.BoardGeometry
@@ -51,10 +58,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.security.SecureRandom
 import kotlin.random.Random
 
 enum class AppScreen {
@@ -109,6 +118,18 @@ data class OnlineUiState(
   val errorMessage: String? = null,
 )
 
+data class OnlineTournamentUiState(
+  val openTournaments: List<OnlineTournament> = emptyList(),
+  val myTournaments: List<OnlineTournament> = emptyList(),
+  val isLoadingOpen: Boolean = false,
+  val selectedTourneyId: String? = null,
+  val joinCodeInput: String = "",
+  val isBusy: Boolean = false,
+  val statusMessage: String? = null,
+  val errorMessage: String? = null,
+  val showCoinTournamentsTab: Boolean = false,
+)
+
 data class LudoGameUiState(
   val config: MatchConfig = MatchConfig(),
   val players: List<PlayerConfig> = emptyList(),
@@ -150,6 +171,7 @@ data class LudoGameUiState(
   val isQuickOnlineMatch: Boolean = false,
   val localOnlineColor: PlayerColor? = null,
   val isTournamentMatch: Boolean = false,
+  val isOnlineTournamentMatch: Boolean = false,
   val tournamentMatchLabel: String? = null,
 ) {
   val currentPlayer: PlayerConfig?
@@ -171,16 +193,96 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
 
   private val statsRepository = LudoStatsRepository(application.applicationContext)
   private val userProfileRepository = UserProfileRepository(application.applicationContext)
+  private val coinEconomyRepository = CoinEconomyRepository(application.applicationContext)
   private val onlineRepository = OnlineMatchRepository(application.applicationContext)
+  private val onlineTournamentRepository = OnlineTournamentRepository(application.applicationContext)
   private val replayRepository = MatchReplayRepository(application.applicationContext)
   val soundEngine = SoundEngine(application.applicationContext)
   val bluetoothManager = BluetoothLudoManager(application.applicationContext)
   private val cloudHydratedUids = mutableSetOf<String>()
 
-  val stats: StateFlow<LudoStats> = statsRepository.statsFlow
-    .stateIn(viewModelScope, SharingStarted.Eagerly, LudoStats())
+  private val _cloudProfile = MutableStateFlow<UserProfile?>(null)
+  private val _onlineDailyQuests = MutableStateFlow<OnlineDailyQuestSnapshot?>(null)
+  private val _economyMessage = MutableStateFlow<String?>(null)
+  val economyMessage: StateFlow<String?> = _economyMessage.asStateFlow()
+
+  private val _onlineTournamentState = MutableStateFlow(OnlineTournamentUiState())
+  val onlineTournamentState: StateFlow<OnlineTournamentUiState> = _onlineTournamentState.asStateFlow()
+
+  val stats: StateFlow<LudoStats> = combine(
+    statsRepository.statsFlow,
+    _cloudProfile,
+    _onlineDailyQuests,
+  ) { local, cloud, quests ->
+    val todayKey = MatchRewardCalculator.currentDayKey()
+    if (cloud == null) {
+      val safeBoard = if (local.equippedBoardTheme in LudoStats.DEFAULT_UNLOCKED_ITEMS) {
+        local.equippedBoardTheme
+      } else "board_classic"
+      val safeDice = if (local.equippedDiceTheme in LudoStats.DEFAULT_UNLOCKED_ITEMS) {
+        local.equippedDiceTheme
+      } else "dice_ivory"
+      val safeToken = if (local.equippedTokenStyle in LudoStats.DEFAULT_UNLOCKED_ITEMS) {
+        local.equippedTokenStyle
+      } else "token_classic"
+      local.copy(
+        isBackendEconomySynced = false,
+        coins = 0,
+        unlockedItems = LudoStats.DEFAULT_UNLOCKED_ITEMS,
+        unlockedBadges = emptySet(),
+        equippedBadgeId = "",
+        equippedBoardTheme = safeBoard,
+        equippedDiceTheme = safeDice,
+        equippedTokenStyle = safeToken,
+        dailyMissionDayKey = todayKey,
+        dailyMissions = DailyMissionType.entries.map {
+          com.example.data.DailyMissionProgress(type = it, current = 0, claimed = false)
+        },
+        dailyQuestStreak = 0,
+        dailyGrandBonusClaimed = false,
+      )
+    } else {
+      val unlockedItems = LudoStats.DEFAULT_UNLOCKED_ITEMS + cloud.unlockedItems
+      val unlockedBadges = cloud.unlockedBadges.toSet()
+      val board = local.equippedBoardTheme.takeIf { it in unlockedItems }
+        ?: cloud.equippedBoardTheme.takeIf { it in unlockedItems }
+        ?: "board_classic"
+      val dice = local.equippedDiceTheme.takeIf { it in unlockedItems }
+        ?: cloud.equippedDiceTheme.takeIf { it in unlockedItems }
+        ?: "dice_ivory"
+      val token = local.equippedTokenStyle.takeIf { it in unlockedItems }
+        ?: cloud.equippedTokenStyle.takeIf { it in unlockedItems }
+        ?: "token_classic"
+      val badge = local.equippedBadgeId.takeIf { it.isEmpty() || it in unlockedBadges }
+        ?: cloud.equippedBadgeId.takeIf { it in unlockedBadges }
+        ?: ""
+      val questMissions = if (quests != null && quests.dayKey == todayKey) {
+        quests.missions
+      } else {
+        DailyMissionType.entries.map {
+          com.example.data.DailyMissionProgress(type = it, current = 0, claimed = false)
+        }
+      }
+      local.copy(
+        isBackendEconomySynced = true,
+        coins = cloud.coins.coerceAtLeast(0),
+        unlockedItems = unlockedItems,
+        unlockedBadges = unlockedBadges,
+        equippedBadgeId = badge,
+        equippedBoardTheme = board,
+        equippedDiceTheme = dice,
+        equippedTokenStyle = token,
+        dailyMissionDayKey = todayKey,
+        dailyMissions = questMissions,
+        dailyQuestStreak = cloud.dailyQuestStreak,
+        dailyGrandBonusClaimed = quests?.dayKey == todayKey && quests.grandBonusClaimed,
+      )
+    }
+  }.stateIn(viewModelScope, SharingStarted.Eagerly, LudoStats())
 
   val lastReplay: StateFlow<MatchReplay?> = replayRepository.lastReplay
+
+  private val secureRandom = SecureRandom()
 
   val bluetoothState: StateFlow<BluetoothUiState> = bluetoothManager.uiState
 
@@ -212,9 +314,12 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
   private var burstJob: Job? = null
   private var timerJob: Job? = null
   private var bonusBannerJob: Job? = null
+  private var cloudProfileJob: Job? = null
   private var onlinePublicRoomsJob: Job? = null
   private var onlineRoomJob: Job? = null
   private var onlineEventsJob: Job? = null
+  private var onlineOpenTourneysJob: Job? = null
+  private var onlineMyTourneysJob: Job? = null
   private var bluetoothGuestQueueJob: Job? = null
   private var bluetoothGuestResultQueue: Channel<BluetoothMessage> = Channel(Channel.UNLIMITED)
   private var bluetoothHostActionQueueJob: Job? = null
@@ -235,12 +340,14 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
   private var onlineMatchRole: OnlineRole = OnlineRole.NONE
   private var onlineMemberUidByColor: Map<PlayerColor, String> = emptyMap()
   private var onlineLocalUid: String? = null
+  private var activeObservedUid: String? = null
   private var onlineLocalColor: PlayerColor? = null
   private var onlineHostSeq: Int = 0
   private var onlineGuestActionCounter: Int = 0
   private var onlineGuestSentActionKey: String? = null
   private val processedOnlineEventIds = mutableSetOf<String>()
   private var onlineMatchStartedForRoomCode: String? = null
+  private var claimedFinishedRoomCode: String? = null
   private val liveReplayFrames = mutableListOf<ReplayFrame>()
   private var activeReplayModeLabel: String = "Offline"
   private var replayReturnScreen: AppScreen = AppScreen.PLAY_HUB
@@ -326,6 +433,61 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun onAuthUserChanged(uid: String?) {
+    onOnlineAuthChanged(uid)
+    if (uid == null) {
+      activeObservedUid = null
+      cloudProfileJob?.cancel()
+      cloudProfileJob = null
+      onlineOpenTourneysJob?.cancel()
+      onlineOpenTourneysJob = null
+      onlineMyTourneysJob?.cancel()
+      onlineMyTourneysJob = null
+      _cloudProfile.value = null
+      _onlineDailyQuests.value = null
+      _onlineTournamentState.value = OnlineTournamentUiState()
+      return
+    }
+    if (activeObservedUid != uid) {
+      activeObservedUid = uid
+      startObservingCloudProfile(uid)
+      refreshOnlineDailyQuests()
+      startObservingOnlineTournaments()
+    }
+  }
+
+  private fun startObservingCloudProfile(uid: String) {
+    cloudProfileJob?.cancel()
+    cloudProfileJob = viewModelScope.launch {
+      userProfileRepository.observeOwnProfile(uid)
+        .catch { err ->
+          if (err is CancellationException) throw err
+        }
+        .collect { profile ->
+          _cloudProfile.value = profile
+          if (profile != null && cloudHydratedUids.add(uid)) {
+            statsRepository.mergeCloudProfile(profile)
+          }
+        }
+    }
+  }
+
+  fun refreshOnlineDailyQuests() {
+    if (onlineLocalUid == null) {
+      _onlineDailyQuests.value = null
+      return
+    }
+    viewModelScope.launch {
+      coinEconomyRepository.loadOnlineDailyQuestSnapshot().onSuccess { snapshot ->
+        _onlineDailyQuests.value = snapshot
+      }
+    }
+  }
+
+  fun clearEconomyMessage() {
+    _economyMessage.value = null
+  }
+
   fun syncSignedInUserProfile(
     uid: String,
     stats: LudoStats,
@@ -338,8 +500,14 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         googleFallbackName = googleFallbackName,
       )
       val cloudProfile = result.getOrNull()
-      if (cloudProfile != null && cloudHydratedUids.add(uid)) {
-        statsRepository.mergeCloudProfile(cloudProfile)
+      if (cloudProfile != null) {
+        if (_cloudProfile.value == null) {
+          _cloudProfile.value = cloudProfile
+        }
+        if (cloudHydratedUids.add(uid)) {
+          statsRepository.mergeCloudProfile(cloudProfile)
+        }
+        refreshOnlineDailyQuests()
       }
     }
   }
@@ -393,42 +561,118 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     soundEngine.playUiTap()
     viewModelScope.launch {
       statsRepository.updateProfile(name, avatarId)
+      val uid = onlineLocalUid
+      if (uid != null) {
+        val current = stats.value.copy(
+          profileName = name.trim().ifEmpty { "Player 1" }.take(16),
+          avatarId = avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID),
+        )
+        userProfileRepository.ensureAndSyncProfile(uid, current)
+      }
     }
   }
 
   fun purchaseOrEquipShopItem(itemId: String, cost: Int, category: ShopCategory) {
     soundEngine.playUiTap()
+    val uid = onlineLocalUid
+    val isStarterFree = itemId in CoinEconomyCatalog.STARTER_FREE_ITEMS
+    if (isStarterFree && uid == null) {
+      viewModelScope.launch {
+        statsRepository.equipCosmeticLocally(itemId, category)
+      }
+      return
+    }
+    if (uid == null) {
+      _economyMessage.value = "Sign in with Google to spend or sync Coins and unlock items."
+      return
+    }
     viewModelScope.launch {
-      statsRepository.purchaseOrEquipItem(itemId, cost, category)
+      if (isStarterFree) {
+        statsRepository.equipCosmeticLocally(itemId, category, stats.value.unlockedItems)
+      }
+      val res = coinEconomyRepository.purchaseOrEquipItem(itemId, category)
+      res.onSuccess { outcome ->
+        val updatedUnlocked = stats.value.unlockedItems + outcome.itemId
+        statsRepository.equipCosmeticLocally(outcome.itemId, category, updatedUnlocked)
+        _cloudProfile.update { cp ->
+          cp?.copy(
+            coins = outcome.newCoinBalance,
+            unlockedItems = if (outcome.unlockedNow) (cp.unlockedItems + outcome.itemId).distinct() else cp.unlockedItems,
+            equippedBoardTheme = if (category == ShopCategory.BOARD) outcome.itemId else cp.equippedBoardTheme,
+            equippedDiceTheme = if (category == ShopCategory.DICE) outcome.itemId else cp.equippedDiceTheme,
+            equippedTokenStyle = if (category == ShopCategory.TOKEN) outcome.itemId else cp.equippedTokenStyle,
+          )
+        }
+        if (outcome.unlockedNow) {
+          soundEngine.playGoalReach()
+          _economyMessage.value = "Unlocked! Remaining balance: ${outcome.newCoinBalance} Coins."
+        }
+      }.onFailure { err ->
+        _economyMessage.value = err.localizedMessage ?: "Unable to complete Coin purchase."
+      }
     }
   }
 
   fun claimDailyMission(type: DailyMissionType) {
+    val uid = onlineLocalUid
+    if (uid == null) {
+      soundEngine.playUiTap()
+      _economyMessage.value = "Sign in with Google and finish Random Match or Coin Cup games online to claim Daily Quest Coins."
+      return
+    }
     viewModelScope.launch {
-      val result = statsRepository.claimDailyMissionRewardWithDetails(type)
-      if (result.coinsAwarded > 0) {
+      val res = coinEconomyRepository.claimDailyMission(type)
+      res.onSuccess { claim ->
         soundEngine.playGoalReach()
-      } else {
+        refreshOnlineDailyQuests()
+        _economyMessage.value = buildString {
+          append("Claimed +${claim.coinsAwarded} Coins")
+          claim.unlockedSkinTitle?.let { append(" • Unlocked $it") }
+          claim.unlockedBadge?.let { append(" • Badge: ${it.title}") }
+          append("!")
+        }
+      }.onFailure { err ->
         soundEngine.playUiTap()
+        _economyMessage.value = err.localizedMessage ?: "Complete this quest in Random Match or Coin Cup first."
       }
     }
   }
 
   fun claimDailyGrandBonus() {
+    val uid = onlineLocalUid
+    if (uid == null) {
+      soundEngine.playUiTap()
+      _economyMessage.value = "Sign in with Google to claim the Daily Grand Chest."
+      return
+    }
     viewModelScope.launch {
-      val result = statsRepository.claimDailyGrandBonus()
-      if (result.coinsAwarded > 0) {
+      val res = coinEconomyRepository.claimDailyGrandChest()
+      res.onSuccess { claim ->
         soundEngine.playGoalReach()
-      } else {
+        refreshOnlineDailyQuests()
+        _economyMessage.value = "Daily Grand Chest opened! +${claim.coinsAwarded} Coins!"
+      }.onFailure { err ->
         soundEngine.playUiTap()
+        _economyMessage.value = err.localizedMessage ?: "Complete and claim all 5 daily quests first."
       }
     }
   }
 
   fun equipProfileBadge(badgeId: String) {
     soundEngine.playUiTap()
+    val uid = onlineLocalUid
+    if (uid == null) {
+      _economyMessage.value = "Sign in with Google to equip earned Profile Badges."
+      return
+    }
     viewModelScope.launch {
-      statsRepository.equipProfileBadge(badgeId)
+      val allowedBadges = stats.value.unlockedBadges
+      if (badgeId.isNotEmpty() && badgeId !in allowedBadges) {
+        _economyMessage.value = "Earn this badge in Online Daily Quests first."
+        return@launch
+      }
+      statsRepository.equipProfileBadgeLocally(badgeId, allowedBadges)
+      userProfileRepository.ensureAndSyncProfile(uid, stats.value.copy(equippedBadgeId = badgeId))
     }
   }
 
@@ -436,11 +680,17 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     soundEngine.playUiTap()
     _hubTab.value = tab
     _screen.value = AppScreen.PLAY_HUB
+    if (onlineLocalUid != null && (tab == HubTab.SHOP || tab == HubTab.PROFILE || tab == HubTab.STATS)) {
+      refreshOnlineDailyQuests()
+    }
   }
 
   fun selectHubTab(tab: HubTab) {
     soundEngine.playUiTap()
     _hubTab.value = tab
+    if (onlineLocalUid != null && (tab == HubTab.SHOP || tab == HubTab.PROFILE || tab == HubTab.STATS)) {
+      refreshOnlineDailyQuests()
+    }
   }
 
   fun backToWelcome() {
@@ -480,8 +730,24 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       statsRepository.updateProfile(sanitized, avatarId)
       val diceOption = DICE_SKIN_OPTIONS.firstOrNull { it.id == diceThemeId }
-      if (diceOption != null && diceThemeId != stats.value.equippedDiceTheme && (diceOption.cost == 0 || diceOption.id in currentUnlocked)) {
-        statsRepository.purchaseOrEquipItem(diceOption.id, diceOption.cost, ShopCategory.DICE)
+      val uid = onlineLocalUid
+      if (diceOption != null && diceThemeId != stats.value.equippedDiceTheme &&
+        (diceOption.id in CoinEconomyCatalog.STARTER_FREE_ITEMS || diceOption.id in currentUnlocked)
+      ) {
+        statsRepository.equipCosmeticLocally(diceOption.id, ShopCategory.DICE, currentUnlocked)
+        if (uid != null) {
+          coinEconomyRepository.purchaseOrEquipItem(diceOption.id, ShopCategory.DICE)
+        }
+      }
+      if (uid != null) {
+        userProfileRepository.ensureAndSyncProfile(
+          uid,
+          stats.value.copy(
+            profileName = sanitized,
+            avatarId = avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID),
+            equippedDiceTheme = if (diceOption != null && (diceOption.id in CoinEconomyCatalog.STARTER_FREE_ITEMS || diceOption.id in currentUnlocked)) diceOption.id else stats.value.equippedDiceTheme,
+          ),
+        )
       }
     }
     _setupConfig.update { cfg ->
@@ -512,10 +778,10 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     soundEngine.playUiTap()
     if (_screen.value != AppScreen.MATCH_REPLAY) {
       replayReturnScreen = if (_screen.value == AppScreen.GAME) {
-        if (_gameState.value.isTournamentMatch && _tournamentState.value != null) {
-          AppScreen.TOURNAMENT
-        } else {
-          AppScreen.PLAY_HUB
+        when {
+          _gameState.value.isOnlineTournamentMatch -> AppScreen.ONLINE_LOBBY
+          _gameState.value.isTournamentMatch && _tournamentState.value != null -> AppScreen.TOURNAMENT
+          else -> AppScreen.PLAY_HUB
         }
       } else {
         _screen.value
@@ -810,19 +1076,37 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     broadcastBluetoothMusicSync(forceSnap = true)
   }
 
-  fun openOnlineLobby(uid: String?) {
+  fun openOnlineLobby(uid: String?, openCoinTournaments: Boolean = false) {
     soundEngine.playUiTap()
     onlineLocalUid = uid
+    _onlineTournamentState.update { it.copy(showCoinTournamentsTab = openCoinTournaments) }
     _screen.value = AppScreen.ONLINE_LOBBY
     if (uid != null && _onlineState.value.activeRoom == null) {
       startObservingOnlinePublicRooms()
+      startObservingOnlineTournaments()
     } else if (uid == null) {
       stopAllOnlineObservers()
       _onlineState.value = OnlineUiState()
+      _onlineTournamentState.value = OnlineTournamentUiState(showCoinTournamentsTab = openCoinTournaments)
+    }
+  }
+
+  fun openOnlineTournaments(uid: String?) {
+    openOnlineLobby(uid = uid, openCoinTournaments = true)
+  }
+
+  fun setOnlineLobbySubTab(showCoinTournaments: Boolean) {
+    soundEngine.playUiTap()
+    _onlineTournamentState.update {
+      it.copy(showCoinTournamentsTab = showCoinTournaments, errorMessage = null, statusMessage = null)
+    }
+    if (showCoinTournaments && onlineLocalUid != null && onlineOpenTourneysJob == null) {
+      startObservingOnlineTournaments()
     }
   }
 
   fun onOnlineAuthChanged(uid: String?) {
+    onAuthUserChanged(uid)
     if (uid == null) {
       onlineLocalUid = null
       stopAllOnlineObservers()
@@ -834,8 +1118,13 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     }
     val changed = onlineLocalUid != uid
     onlineLocalUid = uid
-    if (_screen.value == AppScreen.ONLINE_LOBBY && _onlineState.value.activeRoom == null && (changed || onlinePublicRoomsJob == null)) {
-      startObservingOnlinePublicRooms()
+    if (_screen.value == AppScreen.ONLINE_LOBBY && _onlineState.value.activeRoom == null) {
+      if (changed || onlinePublicRoomsJob == null) {
+        startObservingOnlinePublicRooms()
+      }
+      if (changed || onlineOpenTourneysJob == null) {
+        startObservingOnlineTournaments()
+      }
     }
   }
 
@@ -843,6 +1132,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     soundEngine.playUiTap()
     if (onlineLocalUid != null && _onlineState.value.activeRoom == null) {
       startObservingOnlinePublicRooms()
+      startObservingOnlineTournaments()
     }
   }
 
@@ -852,13 +1142,14 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun createOnlineRoom(publicRoom: Boolean) {
+    if (_onlineState.value.isBusy || _onlineState.value.activeRoom != null) return
     if (onlineLocalUid == null) {
       _onlineState.update { it.copy(errorMessage = "Please sign in with Google first.") }
       return
     }
     soundEngine.playUiTap()
     viewModelScope.launch {
-      _onlineState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = "Creating online room…") }
+      _onlineState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = "Creating Friends room…") }
       val curStats = stats.value
       val res = onlineRepository.createRoom(
         playerName = curStats.profileName,
@@ -881,6 +1172,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun joinOnlineRoomByCode(rawCode: String = _onlineState.value.roomCodeInput) {
+    if (_onlineState.value.isBusy || _onlineState.value.activeRoom != null) return
     if (onlineLocalUid == null) {
       _onlineState.update { it.copy(errorMessage = "Please sign in with Google first.") }
       return
@@ -908,16 +1200,17 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun quickMatchOnline() {
+  fun randomMatchOnline() {
+    if (_onlineState.value.isBusy || _onlineState.value.activeRoom != null) return
     if (onlineLocalUid == null) {
       _onlineState.update { it.copy(errorMessage = "Please sign in with Google first.") }
       return
     }
     soundEngine.playUiTap()
     viewModelScope.launch {
-      _onlineState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = "Finding an open match…") }
+      _onlineState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = "Searching for a Random Match…") }
       val curStats = stats.value
-      val res = onlineRepository.quickMatch(
+      val res = onlineRepository.randomMatch(
         playerName = curStats.profileName,
         avatarId = curStats.avatarId,
         fallbackConfig = _setupConfig.value,
@@ -929,12 +1222,14 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
           it.copy(
             isBusy = false,
             statusMessage = null,
-            errorMessage = err.localizedMessage ?: "Quick match failed.",
+            errorMessage = err.localizedMessage ?: "Random Match failed.",
           )
         }
       }
     }
   }
+
+  fun quickMatchOnline() = randomMatchOnline()
 
   fun updateOnlineRoomConfig(
     publicRoom: Boolean,
@@ -1029,8 +1324,10 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         onlineLocalColor = hostSeat.color
         onlineHostSeq = 0
         onlineGuestSentActionKey = null
+        claimedFinishedRoomCode = null
         processedOnlineEventIds.clear()
 
+        val tourneyMatchLabel = resolveOnlineTournamentLabel(room)
         _onlineState.update { it.copy(isBusy = false) }
         startObservingOnlineEvents(room.roomCode)
         startMatchInternal(
@@ -1038,10 +1335,326 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
           isBluetooth = false,
           isOnline = true,
           localColor = hostSeat.color,
+          tournamentMatchLabel = tourneyMatchLabel,
         )
       }.onFailure { err ->
         _onlineState.update {
           it.copy(isBusy = false, errorMessage = err.localizedMessage ?: "Unable to start online match.")
+        }
+      }
+    }
+  }
+
+  fun selectOnlineTournament(tourneyId: String?) {
+    soundEngine.playUiTap()
+    _onlineTournamentState.update {
+      it.copy(selectedTourneyId = tourneyId, errorMessage = null, statusMessage = null)
+    }
+  }
+
+  fun updateOnlineTournamentJoinCodeInput(code: String) {
+    val sanitized = code.uppercase().filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(16)
+    _onlineTournamentState.update { it.copy(joinCodeInput = sanitized, errorMessage = null) }
+  }
+
+  fun clearOnlineTournamentMessages() {
+    _onlineTournamentState.update { it.copy(errorMessage = null, statusMessage = null) }
+  }
+
+  fun createOnlineTournament(
+    title: String,
+    bracketSize: Int,
+    entryFee: Int,
+    tokensPerPlayer: Int,
+  ) {
+    if (_onlineTournamentState.value.isBusy) return
+    if (onlineLocalUid == null) {
+      _onlineTournamentState.update { it.copy(errorMessage = "Please sign in with Google first.") }
+      return
+    }
+    soundEngine.playUiTap()
+    viewModelScope.launch {
+      _onlineTournamentState.update {
+        it.copy(isBusy = true, errorMessage = null, statusMessage = "Staking $entryFee Coins & creating Coin Cup…")
+      }
+      val cur = stats.value
+      val res = onlineTournamentRepository.createTournament(
+        title = title,
+        bracketSize = bracketSize,
+        entryFee = entryFee,
+        tokensPerPlayer = tokensPerPlayer,
+        playerName = cur.profileName,
+        avatarId = cur.avatarId,
+      )
+      res.onSuccess { created ->
+        soundEngine.playGoalReach()
+        _onlineTournamentState.update {
+          it.copy(
+            isBusy = false,
+            selectedTourneyId = created.tourneyId,
+            statusMessage = "Cup ${created.tourneyId} live! Entry $entryFee Coins staked.",
+          )
+        }
+      }.onFailure { err ->
+        _onlineTournamentState.update {
+          it.copy(
+            isBusy = false,
+            statusMessage = null,
+            errorMessage = err.localizedMessage ?: "Failed to create Coin Cup.",
+          )
+        }
+      }
+    }
+  }
+
+  fun joinOnlineTournament(tourneyId: String = _onlineTournamentState.value.joinCodeInput) {
+    if (_onlineTournamentState.value.isBusy) return
+    if (onlineLocalUid == null) {
+      _onlineTournamentState.update { it.copy(errorMessage = "Please sign in with Google first.") }
+      return
+    }
+    soundEngine.playUiTap()
+    viewModelScope.launch {
+      _onlineTournamentState.update {
+        it.copy(isBusy = true, errorMessage = null, statusMessage = "Staking entry Coins & joining bracket…")
+      }
+      val cur = stats.value
+      val res = onlineTournamentRepository.joinTournament(
+        rawCode = tourneyId,
+        playerName = cur.profileName,
+        avatarId = cur.avatarId,
+      )
+      res.onSuccess { joined ->
+        soundEngine.playGoalReach()
+        _onlineTournamentState.update {
+          it.copy(
+            isBusy = false,
+            selectedTourneyId = joined.tourneyId,
+            joinCodeInput = "",
+            statusMessage = "Joined ${joined.title}! Staked ${joined.entryFee} Coins.",
+          )
+        }
+      }.onFailure { err ->
+        _onlineTournamentState.update {
+          it.copy(
+            isBusy = false,
+            statusMessage = null,
+            errorMessage = err.localizedMessage ?: "Unable to join Coin Cup.",
+          )
+        }
+      }
+    }
+  }
+
+  fun leaveOrCancelOnlineTournament(tourneyId: String) {
+    if (_onlineTournamentState.value.isBusy || onlineLocalUid == null) return
+    soundEngine.playUiTap()
+    viewModelScope.launch {
+      _onlineTournamentState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = "Processing Coin refund…") }
+      val res = onlineTournamentRepository.leaveOrCancelWithRefund(tourneyId)
+      res.onSuccess { refunded ->
+        soundEngine.playUiTap()
+        _onlineTournamentState.update {
+          it.copy(
+            isBusy = false,
+            selectedTourneyId = null,
+            statusMessage = if (refunded > 0) "Refunded +$refunded Coins to your account." else "Cup updated.",
+          )
+        }
+      }.onFailure { err ->
+        _onlineTournamentState.update {
+          it.copy(isBusy = false, statusMessage = null, errorMessage = err.localizedMessage ?: "Could not leave or refund Cup.")
+        }
+      }
+    }
+  }
+
+  fun claimCancelledTournamentRefund(tourneyId: String) {
+    if (_onlineTournamentState.value.isBusy || onlineLocalUid == null) return
+    soundEngine.playUiTap()
+    viewModelScope.launch {
+      _onlineTournamentState.update { it.copy(isBusy = true, errorMessage = null) }
+      val res = onlineTournamentRepository.claimCancelledRefund(tourneyId)
+      res.onSuccess { refunded ->
+        if (refunded > 0) soundEngine.playGoalReach()
+        _onlineTournamentState.update {
+          it.copy(
+            isBusy = false,
+            statusMessage = if (refunded > 0) "Refunded +$refunded Coins." else "Refund already processed.",
+          )
+        }
+      }.onFailure { err ->
+        _onlineTournamentState.update {
+          it.copy(isBusy = false, errorMessage = err.localizedMessage ?: "Refund claim failed.")
+        }
+      }
+    }
+  }
+
+  fun startOnlineTournamentBracket(tourneyId: String) {
+    if (_onlineTournamentState.value.isBusy || onlineLocalUid == null) return
+    soundEngine.playUiTap()
+    viewModelScope.launch {
+      _onlineTournamentState.update { it.copy(isBusy = true, errorMessage = null) }
+      val res = onlineTournamentRepository.startBracket(tourneyId)
+      res.onSuccess {
+        soundEngine.playGoalReach()
+        _onlineTournamentState.update {
+          it.copy(isBusy = false, statusMessage = "Bracket locked! Play your Round 1 duel.")
+        }
+      }.onFailure { err ->
+        _onlineTournamentState.update {
+          it.copy(isBusy = false, errorMessage = err.localizedMessage ?: "Unable to start bracket.")
+        }
+      }
+    }
+  }
+
+  fun playOnlineTournamentMatch(tourney: OnlineTournament, matchId: String) {
+    if (_onlineTournamentState.value.isBusy || _onlineState.value.isBusy || onlineLocalUid == null) return
+    soundEngine.playUiTap()
+    viewModelScope.launch {
+      _onlineTournamentState.update {
+        it.copy(
+          isBusy = true,
+          selectedTourneyId = tourney.tourneyId,
+          errorMessage = null,
+          statusMessage = "Connecting to bracket duel room…",
+        )
+      }
+      val cur = stats.value
+      val res = onlineTournamentRepository.bindOrJoinDuelRoom(
+        tourney = tourney,
+        matchId = matchId,
+        playerName = cur.profileName,
+        avatarId = cur.avatarId,
+        onlineRepo = onlineRepository,
+      )
+      res.onSuccess { room ->
+        _onlineTournamentState.update {
+          it.copy(isBusy = false, statusMessage = null, selectedTourneyId = tourney.tourneyId)
+        }
+        enterOnlineRoom(room)
+      }.onFailure { err ->
+        _onlineTournamentState.update {
+          it.copy(isBusy = false, statusMessage = null, errorMessage = err.localizedMessage ?: "Could not open duel room.")
+        }
+      }
+    }
+  }
+
+  fun syncOnlineTournamentMatch(tourneyId: String, matchId: String) {
+    if (_onlineTournamentState.value.isBusy) return
+    soundEngine.playUiTap()
+    viewModelScope.launch {
+      _onlineTournamentState.update { it.copy(isBusy = true, errorMessage = null) }
+      val res = onlineTournamentRepository.syncMatchResultFromRoom(tourneyId, matchId)
+      res.onSuccess {
+        _onlineTournamentState.update { it.copy(isBusy = false, statusMessage = "Bracket synced.") }
+      }.onFailure { err ->
+        _onlineTournamentState.update {
+          it.copy(isBusy = false, errorMessage = err.localizedMessage ?: "Failed to sync match.")
+        }
+      }
+    }
+  }
+
+  fun claimOnlineTournamentPayout(tourneyId: String) {
+    if (_onlineTournamentState.value.isBusy || onlineLocalUid == null) return
+    soundEngine.playUiTap()
+    viewModelScope.launch {
+      _onlineTournamentState.update { it.copy(isBusy = true, errorMessage = null) }
+      val res = onlineTournamentRepository.claimPayout(tourneyId)
+      res.onSuccess { coins ->
+        soundEngine.playGoalReach()
+        refreshOnlineDailyQuests()
+        _onlineTournamentState.update {
+          it.copy(
+            isBusy = false,
+            statusMessage = if (coins > 0) "Claimed +$coins Prize Coins!" else "Prize already claimed.",
+          )
+        }
+      }.onFailure { err ->
+        _onlineTournamentState.update {
+          it.copy(isBusy = false, errorMessage = err.localizedMessage ?: "Unable to claim prize payout.")
+        }
+      }
+    }
+  }
+
+  fun returnToOnlineTournamentFromGame() {
+    soundEngine.playUiTap()
+    val room = _onlineState.value.activeRoom
+    cleanupOnlineGameSession()
+    _gameState.update { it.copy(isPaused = false) }
+    if (room != null && room.isTournamentMatch && room.tournamentId.isNotBlank()) {
+      _onlineTournamentState.update {
+        it.copy(
+          selectedTourneyId = room.tournamentId,
+          showCoinTournamentsTab = true,
+        )
+      }
+    } else {
+      _onlineTournamentState.update { it.copy(showCoinTournamentsTab = true) }
+    }
+    _screen.value = AppScreen.ONLINE_LOBBY
+    if (onlineLocalUid != null) {
+      startObservingOnlinePublicRooms()
+      startObservingOnlineTournaments()
+    }
+  }
+
+  private fun resolveOnlineTournamentLabel(room: OnlineRoom): String? {
+    if (!room.isTournamentMatch) return null
+    val matchLabel = _onlineTournamentState.value.myTournaments
+      .firstOrNull { it.tourneyId == room.tournamentId }
+      ?.matches
+      ?.firstOrNull { it.matchId == room.tournamentMatchId }
+      ?.roundLabel
+    return matchLabel ?: "Coin Cup ${room.tournamentMatchId}"
+  }
+
+  private fun cleanupOnlineGameSession() {
+    turnJob?.cancel()
+    timerJob?.cancel()
+    bonusBannerJob?.cancel()
+    if (_gameState.value.isOnlineMatch || _onlineState.value.activeRoom != null) {
+      val room = _onlineState.value.activeRoom
+      val role = onlineMatchRole
+      val localColor = onlineLocalColor
+      val gameOver = _gameState.value.phase == TurnPhase.GAME_OVER
+      onlineRoomJob?.cancel()
+      onlineRoomJob = null
+      onlineEventsJob?.cancel()
+      onlineEventsJob = null
+      onlineGuestQueueJob?.cancel()
+      onlineGuestQueueJob = null
+      onlineMatchRole = OnlineRole.NONE
+      onlineMemberUidByColor = emptyMap()
+      onlineLocalColor = null
+      onlineGuestSentActionKey = null
+      onlineMatchStartedForRoomCode = null
+      _onlineState.update { it.copy(activeRoom = null, isBusy = false, statusMessage = null, errorMessage = null) }
+      if (room != null && !gameOver) {
+        viewModelScope.launch {
+          when {
+            role == OnlineRole.HOST -> {
+              onlineRepository.finishOrCloseRoom(room.roomCode, "closed")
+            }
+            role == OnlineRole.GUEST && localColor != null -> {
+              val uidPrefix = (onlineLocalUid ?: "guest").replace(Regex("[^a-zA-Z0-9_-]"), "").take(8).ifEmpty { "guest" }
+              onlineRepository.sendEvent(
+                roomCode = room.roomCode,
+                memberUids = room.memberUids,
+                eventId = "left_${uidPrefix}_${System.currentTimeMillis()}",
+                kind = "PLAYER_LEFT",
+                playerColor = localColor,
+              )
+            }
+            else -> {
+              onlineRepository.leaveWaitingRoom(room.roomCode)
+            }
+          }
         }
       }
     }
@@ -1074,39 +1687,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       bluetoothManager.disconnectAll()
     }
     if (_gameState.value.isOnlineMatch || _onlineState.value.activeRoom != null) {
-      val room = _onlineState.value.activeRoom
-      val role = onlineMatchRole
-      val localColor = onlineLocalColor
-      val gameOver = _gameState.value.phase == TurnPhase.GAME_OVER
-      stopAllOnlineObservers()
-      onlineMatchRole = OnlineRole.NONE
-      onlineMemberUidByColor = emptyMap()
-      onlineLocalColor = null
-      onlineGuestSentActionKey = null
-      onlineMatchStartedForRoomCode = null
-      _onlineState.value = OnlineUiState()
-      if (room != null && !gameOver) {
-        viewModelScope.launch {
-          when {
-            role == OnlineRole.HOST -> {
-              onlineRepository.finishOrCloseRoom(room.roomCode, "closed")
-            }
-            role == OnlineRole.GUEST && localColor != null -> {
-              val uidPrefix = (onlineLocalUid ?: "guest").replace(Regex("[^a-zA-Z0-9_-]"), "").take(8).ifEmpty { "guest" }
-              onlineRepository.sendEvent(
-                roomCode = room.roomCode,
-                memberUids = room.memberUids,
-                eventId = "left_${uidPrefix}_${System.currentTimeMillis()}",
-                kind = "PLAYER_LEFT",
-                playerColor = localColor,
-              )
-            }
-            else -> {
-              onlineRepository.leaveWaitingRoom(room.roomCode)
-            }
-          }
-        }
-      }
+      cleanupOnlineGameSession()
     }
     _gameState.update { it.copy(isPaused = false) }
     _hubTab.value = HubTab.PLAY
@@ -1271,11 +1852,15 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     val firstPlayer = players.first()
     val diceInit = List(config.rules.diceCount) { 6 }
     val isRemote = isBluetooth || isOnline
-    val isQuickOnline = isOnline && (_onlineState.value.activeRoom?.isQuickMatch == true)
+    val activeRoom = _onlineState.value.activeRoom
+    val isQuickOnline = isOnline && (activeRoom?.isQuickMatch == true)
+    val isOnlineTournament = isOnline && (activeRoom?.isTournamentMatch == true)
+    val isOfflineTournament = isTournament && !isOnline
 
     activeReplayModeLabel = when {
+      isOnlineTournament -> "Coin Cup • ${tournamentMatchLabel ?: "Duel"}"
       tournamentMatchLabel != null -> "Tournament • $tournamentMatchLabel"
-      isQuickOnline -> "Quick Online"
+      isQuickOnline -> "Random Match"
       isOnline -> "Friends Online"
       isBluetooth -> "Bluetooth"
       players.any { it.isAi } && players.any { !it.isAi } -> "vs Bots"
@@ -1334,7 +1919,8 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       isOnlineMatch = isOnline,
       isQuickOnlineMatch = isQuickOnline,
       localOnlineColor = if (isOnline) localColor else null,
-      isTournamentMatch = isTournament,
+      isTournamentMatch = isOfflineTournament,
+      isOnlineTournamentMatch = isOnlineTournament,
       tournamentMatchLabel = tournamentMatchLabel,
     )
     _screen.value = AppScreen.GAME
@@ -1608,9 +2194,9 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     val rules = startState.config.rules
     val diceCount = rules.diceCount.coerceIn(1, 2)
 
-    // Decide the exact final result before animating so the 3D die lands on this face
+    // Decide the exact final result before animating using SecureRandom so online & local dice cannot be predicted
     val finalRolled = fixedDice?.take(diceCount)?.takeIf { it.size == diceCount }
-      ?: List(diceCount) { Random.nextInt(1, 7) }
+      ?: List(diceCount) { secureRandom.nextInt(6) + 1 }
     val sixCount = finalRolled.count { it == 6 }
 
     if (fixedDice == null && startState.isBluetoothMatch && bluetoothMatchRole == BluetoothRole.HOST) {
@@ -1660,14 +2246,6 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     val updatedSixes = _gameState.value.sixesByPlayer.toMutableMap()
     if (sixCount > 0) {
       updatedSixes[mover.color] = (updatedSixes[mover.color] ?: 0) + sixCount
-      if (isLocalHumanEligibleForActionMissions(startState, mover.color)) {
-        viewModelScope.launch {
-          statsRepository.recordDailyMissionEvent(
-            isEligibleForActionMissions = true,
-            sixesDelta = sixCount,
-          )
-        }
-      }
     }
 
     val nextConsecutiveSixes = if (sixCount > 0) _gameState.value.consecutiveSixes + 1 else 0
@@ -2168,18 +2746,6 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       if (outcome.capturedTokens.isEmpty()) soundEngine.playSafeLand()
     }
 
-    if ((outcome.capturedTokens.isNotEmpty() || outcome.reachedGoal) &&
-      isLocalHumanEligibleForActionMissions(stateSnapshot, moverColor)
-    ) {
-      viewModelScope.launch {
-        statsRepository.recordDailyMissionEvent(
-          isEligibleForActionMissions = true,
-          capturesDelta = outcome.capturedTokens.size,
-          homeDelta = if (outcome.reachedGoal) 1 else 0,
-        )
-      }
-    }
-
     if (outcome.winningColors.isNotEmpty()) {
       val finalState = _gameState.value
       val standings = LudoEngine.computeStandings(
@@ -2303,11 +2869,48 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       if (finalState.isOnlineMatch && onlineMatchRole == OnlineRole.HOST) {
         val room = _onlineState.value.activeRoom
         if (room != null) {
-          val winnerUids = outcome.winningColors.mapNotNull { winColor ->
-            onlineMemberUidByColor[winColor] ?: if (winColor == onlineLocalColor) onlineLocalUid else null
-          }.distinct()
+          val activeColorToUid = onlineMemberUidByColor.toMutableMap().apply {
+            val localC = onlineLocalColor
+            val localU = onlineLocalUid
+            if (localC != null && localU != null) put(localC, localU)
+          }
+          val winnerUids = outcome.winningColors.mapNotNull { activeColorToUid[it] }.distinct()
+          val standingsUids = standings.mapNotNull { activeColorToUid[it.player.color] }.distinct()
+          val firstOpenUid = nextFirstOpeningOwner?.let { activeColorToUid[it] }.orEmpty()
+          val firstHomeUid = nextFirstHomeOwner?.let { activeColorToUid[it] }.orEmpty()
+          val dayKey = MatchRewardCalculator.currentDayKey()
+          val actionSummaryByUid = buildMap {
+            activeColorToUid.forEach { (color, memberUid) ->
+              put(
+                memberUid,
+                OnlineActionSummary(
+                  sixes = (finalState.sixesByPlayer[color] ?: 0).coerceIn(0, 50),
+                  captures = (updatedCaptures[color] ?: 0).coerceIn(0, 25),
+                  homes = finalTokens[color].orEmpty().count { it.isFinished }.coerceIn(0, 8),
+                ),
+              )
+            }
+          }
           viewModelScope.launch {
-            onlineRepository.finishOrCloseRoom(room.roomCode, "finished", winnerUids)
+            onlineRepository.finishOrCloseRoom(
+              roomCode = room.roomCode,
+              finishStatus = "finished",
+              winnerUids = winnerUids,
+              standingsUids = standingsUids,
+              firstOpeningUid = firstOpenUid,
+              firstHomeUid = firstHomeUid,
+              dayKey = dayKey,
+              actionSummaryByUid = actionSummaryByUid,
+            ).onSuccess {
+              if (room.isQuickMatch) {
+                coinEconomyRepository.claimRandomMatchReward(room.roomCode)
+                refreshOnlineDailyQuests()
+              }
+              if (room.isTournamentMatch && room.tournamentId.isNotBlank() && room.tournamentMatchId.isNotBlank()) {
+                onlineTournamentRepository.syncMatchResultFromRoom(room.tournamentId, room.tournamentMatchId)
+                refreshOnlineDailyQuests()
+              }
+            }
           }
         }
       }
@@ -3030,19 +3633,6 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     )
   }
 
-  private fun isLocalHumanEligibleForActionMissions(
-    state: LudoGameUiState,
-    actorColor: PlayerColor,
-  ): Boolean {
-    val actor = state.players.firstOrNull { it.color == actorColor } ?: return false
-    if (actor.isAi) return false
-    return when {
-      state.isQuickOnlineMatch -> actorColor == state.localSeatColor
-      state.isOnlineMatch || state.isBluetoothMatch -> false
-      else -> state.players.any { it.isAi }
-    }
-  }
-
   private fun recordWinStats(
     players: List<PlayerConfig>,
     winningColors: List<PlayerColor>,
@@ -3092,6 +3682,34 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     onlineGuestQueueJob = null
   }
 
+  private fun startObservingOnlineTournaments() {
+    if (onlineLocalUid == null) return
+    onlineOpenTourneysJob?.cancel()
+    _onlineTournamentState.update { it.copy(isLoadingOpen = true) }
+    onlineOpenTourneysJob = viewModelScope.launch {
+      onlineTournamentRepository.observeOpenTournaments()
+        .catch { err ->
+          if (err is CancellationException) throw err
+          _onlineTournamentState.update {
+            it.copy(isLoadingOpen = false, errorMessage = err.localizedMessage ?: "Failed to load Coin Cups.")
+          }
+        }
+        .collect { list ->
+          _onlineTournamentState.update { it.copy(openTournaments = list, isLoadingOpen = false) }
+        }
+    }
+    onlineMyTourneysJob?.cancel()
+    onlineMyTourneysJob = viewModelScope.launch {
+      onlineTournamentRepository.observeMyTournaments()
+        .catch { err ->
+          if (err is CancellationException) throw err
+        }
+        .collect { mine ->
+          _onlineTournamentState.update { it.copy(myTournaments = mine) }
+        }
+    }
+  }
+
   private fun startObservingOnlinePublicRooms() {
     onlinePublicRoomsJob?.cancel()
     _onlineState.update { it.copy(isLoadingPublicRooms = true, errorMessage = null) }
@@ -3122,6 +3740,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     onlinePublicRoomsJob = null
     processedOnlineEventIds.clear()
     onlineMatchStartedForRoomCode = null
+    claimedFinishedRoomCode = null
     val isHost = room.hostUid == onlineLocalUid
     _onlineState.update {
       it.copy(
@@ -3173,6 +3792,25 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
           _onlineState.update { it.copy(activeRoom = latest) }
 
           val uid = onlineLocalUid
+          if (latest.status == "finished" &&
+            uid != null &&
+            latest.hostUid != uid &&
+            uid in latest.memberUids &&
+            claimedFinishedRoomCode != latest.roomCode
+          ) {
+            claimedFinishedRoomCode = latest.roomCode
+            viewModelScope.launch {
+              if (latest.isQuickMatch) {
+                coinEconomyRepository.claimRandomMatchReward(latest.roomCode)
+                refreshOnlineDailyQuests()
+              }
+              if (latest.isTournamentMatch && latest.tournamentId.isNotBlank() && latest.tournamentMatchId.isNotBlank()) {
+                onlineTournamentRepository.syncMatchResultFromRoom(latest.tournamentId, latest.tournamentMatchId)
+                refreshOnlineDailyQuests()
+              }
+            }
+          }
+
           if (latest.status == "playing" && uid != null && onlineMatchStartedForRoomCode != latest.roomCode) {
             if (latest.hostUid != uid && uid in latest.memberUids) {
               onlineMatchStartedForRoomCode = latest.roomCode
@@ -3182,6 +3820,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
               onlineMatchRole = OnlineRole.GUEST
               onlineLocalColor = assignedColor
               onlineGuestSentActionKey = null
+              claimedFinishedRoomCode = null
               processedOnlineEventIds.clear()
               launchOnlineGuestEventLoop()
               startObservingOnlineEvents(latest.roomCode)
@@ -3190,6 +3829,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
                 isBluetooth = false,
                 isOnline = true,
                 localColor = assignedColor,
+                tournamentMatchLabel = resolveOnlineTournamentLabel(latest),
               )
             }
           }
@@ -3244,6 +3884,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
             val state = _gameState.value
             if (state.currentTurnColor == event.playerColor) {
               soundEngine.playUiTap()
+              recordReplaySkipFrame(event.playerColor, "${state.currentPlayer?.name ?: event.playerColor.displayName} skipped move")
               turnJob = viewModelScope.launch {
                 finishHumanTurnOrBonus()
               }
@@ -3328,6 +3969,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
           timerJob?.cancel()
           broadcastOnlineHostResult("SKIP_RESULT", expectedColor)
           soundEngine.playUiTap()
+          recordReplaySkipFrame(expectedColor, "${state.currentPlayer?.name ?: expectedColor.displayName} skipped move")
           turnJob?.cancel()
           turnJob = viewModelScope.launch {
             finishHumanTurnOrBonus()

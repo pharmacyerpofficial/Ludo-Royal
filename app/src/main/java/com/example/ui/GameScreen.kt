@@ -125,6 +125,7 @@ fun GameScreen(
   diceThemeId: String = "dice_ivory",
   tokenStyleId: String = "token_classic",
   stats: LudoStats = LudoStats(),
+  economyMessage: String? = null,
   hasLastReplay: Boolean = false,
   onWatchReplay: () -> Unit = {},
   onSelectOrPurchaseBoardTheme: (String, Int, ShopCategory) -> Unit = { _, _, _ -> },
@@ -414,7 +415,8 @@ fun GameScreen(
       PauseMenuOverlay(
         isMuted = isMuted,
         canRestart = canRestartMatch,
-        isTournamentMatch = gameState.isTournamentMatch,
+        isTournamentMatch = gameState.isTournamentMatch || gameState.isOnlineTournamentMatch,
+        isOnlineTournamentMatch = gameState.isOnlineTournamentMatch,
         activeBoardThemeId = boardThemeId,
         onResume = onResume,
         onToggleMute = onToggleMute,
@@ -428,6 +430,7 @@ fun GameScreen(
     BoardThemeSelectorDialog(
       visible = showBoardThemesDialog,
       stats = stats,
+      economyMessage = economyMessage,
       onSelectOrPurchaseBoardTheme = onSelectOrPurchaseBoardTheme,
       onDismiss = { showBoardThemesDialog = false },
     )
@@ -446,6 +449,7 @@ fun GameScreen(
         isOnlineMatch = gameState.isOnlineMatch,
         isQuickOnlineMatch = gameState.isQuickOnlineMatch,
         isTournamentMatch = gameState.isTournamentMatch,
+        isOnlineTournamentMatch = gameState.isOnlineTournamentMatch,
         hasReplay = hasLastReplay,
         promotionAnnouncement = gameState.lastPromotionAnnouncement,
         canRestart = canRestartMatch,
@@ -488,15 +492,17 @@ private fun GameTopBar(
       color = ArenaSurface,
       border = BorderStroke(
         width = 1.dp,
-        color = if (gameState.isQuickOnlineMatch) GoldAccent.copy(alpha = 0.65f) else ArenaOutline,
+        color = if (gameState.isQuickOnlineMatch || gameState.isOnlineTournamentMatch) GoldAccent.copy(alpha = 0.65f) else ArenaOutline,
       ),
     ) {
       val humanCount = gameState.players.count { !it.isAi }
       val botCount = gameState.players.count { it.isAi }
       val modeLabel = when {
+        gameState.isOnlineTournamentMatch && gameState.tournamentMatchLabel != null ->
+          "Coin Cup • ${gameState.tournamentMatchLabel}"
         gameState.isTournamentMatch && gameState.tournamentMatchLabel != null ->
           "Cup • ${gameState.tournamentMatchLabel}"
-        gameState.isQuickOnlineMatch -> "Quick Online"
+        gameState.isQuickOnlineMatch -> "Random Match"
         gameState.isOnlineMatch -> "Friends Room"
         gameState.isBluetoothMatch -> "Bluetooth"
         gameState.config.rules.teamMode && gameState.players.size == 4 -> "2v2 Teams"
@@ -507,7 +513,7 @@ private fun GameTopBar(
       Text(
         text = "$modeLabel  •  Turn ${gameState.turnCount}",
         style = MaterialTheme.typography.labelLarge,
-        color = if (gameState.isQuickOnlineMatch || gameState.isTournamentMatch) GoldAccent else ArenaTextPrimary,
+        color = if (gameState.isQuickOnlineMatch || gameState.isTournamentMatch || gameState.isOnlineTournamentMatch) GoldAccent else ArenaTextPrimary,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
       )
     }

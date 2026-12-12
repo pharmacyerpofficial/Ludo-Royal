@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Leaderboard
@@ -270,7 +271,10 @@ fun PlayHubScreen(
   currentUser: FirebaseUser? = null,
   lastReplay: MatchReplay? = null,
   activeTournament: TournamentState? = null,
+  economyMessage: String? = null,
+  onClearEconomyMessage: () -> Unit = {},
   onOpenTournament: () -> Unit = {},
+  onOpenOnlineTournaments: () -> Unit = {},
   onOpenReplay: () -> Unit = {},
   onOpenProfileCustomization: () -> Unit = {},
 ) {
@@ -468,6 +472,47 @@ fun PlayHubScreen(
             }
           }
 
+          if (!economyMessage.isNullOrBlank()) {
+            Surface(
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("hub_economy_banner"),
+              shape = RoundedCornerShape(16.dp),
+              color = ArenaSurface,
+              border = BorderStroke(1.dp, GoldAccent),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.MonetizationOn,
+                  contentDescription = null,
+                  tint = GoldAccent,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = economyMessage,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = ArenaTextPrimary,
+                  modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                  onClick = onClearEconomyMessage,
+                  modifier = Modifier.size(48.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Dismiss coin message",
+                    tint = ArenaTextSecondary,
+                    modifier = Modifier.size(18.dp),
+                  )
+                }
+              }
+            }
+          }
+
           // Tab Content
           when (activeTab) {
             HubTab.PLAY -> {
@@ -480,6 +525,9 @@ fun PlayHubScreen(
                 },
                 onOpenTournament = {
                   if (modalGuard.canOpen()) onOpenTournament()
+                },
+                onOpenOnlineTournaments = {
+                  if (modalGuard.canOpen()) onOpenOnlineTournaments()
                 },
                 onOpenOnline = {
                   if (modalGuard.canOpen()) onOpenOnline()
@@ -594,6 +642,7 @@ fun PlayHubScreen(
     DailyQuestsDialog(
       visible = showDailyMissions,
       stats = stats,
+      economyMessage = economyMessage,
       onClaimMission = onClaimDailyMission,
       onClaimGrandBonus = onClaimDailyGrandBonus,
       onDismiss = {
@@ -604,6 +653,7 @@ fun PlayHubScreen(
     BoardThemeSelectorDialog(
       visible = showBoardThemes,
       stats = stats,
+      economyMessage = economyMessage,
       onSelectOrPurchaseBoardTheme = onPurchaseOrEquipShopItem,
       onDismiss = {
         modalGuard.markDismissed()
@@ -620,6 +670,7 @@ private fun PlayModeContent(
   activeTournament: TournamentState?,
   onOpenOfflineSetup: () -> Unit,
   onOpenTournament: () -> Unit,
+  onOpenOnlineTournaments: () -> Unit,
   onOpenOnline: () -> Unit,
   onOpenBluetooth: () -> Unit,
   onOpenBoardThemes: () -> Unit,
@@ -689,7 +740,7 @@ private fun PlayModeContent(
 
     HubModeButton(
       title = "Offline",
-      subtitle = "Bots & Pass & Play • Tracks offline stats",
+      subtitle = "Bots & Pass & Play • Offline stats (0 Coins)",
       icon = Icons.Rounded.Smartphone,
       accentColor = GoldAccent,
       iconContentColor = Color(0xFF231900),
@@ -712,8 +763,20 @@ private fun PlayModeContent(
     )
 
     HubModeButton(
+      title = "Online Coin Cup",
+      subtitle = "Stake entry Coins in 4P/8P brackets • Win 75% / 25% Pot",
+      icon = Icons.Rounded.EmojiEvents,
+      accentColor = GoldAccent,
+      iconContentColor = Color(0xFF231900),
+      featured = false,
+      badgeText = "Coins",
+      onClick = onOpenOnlineTournaments,
+      modifier = Modifier.testTag("menu_online_tournaments_button"),
+    )
+
+    HubModeButton(
       title = "Bluetooth",
-      subtitle = stringResource(R.string.bluetooth_mode_subtitle),
+      subtitle = "${stringResource(R.string.bluetooth_mode_subtitle)} • 0 Coins",
       icon = Icons.Rounded.Bluetooth,
       accentColor = GreenPalette.primary,
       iconContentColor = Color.White,
@@ -724,17 +787,17 @@ private fun PlayModeContent(
     )
 
     HubModeButton(
-      title = "Tournament",
+      title = "Local Tournament",
       subtitle = if (activeTournament != null && !activeTournament.isFinished) {
-        "${activeTournament.participants.size}-Player Cup live • Continue bracket"
+        "${activeTournament.participants.size}-Player Local Cup live • Continue bracket"
       } else {
-        "Up to 8 players or AI • Knockout championship"
+        "Offline 8P bracket • Free practice (0 Coins)"
       },
       icon = Icons.Rounded.EmojiEvents,
       accentColor = Color(0xFFFF8F00),
       iconContentColor = Color(0xFF231900),
       featured = false,
-      badgeText = if (activeTournament != null && !activeTournament.isFinished) "Live Cup" else "8P Cup",
+      badgeText = if (activeTournament != null && !activeTournament.isFinished) "Live Cup" else "Offline 8P",
       onClick = onOpenTournament,
       modifier = Modifier.testTag("menu_tournament_button"),
     )
@@ -899,13 +962,17 @@ private fun ShopTabContent(
         ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "Earn Coins, Skins & Badges",
+              text = if (stats.isBackendEconomySynced) {
+                "Online Wallet Synced • Earn in Random Match & Coin Cups"
+              } else {
+                "Sign in on Online / Rank tab to unlock Coins & Cloud Shop"
+              },
               style = MaterialTheme.typography.titleSmall,
               color = ArenaTextPrimary,
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = "1st +100 • 2nd +40 • 3rd +10 • +15 1st Open • +25 1st Home",
+              text = "Random Match: 1st +100 • 2nd +40 • 3rd +10 • +15 Open • +25 Home",
               style = MaterialTheme.typography.bodySmall,
               color = ArenaTextSecondary,
             )
@@ -965,7 +1032,12 @@ private fun ShopTabContent(
         item = item,
         owned = owned,
         equipped = item.id == stats.equippedTokenStyle,
-        canAfford = if (item.questRewardHint != null) owned else stats.coins >= item.cost,
+        canAfford = if (item.questRewardHint != null) {
+          owned
+        } else {
+          stats.isBackendEconomySynced && stats.coins >= item.cost
+        },
+        requiresSignIn = !owned && item.cost > 0 && !stats.isBackendEconomySynced,
         tokenPreviewColor = previewColor,
         onAction = {
           if (!owned && item.questRewardHint != null) {
@@ -997,11 +1069,13 @@ private fun ShopTabContent(
       }
     }
     BOARD_COSMETICS.forEach { item ->
+      val owned = item.id in stats.unlockedItems || item.cost == 0
       ShopItemCard(
         item = item,
-        owned = item.id in stats.unlockedItems || item.cost == 0,
+        owned = owned,
         equipped = item.id == stats.equippedBoardTheme,
-        canAfford = stats.coins >= item.cost,
+        canAfford = stats.isBackendEconomySynced && stats.coins >= item.cost,
+        requiresSignIn = !owned && item.cost > 0 && !stats.isBackendEconomySynced,
         onAction = { onPurchaseOrEquip(item.id, item.cost, ShopCategory.BOARD) },
       )
     }
@@ -1012,11 +1086,13 @@ private fun ShopTabContent(
       color = ArenaTextPrimary,
     )
     DICE_COSMETICS.forEach { item ->
+      val owned = item.id in stats.unlockedItems || item.cost == 0
       ShopItemCard(
         item = item,
-        owned = item.id in stats.unlockedItems,
+        owned = owned,
         equipped = item.id == stats.equippedDiceTheme,
-        canAfford = stats.coins >= item.cost,
+        canAfford = stats.isBackendEconomySynced && stats.coins >= item.cost,
+        requiresSignIn = !owned && item.cost > 0 && !stats.isBackendEconomySynced,
         onAction = { onPurchaseOrEquip(item.id, item.cost, ShopCategory.DICE) },
       )
     }
@@ -1029,6 +1105,7 @@ private fun ShopItemCard(
   owned: Boolean,
   equipped: Boolean,
   canAfford: Boolean,
+  requiresSignIn: Boolean = false,
   tokenPreviewColor: PlayerColor = PlayerColor.RED,
   onAction: () -> Unit,
 ) {
@@ -1139,6 +1216,7 @@ private fun ShopItemCard(
           }
           owned -> Text("Equip", style = MaterialTheme.typography.labelMedium)
           isQuestLocked -> Text(item.questRewardHint.orEmpty(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+          requiresSignIn -> Text("Sign in", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
           else -> Text("${item.cost}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
         }
       }

@@ -302,6 +302,7 @@ internal fun ProfileBadgeSelectorSection(
 internal fun BoardThemeSelectorDialog(
   visible: Boolean,
   stats: LudoStats,
+  economyMessage: String? = null,
   onSelectOrPurchaseBoardTheme: (itemId: String, cost: Int, category: ShopCategory) -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -337,10 +338,25 @@ internal fun BoardThemeSelectorDialog(
           color = ArenaTextSecondary,
         )
 
+        if (!economyMessage.isNullOrBlank()) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = ArenaSurfaceElevated,
+            border = BorderStroke(1.dp, GoldAccent),
+          ) {
+            Text(
+              text = economyMessage,
+              style = MaterialTheme.typography.labelSmall,
+              color = GoldAccent,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            )
+          }
+        }
+
         BOARD_SKIN_OPTIONS.forEach { option ->
           val owned = option.id in stats.unlockedItems || option.cost == 0
           val equipped = stats.equippedBoardTheme == option.id
-          val canAfford = stats.coins >= option.cost
+          val canAfford = stats.isBackendEconomySynced && stats.coins >= option.cost
           val clickable = equipped || owned || canAfford
 
           Surface(
@@ -471,6 +487,7 @@ internal fun BoardThemeSelectorDialog(
 internal fun DailyQuestsDialog(
   visible: Boolean,
   stats: LudoStats,
+  economyMessage: String? = null,
   onClaimMission: (DailyMissionType) -> Unit,
   onClaimGrandBonus: () -> Unit,
   onDismiss: () -> Unit,
@@ -535,10 +552,29 @@ internal fun DailyQuestsDialog(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text(
-          text = "Complete daily quests to unlock exclusive Custom Token Skins, Bonus Profile Badges, and Coins!",
+          text = if (stats.isBackendEconomySynced) {
+            "Online Only: Progress counts in Random Match & Online Coin Cups (Offline & Friends = 0)."
+          } else {
+            "Sign in with Google to track Online Daily Quests, claim Coins, Badges & Token Skins."
+          },
           style = MaterialTheme.typography.bodySmall,
-          color = ArenaTextSecondary,
+          color = if (stats.isBackendEconomySynced) ArenaTextSecondary else GoldAccent,
         )
+
+        if (!economyMessage.isNullOrBlank()) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = ArenaSurfaceElevated,
+            border = BorderStroke(1.dp, GoldAccent),
+          ) {
+            Text(
+              text = economyMessage,
+              style = MaterialTheme.typography.labelSmall,
+              color = GoldAccent,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            )
+          }
+        }
 
         // Daily Grand Chest Completion Card
         val grandBadge = DailyQuestConstants.GRAND_CHEST_BADGE

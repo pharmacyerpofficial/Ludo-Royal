@@ -116,6 +116,7 @@ fun TournamentScreen(
   onOpenReplay: () -> Unit,
   stats: LudoStats = LudoStats(),
   onOpenProfileCustomization: () -> Unit = {},
+  onOpenOnlineCoinCup: () -> Unit = {},
 ) {
   BackHandler(onBack = onBack)
 
@@ -225,7 +226,7 @@ fun TournamentScreen(
                 )
                 Text(
                   text = if (activeTournament == null) {
-                    "Up to 8 players or AI knockout cup"
+                    "Offline Practice Cup (Free • 0 Coins)"
                   } else {
                     "${activeTournament.participantCount} Contenders • ${activeTournament.completedMatchCount}/${activeTournament.totalRealMatchCount} Matches"
                   },
@@ -256,6 +257,27 @@ fun TournamentScreen(
           }
 
           if (activeTournament == null) {
+            OutlinedButton(
+              onClick = onOpenOnlineCoinCup,
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("tournament_switch_online_cup_button"),
+              shape = RoundedCornerShape(14.dp),
+              border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
+              colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = ArenaSurface,
+                contentColor = GoldAccent,
+              ),
+            ) {
+              Icon(imageVector = Icons.Rounded.EmojiEvents, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(
+                text = "Want to stake & win Coins? Open Online Coin Cups",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+              )
+            }
             PlayerLoadoutBannerCard(
               stats = stats,
               displayNameOverride = setup.participants.firstOrNull()?.takeIf { !it.isBot }?.name,

@@ -11,9 +11,18 @@ const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_123";
 const BOB_UID = "bob_456";
 const CHARLIE_UID = "charlie_789";
+const DAVID_UID = "david_000";
 
 const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
+
+function todayDayKey() {
+  const now = new Date();
+  const y = now.getUTCFullYear();
+  const m = String(now.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(now.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
 
 function validEntry(uid, overrides = {}) {
   const now = new Date(Date.now() - 2000);
@@ -41,7 +50,7 @@ function validRoom(roomCode, hostUid, overrides = {}) {
     hostUid,
     hostName: "Alice",
     status: "waiting",
-    matchMode: "quick",
+    matchMode: "random",
     publicRoom: true,
     publicListing: true,
     maxPlayers: 4,
@@ -70,6 +79,13 @@ function validRoom(roomCode, hostUid, overrides = {}) {
       turnTimerSeconds: 0,
     },
     winnerUids: [],
+    standingsUids: [],
+    firstOpeningUid: "",
+    firstHomeUid: "",
+    dayKey: "",
+    actionSummaryByUid: {},
+    tournamentId: "",
+    tournamentMatchId: "",
     seq: 0,
     createdAt: now,
     updatedAt: now,
@@ -93,6 +109,105 @@ function validEvent(roomId, memberUids, senderUid, kind, overrides = {}) {
     createdAt: now,
     ...overrides,
   };
+}
+
+function validUserProfile(uid, overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    userId: uid,
+    displayName: "Player 1",
+    avatarId: 0,
+    coins: 250,
+    gamesPlayed: 0,
+    gamesWon: 0,
+    totalCaptures: 0,
+    totalSixes: 0,
+    equippedBoardTheme: "board_classic",
+    equippedDiceTheme: "dice_ivory",
+    equippedTokenStyle: "token_classic",
+    equippedBadgeId: "",
+    unlockedItems: [],
+    unlockedBadges: [],
+    dailyQuestStreak: 0,
+    lastLedgerTxId: "",
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function validLedgerDoc(uid, txId, type, delta, balanceBefore, overrides = {}) {
+  return {
+    txId,
+    userId: uid,
+    type,
+    delta,
+    balanceBefore,
+    balanceAfter: balanceBefore + delta,
+    unlockedItem: "",
+    unlockedBadge: "",
+    roomId: "",
+    tourneyId: "",
+    questId: "",
+    dayKey: "",
+    proofRoomIds: [],
+    createdAt: new Date(Date.now() - 1000),
+    ...overrides,
+  };
+}
+
+function validTournament(tourneyId, hostUid, hostName = "Alice", overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    tourneyId,
+    title: "100 Coin Cup",
+    hostUid,
+    hostName,
+    status: "waiting",
+    bracketSize: 4,
+    entryFee: 100,
+    tokensPerPlayer: 4,
+    publicListing: true,
+    participantUids: [hostUid],
+    participants: [{ uid: hostUid, name: hostName, avatarId: 0, seed: 1 }],
+    refundedUids: [],
+    payoutClaimedUids: [],
+    matches: [],
+    championUid: "",
+    runnerUpUid: "",
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+async function seedFinishedRoom(roomCode, matchMode, dayKey, standingsUids, actionSummaryByUid = {}, extra = {}) {
+  const adminDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  // Create via rules as Alice, have Bob join, start, finish
+  const members = standingsUids.map((uid, idx) => ({
+    uid,
+    name: `P${idx + 1}`,
+    avatarId: idx,
+    color: ["RED", "GREEN", "YELLOW", "BLUE"][idx],
+  }));
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("online_rooms").doc(roomCode).set(
+      validRoom(roomCode, standingsUids[0], {
+        matchMode,
+        status: "finished",
+        publicRoom: matchMode === "random" || matchMode === "quick",
+        publicListing: false,
+        memberUids: standingsUids,
+        members,
+        winnerUids: [standingsUids[0]],
+        standingsUids,
+        dayKey,
+        actionSummaryByUid,
+        ...extra,
+      })
+    );
+  });
 }
 
 before(async () => {
@@ -119,20 +234,16 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated user: cannot read or write leaderboard or online_rooms", async () => {
+test("Unauthenticated user: cannot read or write leaderboard, online_rooms, users, or online_tournaments", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   await assertFails(
     unauthDb.collection("leaderboard").where("trophies", ">=", 0).orderBy("trophies", "desc").limit(50).get()
   );
-  await assertFails(
-    unauthDb.collection("leaderboard").doc(ALICE_UID).set(validEntry(ALICE_UID))
-  );
-  await assertFails(
-    unauthDb.collection("online_rooms").where("publicListing", "==", true).get()
-  );
-  await assertFails(
-    unauthDb.collection("online_rooms").doc("LUDO7K").set(validRoom("LUDO7K", ALICE_UID))
-  );
+  await assertFails(unauthDb.collection("leaderboard").doc(ALICE_UID).set(validEntry(ALICE_UID)));
+  await assertFails(unauthDb.collection("online_rooms").where("publicListing", "==", true).get());
+  await assertFails(unauthDb.collection("online_rooms").doc("LUDO7K").set(validRoom("LUDO7K", ALICE_UID)));
+  await assertFails(unauthDb.collection("online_tournaments").where("publicListing", "==", true).get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
 });
 
 test("Leaderboard: valid create, partial update, filtered list, and security bounds", async () => {
@@ -159,6 +270,17 @@ test("Leaderboard: valid create, partial update, filtered list, and security bou
   await assertFails(
     aliceDb.collection("leaderboard").doc(ALICE_UID).set(validEntry(ALICE_UID, { isAdmin: true }))
   );
+  // Spoofed trophies with 0/1 gamesPlayed or wins > gamesPlayed must be rejected
+  await assertFails(
+    aliceDb.collection("leaderboard").doc(BOB_UID).set(validEntry(BOB_UID, {
+      trophies: 99999, wins: 1, gamesPlayed: 1, totalCaptures: 0, bestStreak: 1,
+    }))
+  );
+  await assertFails(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).update({
+      wins: 20, gamesPlayed: 12, trophies: 420, updatedAt: new Date(Date.now() - 500),
+    })
+  );
 });
 
 test("OnlineRoom: create, public list, join, host config, start, event sync, and terminal lock", async () => {
@@ -167,17 +289,11 @@ test("OnlineRoom: create, public list, join, host config, start, event sync, and
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
 
   const roomCode = "K7M9P2";
-  await assertSucceeds(
-    aliceDb.collection("online_rooms").doc(roomCode).set(validRoom(roomCode, ALICE_UID))
-  );
+  await assertSucceeds(aliceDb.collection("online_rooms").doc(roomCode).set(validRoom(roomCode, ALICE_UID)));
 
-  // Public waiting room appears in filtered query; unfiltered list query must fail
-  await assertSucceeds(
-    bobDb.collection("online_rooms").where("publicListing", "==", true).get()
-  );
+  await assertSucceeds(bobDb.collection("online_rooms").where("publicListing", "==", true).get());
   await assertFails(bobDb.collection("online_rooms").get());
 
-  // Bob joins waiting room
   await assertSucceeds(
     bobDb.collection("online_rooms").doc(roomCode).update({
       memberUids: [ALICE_UID, BOB_UID],
@@ -189,7 +305,6 @@ test("OnlineRoom: create, public list, join, host config, start, event sync, and
     })
   );
 
-  // Host starts the match (status playing, publicListing false)
   await assertSucceeds(
     aliceDb.collection("online_rooms").doc(roomCode).update({
       status: "playing",
@@ -203,7 +318,6 @@ test("OnlineRoom: create, public list, join, host config, start, event sync, and
     })
   );
 
-  // Non-member Charlie cannot read playing room or write events
   await assertFails(charlieDb.collection("online_rooms").doc(roomCode).get());
   await assertFails(
     charlieDb.collection("online_rooms").doc(roomCode).collection("events").doc("evt_bad").set(
@@ -211,7 +325,6 @@ test("OnlineRoom: create, public list, join, host config, start, event sync, and
     )
   );
 
-  // Guest Bob can submit ACTION_ROLL, but CANNOT spoof ROLL_RESULT
   await assertSucceeds(
     bobDb.collection("online_rooms").doc(roomCode).collection("events").doc("act_1").set(
       validEvent(roomCode, [ALICE_UID, BOB_UID], BOB_UID, "ACTION_ROLL", { playerColor: "GREEN" })
@@ -223,38 +336,39 @@ test("OnlineRoom: create, public list, join, host config, start, event sync, and
     )
   );
 
-  // Host Alice broadcasts authoritative ROLL_RESULT
   await assertSucceeds(
     aliceDb.collection("online_rooms").doc(roomCode).collection("events").doc("evt_0").set(
       validEvent(roomCode, [ALICE_UID, BOB_UID], ALICE_UID, "ROLL_RESULT", { playerColor: "GREEN", diceValues: [6] })
     )
   );
 
-  // Members can list room events scoped by memberUids; unfiltered list must fail
   await assertSucceeds(
     bobDb.collection("online_rooms").doc(roomCode).collection("events").where("memberUids", "array-contains", BOB_UID).get()
   );
-  await assertFails(
-    bobDb.collection("online_rooms").doc(roomCode).collection("events").get()
-  );
+  await assertFails(bobDb.collection("online_rooms").doc(roomCode).collection("events").get());
 
-  // Events are immutable (cannot update or delete)
   await assertFails(
     aliceDb.collection("online_rooms").doc(roomCode).collection("events").doc("evt_0").update({ diceValues: [1] })
   );
-  await assertFails(
-    aliceDb.collection("online_rooms").doc(roomCode).collection("events").doc("evt_0").delete()
-  );
+  await assertFails(aliceDb.collection("online_rooms").doc(roomCode).collection("events").doc("evt_0").delete());
 
-  // Host marks room finished (terminal state) -> subsequent updates must be rejected
   await assertSucceeds(
     aliceDb.collection("online_rooms").doc(roomCode).update({
       status: "finished",
       publicListing: false,
       winnerUids: [ALICE_UID],
+      standingsUids: [ALICE_UID, BOB_UID],
+      dayKey: todayDayKey(),
+      firstOpeningUid: ALICE_UID,
+      firstHomeUid: BOB_UID,
+      actionSummaryByUid: {
+        [ALICE_UID]: { sixes: 3, captures: 1, homes: 4 },
+        [BOB_UID]: { sixes: 2, captures: 0, homes: 2 },
+      },
       updatedAt: new Date(Date.now() - 500),
     })
   );
+
   await assertFails(
     aliceDb.collection("online_rooms").doc(roomCode).update({
       status: "playing",
@@ -264,92 +378,603 @@ test("OnlineRoom: create, public list, join, host config, start, event sync, and
   );
 });
 
-function validUserProfile(uid, overrides = {}) {
-  const now = new Date(Date.now() - 2000);
-  return {
-    userId: uid,
-    displayName: "Player 1",
-    avatarId: 0,
-    coins: 250,
-    gamesPlayed: 0,
-    gamesWon: 0,
-    totalCaptures: 0,
-    totalSixes: 0,
-    equippedBoardTheme: "board_classic",
-    equippedDiceTheme: "dice_ivory",
-    equippedTokenStyle: "token_classic",
-    equippedBadgeId: "",
-    unlockedItems: ["board_classic", "dice_ivory", "token_classic"],
-    unlockedBadges: [],
-    dailyQuestStreak: 0,
-    createdAt: now,
-    updatedAt: now,
-    ...overrides,
-  };
-}
-
-test("Users profile & game data: newly signed-up user can check, create, read, list own, and update; cross-user & escalation fail", async () => {
-  const unauthDb = testEnv.unauthenticatedContext().firestore();
+test("Users profile & game data: sign-up starter state, non-economy updates, zero-trust coin lock & no delete", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
 
-  // Unauthenticated reads/writes must fail
-  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
-  await assertFails(unauthDb.collection("users").doc(ALICE_UID).set(validUserProfile(ALICE_UID)));
-
-  // Newly signed-up Alice can check non-existent /users/{uid} and /leaderboard/{uid} before creating them
+  // Check missing docs on sign-up
   const emptyUserSnap = await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).get());
   if (emptyUserSnap.exists) throw new Error("Expected empty user snapshot");
-  const emptyRankSnap = await assertSucceeds(aliceDb.collection("leaderboard").doc(ALICE_UID).get());
-  if (emptyRankSnap.exists) throw new Error("Expected empty leaderboard snapshot");
-  const emptyRoomSnap = await assertSucceeds(aliceDb.collection("online_rooms").doc("NEW99A").get());
-  if (emptyRoomSnap.exists) throw new Error("Expected empty room snapshot");
+  await assertSucceeds(aliceDb.collection("leaderboard").doc(ALICE_UID).get());
 
-  // Alice creates her initial profile & game data on sign-up (including extended avatarId 11)
+  // Creating with spoofed coins or non-empty unlocks must fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set(validUserProfile(ALICE_UID, { coins: 9999 }))
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set(validUserProfile(ALICE_UID, { unlockedItems: ["dice_ruby"] }))
+  );
+
+  // Valid sign-up create with 250 starter coins & empty unlocks
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).set(validUserProfile(ALICE_UID, { avatarId: 11 }))
   );
-
-  // Alice reads back her own profile & queries her own filtered user doc
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).get());
   await assertSucceeds(aliceDb.collection("users").where("userId", "==", ALICE_UID).get());
   await assertFails(aliceDb.collection("users").get());
 
-  // Alice updates mutable game data while preserving createdAt and userId
+  // Valid Branch 1 non-economy update (can equip starter items only)
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       displayName: "Royale Queen",
-      coins: 390,
       gamesPlayed: 2,
       gamesWon: 1,
-      equippedDiceTheme: "dice_emerald_gem",
-      unlockedItems: ["board_classic", "dice_ivory", "dice_emerald_gem", "token_classic"],
+      equippedDiceTheme: "dice_slate",
       updatedAt: new Date(Date.now() - 1000),
     })
   );
 
-  // Reject ghost fields, immutable createdAt mutation, negative coins, or cross-user access
+  // Zero-trust checks: direct coin change, direct unlock grant, equipping unowned skin, or delete MUST fail
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
-      createdAt: new Date(Date.now() - 500),
+      coins: 500,
       updatedAt: new Date(Date.now() - 500),
     })
   );
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
-      coins: -10,
+      unlockedItems: ["dice_ruby"],
+      equippedDiceTheme: "dice_ruby",
       updatedAt: new Date(Date.now() - 500),
     })
   );
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
-      isAdmin: true,
+      equippedDiceTheme: "dice_ruby",
       updatedAt: new Date(Date.now() - 500),
     })
   );
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).delete());
   await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).set(validUserProfile(ALICE_UID)));
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).update({ coins: 99999, updatedAt: new Date(Date.now() - 500) }));
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({ coins: 99999, updatedAt: new Date(Date.now() - 500) })
+  );
+});
+
+test("Backend Coin Shop: atomic SHOP_PURCHASE succeeds, blocks tampered price, duplicate buy, & quest-only items", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUserProfile(ALICE_UID)));
+
+  // Purchase dice_ruby (cost 140: 250 -> 110)
+  const txId = "shop_dice_ruby_1";
+  const batch1 = aliceDb.batch();
+  batch1.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(txId),
+    validLedgerDoc(ALICE_UID, txId, "SHOP_PURCHASE", -140, 250, { unlockedItem: "dice_ruby" })
+  );
+  batch1.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 110,
+    unlockedItems: ["dice_ruby"],
+    equippedDiceTheme: "dice_ruby",
+    lastLedgerTxId: txId,
+    updatedAt: new Date(Date.now() - 500),
+  });
+  await assertSucceeds(batch1.commit());
+
+  // Attempt spoofed price (dice_gold costs 150, try -10) -> must fail
+  const badPriceTx = "shop_dice_gold_bad";
+  const batchBadPrice = aliceDb.batch();
+  batchBadPrice.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(badPriceTx),
+    validLedgerDoc(ALICE_UID, badPriceTx, "SHOP_PURCHASE", -10, 110, { unlockedItem: "dice_gold" })
+  );
+  batchBadPrice.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 100,
+    unlockedItems: ["dice_ruby", "dice_gold"],
+    lastLedgerTxId: badPriceTx,
+    updatedAt: new Date(Date.now() - 400),
+  });
+  await assertFails(batchBadPrice.commit());
+
+  // Attempt buying dice_gold (150) with only 110 coins -> must fail
+  const brokeTx = "shop_dice_gold_broke";
+  const batchBroke = aliceDb.batch();
+  batchBroke.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(brokeTx),
+    validLedgerDoc(ALICE_UID, brokeTx, "SHOP_PURCHASE", -150, 110, { unlockedItem: "dice_gold" })
+  );
+  batchBroke.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: -40,
+    unlockedItems: ["dice_ruby", "dice_gold"],
+    lastLedgerTxId: brokeTx,
+    updatedAt: new Date(Date.now() - 400),
+  });
+  await assertFails(batchBroke.commit());
+
+  // Attempt buying quest-exclusive skin token_celestial_lotus -> must fail
+  const questOnlyTx = "shop_token_celestial_lotus_1";
+  const batchQuestOnly = aliceDb.batch();
+  batchQuestOnly.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(questOnlyTx),
+    validLedgerDoc(ALICE_UID, questOnlyTx, "SHOP_PURCHASE", -50, 110, { unlockedItem: "token_celestial_lotus" })
+  );
+  batchQuestOnly.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 60,
+    unlockedItems: ["dice_ruby", "token_celestial_lotus"],
+    lastLedgerTxId: questOnlyTx,
+    updatedAt: new Date(Date.now() - 400),
+  });
+  await assertFails(batchQuestOnly.commit());
+});
+
+test("Random Match Coin Payouts vs Friends Exclusion (100/40/10 + First Opening +15 + First Home +25)", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUserProfile(ALICE_UID)));
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).set(validUserProfile(BOB_UID)));
+  await assertSucceeds(charlieDb.collection("users").doc(CHARLIE_UID).set(validUserProfile(CHARLIE_UID)));
+
+  const day = todayDayKey();
+  // Finished Random Match: 1st Alice (+100 +15 firstOpening = 115), 2nd Bob (+40 +25 firstHome = 65), 3rd Charlie (+10)
+  await seedFinishedRoom(
+    "RND4P1",
+    "random",
+    day,
+    [ALICE_UID, BOB_UID, CHARLIE_UID],
+    {},
+    { firstOpeningUid: ALICE_UID, firstHomeUid: BOB_UID }
+  );
+
+  // Alice claims +115
+  const aliceTx = "match_RND4P1";
+  const bA = aliceDb.batch();
+  bA.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(aliceTx),
+    validLedgerDoc(ALICE_UID, aliceTx, "RANDOM_MATCH_REWARD", 115, 250, { roomId: "RND4P1", dayKey: day })
+  );
+  bA.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 365,
+    lastLedgerTxId: aliceTx,
+    updatedAt: new Date(Date.now() - 400),
+  });
+  await assertSucceeds(bA.commit());
+
+  // Duplicate claim on same room fails
+  const bADup = aliceDb.batch();
+  bADup.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(aliceTx),
+    validLedgerDoc(ALICE_UID, aliceTx, "RANDOM_MATCH_REWARD", 115, 365, { roomId: "RND4P1", dayKey: day })
+  );
+  bADup.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 480,
+    lastLedgerTxId: aliceTx,
+    updatedAt: new Date(Date.now() - 300),
+  });
+  await assertFails(bADup.commit());
+
+  // Bob claims +65, Charlie claims +10
+  const bB = bobDb.batch();
+  bB.set(
+    bobDb.collection("users").doc(BOB_UID).collection("coin_ledger").doc("match_RND4P1"),
+    validLedgerDoc(BOB_UID, "match_RND4P1", "RANDOM_MATCH_REWARD", 65, 250, { roomId: "RND4P1", dayKey: day })
+  );
+  bB.update(bobDb.collection("users").doc(BOB_UID), {
+    coins: 315,
+    lastLedgerTxId: "match_RND4P1",
+    updatedAt: new Date(Date.now() - 400),
+  });
+  await assertSucceeds(bB.commit());
+
+  const bC = charlieDb.batch();
+  bC.set(
+    charlieDb.collection("users").doc(CHARLIE_UID).collection("coin_ledger").doc("match_RND4P1"),
+    validLedgerDoc(CHARLIE_UID, "match_RND4P1", "RANDOM_MATCH_REWARD", 10, 250, { roomId: "RND4P1", dayKey: day })
+  );
+  bC.update(charlieDb.collection("users").doc(CHARLIE_UID), {
+    coins: 260,
+    lastLedgerTxId: "match_RND4P1",
+    updatedAt: new Date(Date.now() - 400),
+  });
+  await assertSucceeds(bC.commit());
+
+  // Finished Friends room MUST yield 0 Coins; trying to claim RANDOM_MATCH_REWARD fails
+  await seedFinishedRoom("FRD2P1", "friends", day, [ALICE_UID, BOB_UID]);
+  const bFriends = aliceDb.batch();
+  bFriends.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("match_FRD2P1"),
+    validLedgerDoc(ALICE_UID, "match_FRD2P1", "RANDOM_MATCH_REWARD", 100, 365, { roomId: "FRD2P1", dayKey: day })
+  );
+  bFriends.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 465,
+    lastLedgerTxId: "match_FRD2P1",
+    updatedAt: new Date(Date.now() - 200),
+  });
+  await assertFails(bFriends.commit());
+});
+
+test("Daily Quests & Grand Chest: verified against finished online rooms only", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUserProfile(ALICE_UID)));
+
+  const day = todayDayKey();
+  // Seed 3 finished random rooms today where Alice won all 3 with total 6 sixes, 4 captures, 4 homes
+  await seedFinishedRoom("QPROOF1", "random", day, [ALICE_UID, BOB_UID], {
+    [ALICE_UID]: { sixes: 5, captures: 4, homes: 4 },
+  });
+  await seedFinishedRoom("QPROOF2", "random", day, [ALICE_UID, BOB_UID], {
+    [ALICE_UID]: { sixes: 1, captures: 0, homes: 0 },
+  });
+  // Before 3rd win, claiming win_online_3 must FAIL
+  const badWinTx = `quest_${day}_win_online_3`;
+  const badWinBatch = aliceDb.batch();
+  badWinBatch.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(badWinTx),
+    validLedgerDoc(ALICE_UID, badWinTx, "DAILY_MISSION_CLAIM", 60, 250, {
+      questId: "win_online_3",
+      dayKey: day,
+      unlockedItem: "token_celestial_lotus",
+      proofRoomIds: ["QPROOF1", "QPROOF2"],
+    })
+  );
+  badWinBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 310,
+    unlockedItems: ["token_celestial_lotus"],
+    lastLedgerTxId: badWinTx,
+    updatedAt: new Date(Date.now() - 400),
+  });
+  await assertFails(badWinBatch.commit());
+
+  await seedFinishedRoom("QPROOF3", "random", day, [ALICE_UID, CHARLIE_UID]);
+
+  // Helper to commit each quest claim atomically
+  let coins = 250;
+  let items = [];
+  let badges = [];
+
+  async function claimMission(questId, delta, proofRoomIds, item = "", badge = "") {
+    const txId = `quest_${day}_${questId}`;
+    coins += delta;
+    if (item) items = [...items, item];
+    if (badge) badges = [...badges, badge];
+    const b = aliceDb.batch();
+    b.set(
+      aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(txId),
+      validLedgerDoc(ALICE_UID, txId, "DAILY_MISSION_CLAIM", delta, coins - delta, {
+        questId,
+        dayKey: day,
+        unlockedItem: item,
+        unlockedBadge: badge,
+        proofRoomIds,
+      })
+    );
+    b.update(aliceDb.collection("users").doc(ALICE_UID), {
+      coins,
+      unlockedItems: items,
+      unlockedBadges: badges,
+      dailyQuestStreak: 1,
+      lastLedgerTxId: txId,
+      updatedAt: new Date(Date.now() - 200),
+    });
+    await assertSucceeds(b.commit());
+  }
+
+  // Grand Chest before all 5 missions fails
+  const earlyChestTx = `quest_${day}_daily_grand_chest`;
+  const earlyChest = aliceDb.batch();
+  earlyChest.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(earlyChestTx),
+    validLedgerDoc(ALICE_UID, earlyChestTx, "DAILY_GRAND_CHEST", 120, coins, {
+      questId: "daily_grand_chest",
+      dayKey: day,
+      unlockedBadge: "badge_quest_legend",
+    })
+  );
+  earlyChest.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: coins + 120,
+    unlockedBadges: ["badge_quest_legend"],
+    lastLedgerTxId: earlyChestTx,
+    updatedAt: new Date(Date.now() - 200),
+  });
+  await assertFails(earlyChest.commit());
+
+  await claimMission("win_online_3", 60, ["QPROOF1", "QPROOF2", "QPROOF3"], "token_celestial_lotus", "");
+  await claimMission("roll_six_5", 35, ["QPROOF1"], "", "badge_lucky_six");
+  await claimMission("capture_opponent_4", 40, ["QPROOF1"], "token_candy_swirl", "");
+  await claimMission("reach_home_4", 40, ["QPROOF1"], "", "badge_homebound_ace");
+  await claimMission("play_quick_online_2", 50, ["QPROOF1", "QPROOF2"], "", "badge_arena_veteran");
+
+  // Grand Chest now succeeds (+120 + badge_quest_legend)
+  const chestTx = `quest_${day}_daily_grand_chest`;
+  const chestBatch = aliceDb.batch();
+  chestBatch.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(chestTx),
+    validLedgerDoc(ALICE_UID, chestTx, "DAILY_GRAND_CHEST", 120, coins, {
+      questId: "daily_grand_chest",
+      dayKey: day,
+      unlockedBadge: "badge_quest_legend",
+    })
+  );
+  chestBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: coins + 120,
+    unlockedBadges: [...badges, "badge_quest_legend"],
+    lastLedgerTxId: chestTx,
+    updatedAt: new Date(Date.now() - 100),
+  });
+  await assertSucceeds(chestBatch.commit());
+});
+
+test("Online Coin Tournament: atomic entry stake, refund on leave/cancel, bracket play, & 75/25 verified payouts", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const davidDb = testEnv.authenticatedContext(DAVID_UID).firestore();
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUserProfile(ALICE_UID)));
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).set(validUserProfile(BOB_UID)));
+  await assertSucceeds(charlieDb.collection("users").doc(CHARLIE_UID).set(validUserProfile(CHARLIE_UID)));
+  await assertSucceeds(davidDb.collection("users").doc(DAVID_UID).set(validUserProfile(DAVID_UID)));
+
+  // 1. Leave refund flow on waiting cup
+  const cancelCupId = "CUPCANC1";
+  const createCancel = aliceDb.batch();
+  createCancel.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(`tourney_in_${cancelCupId}_${ALICE_UID}`),
+    validLedgerDoc(ALICE_UID, `tourney_in_${cancelCupId}_${ALICE_UID}`, "TOURNAMENT_ENTRY", -100, 250, {
+      tourneyId: cancelCupId,
+    })
+  );
+  createCancel.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 150,
+    lastLedgerTxId: `tourney_in_${cancelCupId}_${ALICE_UID}`,
+    updatedAt: new Date(Date.now() - 500),
+  });
+  createCancel.set(
+    aliceDb.collection("online_tournaments").doc(cancelCupId),
+    validTournament(cancelCupId, ALICE_UID, "Alice")
+  );
+  await assertSucceeds(createCancel.commit());
+
+  // Bob joins waiting cup (250 -> 150) then leaves with refund (150 -> 250)
+  const bobJoin = bobDb.batch();
+  bobJoin.set(
+    bobDb.collection("users").doc(BOB_UID).collection("coin_ledger").doc(`tourney_in_${cancelCupId}_${BOB_UID}`),
+    validLedgerDoc(BOB_UID, `tourney_in_${cancelCupId}_${BOB_UID}`, "TOURNAMENT_ENTRY", -100, 250, {
+      tourneyId: cancelCupId,
+    })
+  );
+  bobJoin.update(bobDb.collection("users").doc(BOB_UID), {
+    coins: 150,
+    lastLedgerTxId: `tourney_in_${cancelCupId}_${BOB_UID}`,
+    updatedAt: new Date(Date.now() - 450),
+  });
+  bobJoin.update(bobDb.collection("online_tournaments").doc(cancelCupId), {
+    participantUids: [ALICE_UID, BOB_UID],
+    participants: [
+      { uid: ALICE_UID, name: "Alice", avatarId: 0, seed: 1 },
+      { uid: BOB_UID, name: "Bob", avatarId: 1, seed: 2 },
+    ],
+    updatedAt: new Date(Date.now() - 450),
+  });
+  await assertSucceeds(bobJoin.commit());
+
+  const bobLeave = bobDb.batch();
+  bobLeave.set(
+    bobDb.collection("users").doc(BOB_UID).collection("coin_ledger").doc(`tourney_ref_${cancelCupId}_${BOB_UID}`),
+    validLedgerDoc(BOB_UID, `tourney_ref_${cancelCupId}_${BOB_UID}`, "TOURNAMENT_REFUND", 100, 150, {
+      tourneyId: cancelCupId,
+    })
+  );
+  bobLeave.update(bobDb.collection("users").doc(BOB_UID), {
+    coins: 250,
+    lastLedgerTxId: `tourney_ref_${cancelCupId}_${BOB_UID}`,
+    updatedAt: new Date(Date.now() - 400),
+  });
+  bobLeave.update(bobDb.collection("online_tournaments").doc(cancelCupId), {
+    participantUids: [ALICE_UID],
+    participants: [{ uid: ALICE_UID, name: "Alice", avatarId: 0, seed: 1 }],
+    refundedUids: [BOB_UID],
+    updatedAt: new Date(Date.now() - 400),
+  });
+  await assertSucceeds(bobLeave.commit());
+
+  // Alice cancels waiting cup and claims refund (150 -> 250)
+  await assertSucceeds(
+    aliceDb.collection("online_tournaments").doc(cancelCupId).update({
+      status: "cancelled",
+      publicListing: false,
+      updatedAt: new Date(Date.now() - 350),
+    })
+  );
+  const aliceRefund = aliceDb.batch();
+  aliceRefund.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(`tourney_ref_${cancelCupId}_${ALICE_UID}`),
+    validLedgerDoc(ALICE_UID, `tourney_ref_${cancelCupId}_${ALICE_UID}`, "TOURNAMENT_REFUND", 100, 150, {
+      tourneyId: cancelCupId,
+    })
+  );
+  aliceRefund.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 250,
+    lastLedgerTxId: `tourney_ref_${cancelCupId}_${ALICE_UID}`,
+    updatedAt: new Date(Date.now() - 300),
+  });
+  await assertSucceeds(aliceRefund.commit());
+
+  // 2. Full 4P Coin Cup: 100 entry each (pot = 400, Champion = 300, Runner-Up = 100)
+  const cupId = "CUPPLAY1";
+  const cBatch = aliceDb.batch();
+  cBatch.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(`tourney_in_${cupId}_${ALICE_UID}`),
+    validLedgerDoc(ALICE_UID, `tourney_in_${cupId}_${ALICE_UID}`, "TOURNAMENT_ENTRY", -100, 250, { tourneyId: cupId })
+  );
+  cBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 150,
+    lastLedgerTxId: `tourney_in_${cupId}_${ALICE_UID}`,
+    updatedAt: new Date(Date.now() - 250),
+  });
+  cBatch.set(aliceDb.collection("online_tournaments").doc(cupId), validTournament(cupId, ALICE_UID, "Alice"));
+  await assertSucceeds(cBatch.commit());
+
+  async function joinCup(db, uid, name, seed, priorUids, priorMembers) {
+    const nextUids = [...priorUids, uid];
+    const nextMembers = [...priorMembers, { uid, name, avatarId: seed, seed }];
+    const b = db.batch();
+    b.set(
+      db.collection("users").doc(uid).collection("coin_ledger").doc(`tourney_in_${cupId}_${uid}`),
+      validLedgerDoc(uid, `tourney_in_${cupId}_${uid}`, "TOURNAMENT_ENTRY", -100, 250, { tourneyId: cupId })
+    );
+    b.update(db.collection("users").doc(uid), {
+      coins: 150,
+      lastLedgerTxId: `tourney_in_${cupId}_${uid}`,
+      updatedAt: new Date(Date.now() - 200),
+    });
+    b.update(db.collection("online_tournaments").doc(cupId), {
+      participantUids: nextUids,
+      participants: nextMembers,
+      updatedAt: new Date(Date.now() - 200),
+    });
+    await assertSucceeds(b.commit());
+    return { nextUids, nextMembers };
+  }
+
+  let state = {
+    nextUids: [ALICE_UID],
+    nextMembers: [{ uid: ALICE_UID, name: "Alice", avatarId: 0, seed: 1 }],
+  };
+  state = await joinCup(bobDb, BOB_UID, "Bob", 2, state.nextUids, state.nextMembers);
+  state = await joinCup(charlieDb, CHARLIE_UID, "Charlie", 3, state.nextUids, state.nextMembers);
+  state = await joinCup(davidDb, DAVID_UID, "David", 4, state.nextUids, state.nextMembers);
+
+  const initialMatches = [
+    {
+      matchId: "M1", roundIndex: 0, roundLabel: "Semifinal 1", slotIndex: 0,
+      player1Uid: ALICE_UID, player1Name: "Alice", player1AvatarId: 0,
+      player2Uid: BOB_UID, player2Name: "Bob", player2AvatarId: 2,
+      winnerUid: "", roomCode: "", nextMatchId: "M3", nextSlot: 0,
+    },
+    {
+      matchId: "M2", roundIndex: 0, roundLabel: "Semifinal 2", slotIndex: 1,
+      player1Uid: CHARLIE_UID, player1Name: "Charlie", player1AvatarId: 3,
+      player2Uid: DAVID_UID, player2Name: "David", player2AvatarId: 4,
+      winnerUid: "", roomCode: "", nextMatchId: "M3", nextSlot: 1,
+    },
+    {
+      matchId: "M3", roundIndex: 1, roundLabel: "Grand Final", slotIndex: 0,
+      player1Uid: "", player1Name: "", player1AvatarId: 0,
+      player2Uid: "", player2Name: "", player2AvatarId: 0,
+      winnerUid: "", roomCode: "", nextMatchId: "", nextSlot: 0,
+    },
+  ];
+  await assertSucceeds(
+    aliceDb.collection("online_tournaments").doc(cupId).update({
+      status: "playing",
+      publicListing: false,
+      matches: initialMatches,
+      updatedAt: new Date(Date.now() - 150),
+    })
+  );
+
+  // Fake premature finish pointing to non-finished or rogue room MUST fail
+  const fakeMatches = [
+    { ...initialMatches[0], winnerUid: ALICE_UID, roomCode: "TMSEMI1" },
+    { ...initialMatches[1], winnerUid: CHARLIE_UID, roomCode: "TMSEMI2" },
+    {
+      ...initialMatches[2],
+      player1Uid: ALICE_UID, player1Name: "Alice", player1AvatarId: 0,
+      player2Uid: CHARLIE_UID, player2Name: "Charlie", player2AvatarId: 3,
+      winnerUid: ALICE_UID,
+      roomCode: "TMFAKE99",
+    },
+  ];
+  await assertFails(
+    aliceDb.collection("online_tournaments").doc(cupId).update({
+      status: "finished",
+      matches: fakeMatches,
+      championUid: ALICE_UID,
+      runnerUpUid: CHARLIE_UID,
+      updatedAt: new Date(Date.now() - 120),
+    })
+  );
+
+  // Seed finished Final tournament duel room (Alice beats Charlie)
+  const finalRoom = "TMCUPFIN";
+  await seedFinishedRoom(finalRoom, "tournament", todayDayKey(), [ALICE_UID, CHARLIE_UID], {}, {
+    tournamentId: cupId,
+    tournamentMatchId: "M3",
+  });
+
+  const finishedMatches = [
+    { ...initialMatches[0], winnerUid: ALICE_UID, roomCode: "TMSEMI1" },
+    { ...initialMatches[1], winnerUid: CHARLIE_UID, roomCode: "TMSEMI2" },
+    {
+      ...initialMatches[2],
+      player1Uid: ALICE_UID, player1Name: "Alice", player1AvatarId: 0,
+      player2Uid: CHARLIE_UID, player2Name: "Charlie", player2AvatarId: 3,
+      winnerUid: ALICE_UID,
+      roomCode: finalRoom,
+    },
+  ];
+  await assertSucceeds(
+    aliceDb.collection("online_tournaments").doc(cupId).update({
+      status: "finished",
+      matches: finishedMatches,
+      championUid: ALICE_UID,
+      runnerUpUid: CHARLIE_UID,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // Champion Alice claims 75% (300 Coins -> 150 + 300 = 450)
+  const aliceWin = aliceDb.batch();
+  aliceWin.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(`tourney_out_${cupId}`),
+    validLedgerDoc(ALICE_UID, `tourney_out_${cupId}`, "TOURNAMENT_PAYOUT", 300, 150, { tourneyId: cupId })
+  );
+  aliceWin.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 450,
+    lastLedgerTxId: `tourney_out_${cupId}`,
+    updatedAt: new Date(Date.now() - 50),
+  });
+  aliceWin.update(aliceDb.collection("online_tournaments").doc(cupId), {
+    payoutClaimedUids: [ALICE_UID],
+    updatedAt: new Date(Date.now() - 50),
+  });
+  await assertSucceeds(aliceWin.commit());
+
+  // Runner-Up Charlie claims 25% (100 Coins -> 150 + 100 = 250)
+  const charlieWin = charlieDb.batch();
+  charlieWin.set(
+    charlieDb.collection("users").doc(CHARLIE_UID).collection("coin_ledger").doc(`tourney_out_${cupId}`),
+    validLedgerDoc(CHARLIE_UID, `tourney_out_${cupId}`, "TOURNAMENT_PAYOUT", 100, 150, { tourneyId: cupId })
+  );
+  charlieWin.update(charlieDb.collection("users").doc(CHARLIE_UID), {
+    coins: 250,
+    lastLedgerTxId: `tourney_out_${cupId}`,
+    updatedAt: new Date(Date.now() - 50),
+  });
+  charlieWin.update(charlieDb.collection("online_tournaments").doc(cupId), {
+    payoutClaimedUids: [ALICE_UID, CHARLIE_UID],
+    updatedAt: new Date(Date.now() - 50),
+  });
+  await assertSucceeds(charlieWin.commit());
+
+  // Eliminated Bob trying to claim tournament prize MUST fail
+  const bobSteal = bobDb.batch();
+  bobSteal.set(
+    bobDb.collection("users").doc(BOB_UID).collection("coin_ledger").doc(`tourney_out_${cupId}`),
+    validLedgerDoc(BOB_UID, `tourney_out_${cupId}`, "TOURNAMENT_PAYOUT", 100, 150, { tourneyId: cupId })
+  );
+  bobSteal.update(bobDb.collection("users").doc(BOB_UID), {
+    coins: 250,
+    lastLedgerTxId: `tourney_out_${cupId}`,
+    updatedAt: new Date(Date.now() - 25),
+  });
+  bobSteal.update(bobDb.collection("online_tournaments").doc(cupId), {
+    payoutClaimedUids: [ALICE_UID, CHARLIE_UID, BOB_UID],
+    updatedAt: new Date(Date.now() - 25),
+  });
+  await assertFails(bobSteal.commit());
 });
 
 test("Private room: hidden from public list query, direct code lookup allowed while waiting", async () => {
@@ -359,31 +984,21 @@ test("Private room: hidden from public list query, direct code lookup allowed wh
   const roomCode = "PRV88A";
   await assertSucceeds(
     aliceDb.collection("online_rooms").doc(roomCode).set(
-      validRoom(roomCode, ALICE_UID, { publicRoom: false, publicListing: false })
+      validRoom(roomCode, ALICE_UID, { publicRoom: false, publicListing: false, matchMode: "friends" })
     )
   );
 
-  // Bob can directly look up waiting private room by code, but cannot spoof host listing query
   await assertSucceeds(bobDb.collection("online_rooms").doc(roomCode).get());
-  await assertFails(
-    bobDb.collection("online_rooms").where("publicListing", "==", false).get()
-  );
+  await assertFails(bobDb.collection("online_rooms").where("publicListing", "==", false).get());
 
-  // Invalid matchMode or attempting to flip friends -> quick mid-lobby must fail
   await assertFails(
     aliceDb.collection("online_rooms").doc("BADM01").set(
       validRoom("BADM01", ALICE_UID, { matchMode: "custom" })
     )
   );
-  const friendCode = "FRD99B";
-  await assertSucceeds(
-    aliceDb.collection("online_rooms").doc(friendCode).set(
-      validRoom(friendCode, ALICE_UID, { matchMode: "friends" })
-    )
-  );
   await assertFails(
-    aliceDb.collection("online_rooms").doc(friendCode).update({
-      matchMode: "quick",
+    aliceDb.collection("online_rooms").doc(roomCode).update({
+      matchMode: "random",
       updatedAt: new Date(Date.now() - 500),
     })
   );

@@ -41,19 +41,19 @@
         },
         "wins": {
           "type": "integer",
-          "description": "Total matches won (>= 0)."
+          "description": "Total ranked online matches won (>= 0)."
         },
         "gamesPlayed": {
           "type": "integer",
-          "description": "Total completed matches (>= 0)."
+          "description": "Total completed ranked online matches (>= 0)."
         },
         "totalCaptures": {
           "type": "integer",
-          "description": "Total opponent tokens captured (>= 0)."
+          "description": "Total ranked online opponent tokens captured (>= 0)."
         },
         "bestStreak": {
           "type": "integer",
-          "description": "Best consecutive win streak (>= 0)."
+          "description": "Best consecutive ranked online win streak (>= 0)."
         },
         "createdAt": {
           "type": "string",
@@ -81,9 +81,199 @@
         "updatedAt"
       ]
     },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Backend-authoritative player profile, coin balance, unlocked cosmetics/badges, and ledger pointer.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase user UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player nickname (1 to 24 characters)."
+        },
+        "avatarId": {
+          "type": "integer",
+          "description": "Selected profile emblem index (0 to 11)."
+        },
+        "coins": {
+          "type": "integer",
+          "description": "Backend-verified coin balance (initialized at 250 and updated strictly via atomic coin_ledger transactions)."
+        },
+        "gamesPlayed": {
+          "type": "integer",
+          "description": "Total completed matches (>= 0)."
+        },
+        "gamesWon": {
+          "type": "integer",
+          "description": "Total wins (>= 0)."
+        },
+        "totalCaptures": {
+          "type": "integer",
+          "description": "Total opponent captures (>= 0)."
+        },
+        "totalSixes": {
+          "type": "integer",
+          "description": "Total sixes rolled (>= 0)."
+        },
+        "equippedBoardTheme": {
+          "type": "string",
+          "description": "Currently equipped board theme ID (must be starter-free or unlocked)."
+        },
+        "equippedDiceTheme": {
+          "type": "string",
+          "description": "Currently equipped dice skin ID (must be starter-free or unlocked)."
+        },
+        "equippedTokenStyle": {
+          "type": "string",
+          "description": "Currently equipped token style ID (must be starter-free or unlocked)."
+        },
+        "equippedBadgeId": {
+          "type": "string",
+          "description": "Equipped profile badge ID or empty string (must be unlocked)."
+        },
+        "unlockedItems": {
+          "type": "array",
+          "description": "Purchased/quest-unlocked non-starter cosmetic IDs (<= 64)."
+        },
+        "unlockedBadges": {
+          "type": "array",
+          "description": "Quest-unlocked profile badge IDs (<= 32)."
+        },
+        "dailyQuestStreak": {
+          "type": "integer",
+          "description": "Consecutive daily quest streak (>= 0)."
+        },
+        "lastLedgerTxId": {
+          "type": "string",
+          "description": "Document ID of the most recent atomic coin_ledger transaction updating this profile."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated update timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "avatarId",
+        "coins",
+        "gamesPlayed",
+        "gamesWon",
+        "totalCaptures",
+        "totalSixes",
+        "equippedBoardTheme",
+        "equippedDiceTheme",
+        "equippedTokenStyle",
+        "equippedBadgeId",
+        "unlockedItems",
+        "unlockedBadges",
+        "dailyQuestStreak",
+        "lastLedgerTxId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CoinLedgerEntry": {
+      "title": "CoinLedgerEntry",
+      "description": "Immutable, rule-validated transaction entry under /users/{userId}/coin_ledger/{txId} authorizing every coin balance and unlock change.",
+      "type": "object",
+      "properties": {
+        "txId": {
+          "type": "string",
+          "description": "Ledger transaction document ID."
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase UID."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "SHOP_PURCHASE",
+            "RANDOM_MATCH_REWARD",
+            "TOURNAMENT_ENTRY",
+            "TOURNAMENT_REFUND",
+            "TOURNAMENT_PAYOUT",
+            "DAILY_MISSION_CLAIM",
+            "DAILY_GRAND_CHEST"
+          ],
+          "description": "Ledger mutation category."
+        },
+        "delta": {
+          "type": "integer",
+          "description": "Signed integer coin delta."
+        },
+        "balanceBefore": {
+          "type": "integer",
+          "description": "User coin balance before this transaction."
+        },
+        "balanceAfter": {
+          "type": "integer",
+          "description": "User coin balance after this transaction."
+        },
+        "unlockedItem": {
+          "type": "string",
+          "description": "Unlocked cosmetic item ID or empty string."
+        },
+        "unlockedBadge": {
+          "type": "string",
+          "description": "Unlocked badge ID or empty string."
+        },
+        "roomId": {
+          "type": "string",
+          "description": "Associated OnlineRoom code for match rewards."
+        },
+        "tourneyId": {
+          "type": "string",
+          "description": "Associated OnlineTournament ID for entry/refund/payout."
+        },
+        "questId": {
+          "type": "string",
+          "description": "Daily mission ID or daily_grand_chest."
+        },
+        "dayKey": {
+          "type": "string",
+          "description": "YYYY-MM-DD UTC/local day key."
+        },
+        "proofRoomIds": {
+          "type": "array",
+          "description": "Finished online room codes proving online daily quest completion."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated creation timestamp."
+        }
+      },
+      "required": [
+        "txId",
+        "userId",
+        "type",
+        "delta",
+        "balanceBefore",
+        "balanceAfter",
+        "unlockedItem",
+        "unlockedBadge",
+        "roomId",
+        "tourneyId",
+        "questId",
+        "dayKey",
+        "proofRoomIds",
+        "createdAt"
+      ]
+    },
     "OnlineRoom": {
       "title": "OnlineRoom",
-      "description": "Real-time online Ludo Royale multiplayer room with host configuration, bounded member seats, and lifecycle state.",
+      "description": "Real-time online Ludo Royale multiplayer room with host configuration, bounded member seats, finished standings/bonuses, and lifecycle state.",
       "type": "object",
       "properties": {
         "roomCode": {
@@ -105,8 +295,8 @@
         },
         "matchMode": {
           "type": "string",
-          "enum": ["quick", "friends"],
-          "description": "Whether the room was created via Quick Match ('quick', ranked & coins enabled) or Friends/Custom host ('friends', unranked, no coins)."
+          "enum": ["quick", "random", "friends", "tournament"],
+          "description": "Match category determining matchmaking and coin/tournament rules."
         },
         "publicRoom": {
           "type": "boolean",
@@ -130,7 +320,7 @@
         },
         "members": {
           "type": "array",
-          "description": "Bounded list (1 to 4) of seat metadata objects (uid, name, avatarId, color)."
+          "description": "Bounded list (1 to 4) of seat metadata objects."
         },
         "rules": {
           "type": "object",
@@ -140,6 +330,34 @@
           "type": "array",
           "description": "Bounded list (0 to 4) of winning participant UIDs once finished."
         },
+        "standingsUids": {
+          "type": "array",
+          "description": "Ordered placement UIDs from 1st to 4th written on match completion."
+        },
+        "firstOpeningUid": {
+          "type": "string",
+          "description": "UID of player who opened the first token in the match, or empty string."
+        },
+        "firstHomeUid": {
+          "type": "string",
+          "description": "UID of player who reached home first in the match, or empty string."
+        },
+        "dayKey": {
+          "type": "string",
+          "description": "YYYY-MM-DD day key written on match finish for daily mission proof."
+        },
+        "actionSummaryByUid": {
+          "type": "object",
+          "description": "Per-UID map of { sixes, captures, homes } recorded on match finish."
+        },
+        "tournamentId": {
+          "type": "string",
+          "description": "Linked OnlineTournament ID for tournament duel rooms, or empty string."
+        },
+        "tournamentMatchId": {
+          "type": "string",
+          "description": "Linked bracket match ID for tournament duel rooms, or empty string."
+        },
         "seq": {
           "type": "integer",
           "description": "Initial event sequence baseline (>= 0)."
@@ -147,12 +365,12 @@
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server-generated creation timestamp submitted via FieldValue.serverTimestamp()."
+          "description": "Server-generated creation timestamp."
         },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server-generated update timestamp submitted via FieldValue.serverTimestamp()."
+          "description": "Server-generated update timestamp."
         }
       },
       "required": [
@@ -169,6 +387,13 @@
         "members",
         "rules",
         "winnerUids",
+        "standingsUids",
+        "firstOpeningUid",
+        "firstHomeUid",
+        "dayKey",
+        "actionSummaryByUid",
+        "tournamentId",
+        "tournamentMatchId",
         "seq",
         "createdAt",
         "updatedAt"
@@ -185,7 +410,7 @@
         },
         "memberUids": {
           "type": "array",
-          "description": "Denormalized member UIDs from parent room for zero-lookup read/list rules."
+          "description": "Denormalized member UIDs from parent room."
         },
         "senderUid": {
           "type": "string",
@@ -233,7 +458,7 @@
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server-generated creation timestamp submitted via FieldValue.serverTimestamp()."
+          "description": "Server-generated creation timestamp."
         }
       },
       "required": [
@@ -250,98 +475,107 @@
         "createdAt"
       ]
     },
-    "UserProfile": {
-      "title": "UserProfile",
-      "description": "Authenticated player profile and cloud-synced Ludo Royale game progression, currency, unlocked cosmetics, and equipped loadout.",
+    "OnlineTournament": {
+      "title": "OnlineTournament",
+      "description": "Coin-invested 4-player or 8-player online knockout Ludo tournament with entry fee escrow, refunds, live 1v1 duel rooms, and 75%/25% coin pot payout.",
       "type": "object",
       "properties": {
-        "userId": {
+        "tourneyId": {
           "type": "string",
-          "description": "Authenticated Firebase user UID matching the document ID."
+          "description": "Uppercase tournament code matching document ID."
         },
-        "displayName": {
+        "title": {
           "type": "string",
-          "description": "Player nickname (1 to 24 characters)."
+          "description": "Tournament title."
         },
-        "avatarId": {
-          "type": "integer",
-          "description": "Selected profile emblem index (0 to 11)."
-        },
-        "coins": {
-          "type": "integer",
-          "description": "Current shop coin balance (>= 0)."
-        },
-        "gamesPlayed": {
-          "type": "integer",
-          "description": "Total completed matches (>= 0)."
-        },
-        "gamesWon": {
-          "type": "integer",
-          "description": "Total wins (>= 0)."
-        },
-        "totalCaptures": {
-          "type": "integer",
-          "description": "Total opponent captures (>= 0)."
-        },
-        "totalSixes": {
-          "type": "integer",
-          "description": "Total sixes rolled (>= 0)."
-        },
-        "equippedBoardTheme": {
+        "hostUid": {
           "type": "string",
-          "description": "Currently equipped board theme ID."
+          "description": "Authenticated host UID."
         },
-        "equippedDiceTheme": {
+        "hostName": {
           "type": "string",
-          "description": "Currently equipped dice skin ID."
+          "description": "Host display nickname."
         },
-        "equippedTokenStyle": {
+        "status": {
           "type": "string",
-          "description": "Currently equipped token style ID."
+          "enum": ["waiting", "playing", "finished", "cancelled"],
+          "description": "Tournament lifecycle status."
         },
-        "equippedBadgeId": {
-          "type": "string",
-          "description": "Equipped profile badge ID or empty string."
+        "bracketSize": {
+          "type": "integer",
+          "enum": [4, 8],
+          "description": "Number of human participants (4 or 8)."
         },
-        "unlockedItems": {
+        "entryFee": {
+          "type": "integer",
+          "enum": [40, 100, 200, 500],
+          "description": "Coins invested by each player on join."
+        },
+        "tokensPerPlayer": {
+          "type": "integer",
+          "enum": [1, 2, 4],
+          "description": "Tokens per player in bracket duel rooms."
+        },
+        "publicListing": {
+          "type": "boolean",
+          "description": "True only while waiting for players."
+        },
+        "participantUids": {
           "type": "array",
-          "description": "Unlocked shop cosmetic IDs (bounded list <= 64)."
+          "description": "Ordered list of enrolled participant UIDs."
         },
-        "unlockedBadges": {
+        "participants": {
           "type": "array",
-          "description": "Unlocked profile badge IDs (bounded list <= 32)."
+          "description": "Participant display profiles and seeds."
         },
-        "dailyQuestStreak": {
-          "type": "integer",
-          "description": "Consecutive daily quest streak (>= 0)."
+        "refundedUids": {
+          "type": "array",
+          "description": "UIDs that withdrew from waiting lobby and received atomic refunds."
+        },
+        "payoutClaimedUids": {
+          "type": "array",
+          "description": "Winner/Runner-up UIDs who claimed their prize payout."
+        },
+        "matches": {
+          "type": "array",
+          "description": "Knockout bracket matchups with bound roomCodes and winner UIDs."
+        },
+        "championUid": {
+          "type": "string",
+          "description": "UID of tournament champion (75% of pot)."
+        },
+        "runnerUpUid": {
+          "type": "string",
+          "description": "UID of tournament runner-up (25% of pot)."
         },
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server-generated creation timestamp submitted via FieldValue.serverTimestamp()."
+          "description": "Server-generated creation timestamp."
         },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server-generated update timestamp submitted via FieldValue.serverTimestamp()."
+          "description": "Server-generated update timestamp."
         }
       },
       "required": [
-        "userId",
-        "displayName",
-        "avatarId",
-        "coins",
-        "gamesPlayed",
-        "gamesWon",
-        "totalCaptures",
-        "totalSixes",
-        "equippedBoardTheme",
-        "equippedDiceTheme",
-        "equippedTokenStyle",
-        "equippedBadgeId",
-        "unlockedItems",
-        "unlockedBadges",
-        "dailyQuestStreak",
+        "tourneyId",
+        "title",
+        "hostUid",
+        "hostName",
+        "status",
+        "bracketSize",
+        "entryFee",
+        "tokensPerPlayer",
+        "publicListing",
+        "participantUids",
+        "participants",
+        "refundedUids",
+        "payoutClaimedUids",
+        "matches",
+        "championUid",
+        "runnerUpUid",
         "createdAt",
         "updatedAt"
       ]
@@ -352,7 +586,13 @@
       "schema": {
         "$ref": "#/entities/UserProfile"
       },
-      "description": "Owner-private user profile and cloud game data created and read upon sign-up."
+      "description": "Owner-private backend-authoritative user profile and coin balance."
+    },
+    "/users/{userId}/coin_ledger/{txId}": {
+      "schema": {
+        "$ref": "#/entities/CoinLedgerEntry"
+      },
+      "description": "Immutable rule-verified ledger entries authorizing every coin and unlock change."
     },
     "/leaderboard/{userId}": {
       "schema": {
@@ -371,6 +611,12 @@
         "$ref": "#/entities/OnlineMatchEvent"
       },
       "description": "Append-only synchronized match action & result events scoped to room members."
+    },
+    "/online_tournaments/{tourneyId}": {
+      "schema": {
+        "$ref": "#/entities/OnlineTournament"
+      },
+      "description": "Coin-invested 4P/8P online knockout tournaments."
     }
   }
 }

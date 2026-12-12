@@ -11,9 +11,16 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
+import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 @Keep
@@ -23,7 +30,7 @@ data class UserProfile(
   val userId: String = "",
   val displayName: String = "Player 1",
   val avatarId: Int = 0,
-  val coins: Int = 250,
+  val coins: Int = CoinEconomyCatalog.INITIAL_STARTER_COINS,
   val gamesPlayed: Int = 0,
   val gamesWon: Int = 0,
   val totalCaptures: Int = 0,
@@ -35,6 +42,7 @@ data class UserProfile(
   val unlockedItems: List<String> = emptyList(),
   val unlockedBadges: List<String> = emptyList(),
   val dailyQuestStreak: Int = 0,
+  val lastLedgerTxId: String = "",
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -52,6 +60,27 @@ class UserProfileRepository(
   private fun requireUserId(): String {
     return auth.currentUser?.uid
       ?: throw IllegalStateException("User must be signed in with Google before accessing profile data.")
+  }
+
+  fun observeOwnProfile(currentUserId: String): Flow<UserProfile?> = flow {
+    val uid = requireUserId()
+    check(uid == currentUserId) { "Signed-in user changed; refusing cross-user profile listen." }
+    val docRef = db.collection("users").document(uid)
+    emitAll(
+      docRef.snapshots()
+        .map { snap -> if (snap.exists()) parseUserProfile(snap) else null }
+        .catch { err ->
+          val firestoreError = generateSequence(err) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && err is CancellationException) throw err
+          val ex = firestoreError ?: (err as? Exception)
+          if (ex != null && auth.currentUser?.uid == uid) {
+            handleFirestoreError(ex, OperationType.GET, docRef.path)
+          }
+          throw err
+        },
+    )
   }
 
   suspend fun readOwnProfile(currentUserId: String): Result<UserProfile?> {
@@ -76,8 +105,8 @@ class UserProfileRepository(
   }
 
   /**
-   * Ensures a newly registered user creates their own `/users/{uid}` document cleanly and returns
-   * any existing cloud profile if the user already had cloud data on another device or install.
+   * Ensures a newly registered user creates their `/users/{uid}` document with server-validated
+   * 250 starter Coins and updates non-economy profile/stat fields without touching coins or unlocks.
    */
   suspend fun ensureAndSyncProfile(
     currentUserId: String,
@@ -100,68 +129,90 @@ class UserProfileRepository(
       }.ifBlank { "Player 1" }.take(24)
 
       val clampedAvatar = stats.avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID)
-      val safeCoins = stats.coins.coerceIn(0, 10_000_000)
       val safeGamesPlayed = stats.gamesPlayed.coerceIn(0, 1_000_000)
       val safeGamesWon = stats.gamesWon.coerceIn(0, 1_000_000)
       val safeCaptures = stats.totalCaptures.coerceIn(0, 1_000_000)
       val safeSixes = stats.totalSixes.coerceIn(0, 1_000_000)
-      val safeBoard = stats.equippedBoardTheme.ifBlank { "board_classic" }.take(48)
-      val safeDice = stats.equippedDiceTheme.ifBlank { "dice_ivory" }.take(48)
-      val safeToken = stats.equippedTokenStyle.ifBlank { "token_classic" }.take(48)
-      val safeBadge = stats.equippedBadgeId.take(48)
-      val safeUnlockedItems = stats.unlockedItems.map { it.take(48) }.filter { it.isNotEmpty() }.distinct().take(64)
-      val safeUnlockedBadges = stats.unlockedBadges.map { it.take(48) }.filter { it.isNotEmpty() }.distinct().take(32)
-      val safeStreak = stats.dailyQuestStreak.coerceIn(0, 10_000)
 
-      val existingCloudProfile = db.runTransaction { tx ->
+      val starterBoard = stats.equippedBoardTheme
+        .takeIf { it in CoinEconomyCatalog.STARTER_BOARD_IDS } ?: "board_classic"
+      val starterDice = stats.equippedDiceTheme
+        .takeIf { it in CoinEconomyCatalog.STARTER_DICE_IDS } ?: "dice_ivory"
+      val starterToken = stats.equippedTokenStyle
+        .takeIf { it in CoinEconomyCatalog.STARTER_TOKEN_IDS } ?: "token_classic"
+
+      val resultingProfile = db.runTransaction { tx ->
         val existing = tx.get(docRef)
         if (!existing.exists()) {
           val createPayload = mapOf(
             "userId" to uid,
             "displayName" to effectiveName,
             "avatarId" to clampedAvatar,
-            "coins" to safeCoins,
+            "coins" to CoinEconomyCatalog.INITIAL_STARTER_COINS,
             "gamesPlayed" to safeGamesPlayed,
             "gamesWon" to safeGamesWon,
             "totalCaptures" to safeCaptures,
             "totalSixes" to safeSixes,
-            "equippedBoardTheme" to safeBoard,
-            "equippedDiceTheme" to safeDice,
-            "equippedTokenStyle" to safeToken,
-            "equippedBadgeId" to safeBadge,
-            "unlockedItems" to safeUnlockedItems,
-            "unlockedBadges" to safeUnlockedBadges,
-            "dailyQuestStreak" to safeStreak,
+            "equippedBoardTheme" to starterBoard,
+            "equippedDiceTheme" to starterDice,
+            "equippedTokenStyle" to starterToken,
+            "equippedBadgeId" to "",
+            "unlockedItems" to emptyList<String>(),
+            "unlockedBadges" to emptyList<String>(),
+            "dailyQuestStreak" to 0,
+            "lastLedgerTxId" to "",
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
           )
           tx.set(docRef, createPayload)
-          null
+          UserProfile(
+            id = uid,
+            userId = uid,
+            displayName = effectiveName,
+            avatarId = clampedAvatar,
+            coins = CoinEconomyCatalog.INITIAL_STARTER_COINS,
+            gamesPlayed = safeGamesPlayed,
+            gamesWon = safeGamesWon,
+            totalCaptures = safeCaptures,
+            totalSixes = safeSixes,
+            equippedBoardTheme = starterBoard,
+            equippedDiceTheme = starterDice,
+            equippedTokenStyle = starterToken,
+            equippedBadgeId = "",
+            unlockedItems = emptyList(),
+            unlockedBadges = emptyList(),
+            dailyQuestStreak = 0,
+            lastLedgerTxId = "",
+          )
         } else {
-          val cloud = parseUserProfile(existing)
-          // Merge cloud items & progress monotonically so fresh reinstalls retain purchases/progress
-          val mergedItems = (safeUnlockedItems + cloud?.unlockedItems.orEmpty())
-            .distinct()
-            .take(64)
-          val mergedBadges = (safeUnlockedBadges + cloud?.unlockedBadges.orEmpty())
-            .distinct()
-            .take(32)
-          val useCloudProgress = stats.gamesPlayed == 0 && (cloud?.gamesPlayed ?: 0) > 0
+          val cloud = parseUserProfile(existing) ?: return@runTransaction null
+          val allowedItems = CoinEconomyCatalog.STARTER_FREE_ITEMS + cloud.unlockedItems
+          val allowedBadges = cloud.unlockedBadges.toSet()
+
+          val safeBoard = stats.equippedBoardTheme
+            .takeIf { it in allowedItems } ?: cloud.equippedBoardTheme.takeIf { it in allowedItems } ?: "board_classic"
+          val safeDice = stats.equippedDiceTheme
+            .takeIf { it in allowedItems } ?: cloud.equippedDiceTheme.takeIf { it in allowedItems } ?: "dice_ivory"
+          val safeToken = stats.equippedTokenStyle
+            .takeIf { it in allowedItems } ?: cloud.equippedTokenStyle.takeIf { it in allowedItems } ?: "token_classic"
+          val safeBadge = stats.equippedBadgeId
+            .takeIf { it.isEmpty() || it in allowedBadges }
+            ?: cloud.equippedBadgeId.takeIf { it in allowedBadges }
+            ?: ""
+
+          val useCloudMeta = stats.gamesPlayed == 0 && cloud.gamesPlayed > 0
           val updatePayload = mapOf(
-            "displayName" to if (useCloudProgress && !cloud?.displayName.isNullOrBlank()) cloud!!.displayName.take(24) else effectiveName,
-            "avatarId" to if (useCloudProgress) (cloud?.avatarId ?: clampedAvatar).coerceIn(0, LudoStats.MAX_AVATAR_ID) else clampedAvatar,
-            "coins" to if (useCloudProgress) maxOf(safeCoins, cloud?.coins ?: safeCoins).coerceIn(0, 10_000_000) else safeCoins,
-            "gamesPlayed" to maxOf(safeGamesPlayed, cloud?.gamesPlayed ?: 0).coerceIn(0, 1_000_000),
-            "gamesWon" to maxOf(safeGamesWon, cloud?.gamesWon ?: 0).coerceIn(0, 1_000_000),
-            "totalCaptures" to maxOf(safeCaptures, cloud?.totalCaptures ?: 0).coerceIn(0, 1_000_000),
-            "totalSixes" to maxOf(safeSixes, cloud?.totalSixes ?: 0).coerceIn(0, 1_000_000),
-            "equippedBoardTheme" to if (useCloudProgress && !cloud?.equippedBoardTheme.isNullOrBlank()) cloud!!.equippedBoardTheme.take(48) else safeBoard,
-            "equippedDiceTheme" to if (useCloudProgress && !cloud?.equippedDiceTheme.isNullOrBlank()) cloud!!.equippedDiceTheme.take(48) else safeDice,
-            "equippedTokenStyle" to if (useCloudProgress && !cloud?.equippedTokenStyle.isNullOrBlank()) cloud!!.equippedTokenStyle.take(48) else safeToken,
-            "equippedBadgeId" to if (useCloudProgress && !cloud?.equippedBadgeId.isNullOrBlank()) cloud!!.equippedBadgeId.take(48) else safeBadge,
-            "unlockedItems" to mergedItems,
-            "unlockedBadges" to mergedBadges,
-            "dailyQuestStreak" to maxOf(safeStreak, cloud?.dailyQuestStreak ?: 0).coerceIn(0, 10_000),
+            "displayName" to if (useCloudMeta && cloud.displayName.isNotBlank()) cloud.displayName.take(24) else effectiveName,
+            "avatarId" to if (useCloudMeta) cloud.avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID) else clampedAvatar,
+            "gamesPlayed" to maxOf(safeGamesPlayed, cloud.gamesPlayed).coerceIn(0, 1_000_000),
+            "gamesWon" to maxOf(safeGamesWon, cloud.gamesWon).coerceIn(0, 1_000_000),
+            "totalCaptures" to maxOf(safeCaptures, cloud.totalCaptures).coerceIn(0, 1_000_000),
+            "totalSixes" to maxOf(safeSixes, cloud.totalSixes).coerceIn(0, 1_000_000),
+            "equippedBoardTheme" to safeBoard,
+            "equippedDiceTheme" to safeDice,
+            "equippedTokenStyle" to safeToken,
+            "equippedBadgeId" to safeBadge,
+            "dailyQuestStreak" to cloud.dailyQuestStreak,
             "updatedAt" to FieldValue.serverTimestamp(),
           )
           tx.update(docRef, updatePayload)
@@ -169,7 +220,7 @@ class UserProfileRepository(
         }
       }.await()
 
-      Result.success(existingCloudProfile)
+      Result.success(resultingProfile)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -183,7 +234,7 @@ class UserProfileRepository(
     val userId = (data["userId"] as? String) ?: doc.id
     val displayName = (data["displayName"] as? String) ?: "Player 1"
     val avatarId = ((data["avatarId"] as? Number)?.toInt() ?: 0).coerceIn(0, LudoStats.MAX_AVATAR_ID)
-    val coins = ((data["coins"] as? Number)?.toInt() ?: 250).coerceAtLeast(0)
+    val coins = ((data["coins"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
     val gamesPlayed = ((data["gamesPlayed"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
     val gamesWon = ((data["gamesWon"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
     val totalCaptures = ((data["totalCaptures"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
@@ -195,6 +246,7 @@ class UserProfileRepository(
     val unlockedItems = (data["unlockedItems"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
     val unlockedBadges = (data["unlockedBadges"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
     val dailyQuestStreak = ((data["dailyQuestStreak"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+    val lastLedgerTxId = (data["lastLedgerTxId"] as? String).orEmpty()
 
     return UserProfile(
       id = doc.id,
@@ -213,6 +265,7 @@ class UserProfileRepository(
       unlockedItems = unlockedItems,
       unlockedBadges = unlockedBadges,
       dailyQuestStreak = dailyQuestStreak,
+      lastLedgerTxId = lastLedgerTxId,
       createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
       updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
     )

@@ -90,6 +90,7 @@ fun PauseMenuOverlay(
   isMuted: Boolean,
   canRestart: Boolean = true,
   isTournamentMatch: Boolean = false,
+  isOnlineTournamentMatch: Boolean = false,
   activeBoardThemeId: String = "board_classic",
   onResume: () -> Unit,
   onToggleMute: () -> Unit,
@@ -245,7 +246,11 @@ fun PauseMenuOverlay(
           Icon(imageVector = Icons.AutoMirrored.Rounded.ExitToApp, contentDescription = null)
           Spacer(modifier = Modifier.width(8.dp))
           Text(
-            text = if (isTournamentMatch) "Back to Bracket" else stringResource(R.string.exit_to_menu),
+            text = when {
+              isOnlineTournamentMatch -> "Back to Coin Cup"
+              isTournamentMatch -> "Back to Bracket"
+              else -> stringResource(R.string.exit_to_menu)
+            },
             style = MaterialTheme.typography.labelLarge,
           )
         }
@@ -268,6 +273,7 @@ fun WinScreenOverlay(
   isOnlineMatch: Boolean = false,
   isQuickOnlineMatch: Boolean = false,
   isTournamentMatch: Boolean = false,
+  isOnlineTournamentMatch: Boolean = false,
   hasReplay: Boolean = false,
   promotionAnnouncement: String? = null,
   canRestart: Boolean = true,
@@ -387,12 +393,13 @@ fun WinScreenOverlay(
               Text(
                 text = when {
                   earnedCoins > 0 -> "+$earnedCoins Coins Earned"
-                  isQuickOnlineMatch -> "Quick Online complete • Place #1-#3 for Coins"
-                  isOnlineMatch -> "Friends Room • Casual (No Coins or Rank)"
-                  else -> "Offline stats saved • Earn Coins in Quick Online"
+                  isOnlineTournamentMatch -> "Coin Cup Duel Settled • Check Bracket for Prize Pool"
+                  isQuickOnlineMatch -> "Random Match complete • Place #1-#3 for Coins"
+                  isOnlineMatch -> "Friends Room • Casual (0 Coins or Rank)"
+                  else -> "Offline match (0 Coins) • Play Random Match or Coin Cups"
                 },
                 style = MaterialTheme.typography.labelLarge,
-                color = if (earnedCoins > 0) GoldAccent else ArenaTextSecondary,
+                color = if (earnedCoins > 0 || isOnlineTournamentMatch) GoldAccent else ArenaTextSecondary,
                 fontWeight = FontWeight.Bold,
               )
             }
@@ -508,7 +515,7 @@ fun WinScreenOverlay(
             Spacer(modifier = Modifier.width(8.dp))
             Text(text = stringResource(R.string.play_again), style = MaterialTheme.typography.titleMedium)
           }
-        } else if (isTournamentMatch) {
+        } else if (isTournamentMatch || isOnlineTournamentMatch) {
           Button(
             onClick = onBackToMenu,
             modifier = Modifier
@@ -523,7 +530,10 @@ fun WinScreenOverlay(
           ) {
             Icon(imageVector = Icons.Rounded.EmojiEvents, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
-            Text(text = "Continue Bracket", style = MaterialTheme.typography.titleMedium)
+            Text(
+              text = if (isOnlineTournamentMatch) "Continue Coin Cup" else "Continue Bracket",
+              style = MaterialTheme.typography.titleMedium,
+            )
           }
         }
 
@@ -547,7 +557,7 @@ fun WinScreenOverlay(
           }
         }
 
-        if (!isTournamentMatch || canRestart) {
+        if ((!isTournamentMatch && !isOnlineTournamentMatch) || canRestart) {
           OutlinedButton(
             onClick = onBackToMenu,
             modifier = Modifier
@@ -562,7 +572,7 @@ fun WinScreenOverlay(
             ),
           ) {
             Text(
-              text = if (isTournamentMatch) "Back to Bracket" else stringResource(R.string.back_to_menu),
+              text = if (isTournamentMatch || isOnlineTournamentMatch) "Back to Bracket" else stringResource(R.string.back_to_menu),
               style = MaterialTheme.typography.labelLarge,
             )
           }

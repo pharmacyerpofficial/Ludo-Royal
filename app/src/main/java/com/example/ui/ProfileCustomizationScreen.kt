@@ -104,6 +104,8 @@ fun ProfileCustomizationScreen(
   stats: LudoStats,
   returnLabel: String = "Save & Continue",
   showsPreGameSyncNote: Boolean = true,
+  economyMessage: String? = null,
+  onClearEconomyMessage: () -> Unit = {},
   onBack: () -> Unit,
   onSaveLoadout: (playerName: String, avatarId: Int, diceThemeId: String) -> Unit,
   onUnlockAndEquipDice: (diceId: String, cost: Int) -> Unit,
@@ -277,6 +279,34 @@ fun ProfileCustomizationScreen(
                   color = GoldAccent,
                   fontWeight = FontWeight.Bold,
                 )
+              }
+            }
+          }
+
+          if (!economyMessage.isNullOrBlank()) {
+            Surface(
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("profile_economy_banner"),
+              shape = RoundedCornerShape(14.dp),
+              color = ArenaSurface,
+              border = BorderStroke(1.dp, GoldAccent),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Icon(imageVector = Icons.Rounded.MonetizationOn, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(18.dp))
+                Text(
+                  text = economyMessage,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = ArenaTextPrimary,
+                  modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onClearEconomyMessage, modifier = Modifier.size(48.dp)) {
+                  Icon(imageVector = Icons.Rounded.Clear, contentDescription = "Dismiss coin message", tint = ArenaTextSecondary, modifier = Modifier.size(16.dp))
+                }
               }
             }
           }
@@ -636,7 +666,7 @@ fun ProfileCustomizationScreen(
               DICE_SKIN_OPTIONS.forEach { skin ->
                 val isOwned = skin.cost == 0 || skin.id in stats.unlockedItems
                 val isSelected = draftDiceId == skin.id
-                val canAfford = stats.coins >= skin.cost
+                val canAfford = stats.isBackendEconomySynced && stats.coins >= skin.cost
 
                 Surface(
                   modifier = Modifier
@@ -649,7 +679,6 @@ fun ProfileCustomizationScreen(
                         bounceTick++
                       } else if (canAfford) {
                         onUnlockAndEquipDice(skin.id, skin.cost)
-                        draftDiceId = skin.id
                         bounceTick++
                       }
                     }

@@ -118,7 +118,7 @@ fun StatsContent(
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = "Play Random / Quick Online matches to earn Rank Trophies & Coins! Friends & Offline matches stay unranked.",
+              text = "Play Random Match online to earn Rank Trophies & Coins, or join Coin Cups for prize pots! Friends & Offline matches stay 0 Coins.",
               style = MaterialTheme.typography.bodySmall,
               color = ArenaTextSecondary,
             )
@@ -320,7 +320,7 @@ fun StatsContent(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Text(
-            text = "Quick Online (Ranked)",
+            text = "Random Match & Online Ranked",
             style = MaterialTheme.typography.titleMedium,
             color = ArenaTextPrimary,
             fontWeight = FontWeight.Bold,
@@ -600,7 +600,7 @@ private fun LeagueOverviewCard(
         border = BorderStroke(1.dp, ArenaOutline),
       ) {
         Text(
-          text = "Quick Online Only: +40 Win • +12 Top-3 • +10 Match • +4 KO • +15 Streak",
+          text = "Random Match Only: +40 Win • +12 Top-3 • +10 Match • +4 KO • +15 Streak",
           style = MaterialTheme.typography.labelSmall,
           color = ArenaTextSecondary,
           modifier = Modifier

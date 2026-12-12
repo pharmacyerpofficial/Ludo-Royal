@@ -2,13 +2,11 @@ package com.example.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.game.AiDifficulty
 import com.example.game.CaptureMode
@@ -45,7 +43,7 @@ data class LudoStats(
   val fastestWinTurns: Int = 0,
   val currentWinStreak: Int = 0,
   val bestWinStreak: Int = 0,
-  // Quick / Random Online exclusive ranked & coin-earning stats
+  // Random Match / Online Cup exclusive ranked & coin-earning stats
   val quickOnlinePlayed: Int = 0,
   val quickOnlineWins: Int = 0,
   val quickOnlinePodiums: Int = 0,
@@ -53,7 +51,8 @@ data class LudoStats(
   val quickOnlineSixes: Int = 0,
   val quickOnlineCurrentStreak: Int = 0,
   val quickOnlineBestStreak: Int = 0,
-  // Daily missions & retention rewards state
+  // Backend-synced online daily quests & economy state
+  val isBackendEconomySynced: Boolean = false,
   val dailyMissionDayKey: String = "",
   val dailyMissions: List<DailyMissionProgress> = emptyList(),
   val dailyQuestStreak: Int = 0,
@@ -74,7 +73,8 @@ data class LudoStats(
   val isVibrationEnabled: Boolean = true,
   val profileName: String = "Player 1",
   val avatarId: Int = 0,
-  val coins: Int = 250,
+  // Backend-only coin balance: 0 when signed out/offline; populated exclusively from Firestore /users/{uid}.
+  val coins: Int = 0,
   val unlockedItems: Set<String> = DEFAULT_UNLOCKED_ITEMS,
   val equippedBoardTheme: String = "board_classic",
   val equippedDiceTheme: String = "dice_ivory",
@@ -83,17 +83,7 @@ data class LudoStats(
   companion object {
     const val MAX_AVATAR_ID = 11
 
-    val DEFAULT_UNLOCKED_ITEMS = setOf(
-      "board_classic",
-      "board_classic_wood",
-      "board_futuristic_neon",
-      "board_candy",
-      "dice_ivory",
-      "dice_slate",
-      "dice_walnut",
-      "token_classic",
-      "token_chess_pawn",
-    )
+    val DEFAULT_UNLOCKED_ITEMS = CoinEconomyCatalog.STARTER_FREE_ITEMS
   }
 
   val vsAiWinRatePercent: Int
@@ -159,13 +149,7 @@ class LudoStatsRepository(private val context: Context) {
     val QUICK_ONLINE_CURRENT_STREAK = intPreferencesKey("quick_online_current_streak")
     val QUICK_ONLINE_BEST_STREAK = intPreferencesKey("quick_online_best_streak")
 
-    val DAILY_DAY_KEY = stringPreferencesKey("daily_mission_day_key")
-    val DAILY_CLAIMED_IDS = stringSetPreferencesKey("daily_mission_claimed_ids")
-    val DAILY_QUEST_STREAK = intPreferencesKey("daily_quest_streak")
-    val DAILY_LAST_CLAIM_DAY = stringPreferencesKey("daily_last_claim_day")
-    val UNLOCKED_BADGES = stringSetPreferencesKey("unlocked_badges")
     val EQUIPPED_BADGE = stringPreferencesKey("equipped_badge")
-    fun dailyMissionProgress(id: String) = intPreferencesKey("daily_mission_prog_$id")
 
     val RED_WINS = intPreferencesKey("red_wins")
     val GREEN_WINS = intPreferencesKey("green_wins")
@@ -180,8 +164,6 @@ class LudoStatsRepository(private val context: Context) {
     val IS_VIBRATION_ENABLED = booleanPreferencesKey("is_vibration_enabled")
     val PROFILE_NAME = stringPreferencesKey("profile_name")
     val AVATAR_ID = intPreferencesKey("avatar_id")
-    val COINS = intPreferencesKey("coins")
-    val UNLOCKED_ITEMS = stringSetPreferencesKey("unlocked_items")
     val EQUIPPED_BOARD = stringPreferencesKey("equipped_board")
     val EQUIPPED_DICE = stringPreferencesKey("equipped_dice")
     val EQUIPPED_TOKEN = stringPreferencesKey("equipped_token")
@@ -221,16 +203,8 @@ class LudoStatsRepository(private val context: Context) {
 
   val statsFlow: Flow<LudoStats> = context.dataStore.data.map { prefs ->
     val todayKey = MatchRewardCalculator.currentDayKey()
-    val storedDayKey = prefs[Keys.DAILY_DAY_KEY] ?: ""
-    val isSameDay = storedDayKey == todayKey
-    val claimedIds = if (isSameDay) (prefs[Keys.DAILY_CLAIMED_IDS] ?: emptySet()) else emptySet()
-    val missions = DailyMissionType.entries.map { type ->
-      val current = if (isSameDay) (prefs[Keys.dailyMissionProgress(type.id)] ?: 0) else 0
-      DailyMissionProgress(
-        type = type,
-        current = current.coerceIn(0, type.target),
-        claimed = type.id in claimedIds,
-      )
+    val emptyMissions = DailyMissionType.entries.map {
+      DailyMissionProgress(type = it, current = 0, claimed = false)
     }
 
     LudoStats(
@@ -254,12 +228,13 @@ class LudoStatsRepository(private val context: Context) {
       quickOnlineSixes = prefs[Keys.QUICK_ONLINE_SIXES] ?: 0,
       quickOnlineCurrentStreak = prefs[Keys.QUICK_ONLINE_CURRENT_STREAK] ?: 0,
       quickOnlineBestStreak = prefs[Keys.QUICK_ONLINE_BEST_STREAK] ?: 0,
+      isBackendEconomySynced = false,
       dailyMissionDayKey = todayKey,
-      dailyMissions = missions,
-      dailyQuestStreak = prefs[Keys.DAILY_QUEST_STREAK] ?: 0,
-      lastQuestClaimDayKey = prefs[Keys.DAILY_LAST_CLAIM_DAY] ?: "",
-      dailyGrandBonusClaimed = DailyQuestConstants.GRAND_CHEST_CLAIM_ID in claimedIds,
-      unlockedBadges = prefs[Keys.UNLOCKED_BADGES] ?: emptySet(),
+      dailyMissions = emptyMissions,
+      dailyQuestStreak = 0,
+      lastQuestClaimDayKey = "",
+      dailyGrandBonusClaimed = false,
+      unlockedBadges = emptySet(),
       equippedBadgeId = prefs[Keys.EQUIPPED_BADGE] ?: "",
       redWins = prefs[Keys.RED_WINS] ?: 0,
       greenWins = prefs[Keys.GREEN_WINS] ?: 0,
@@ -274,8 +249,8 @@ class LudoStatsRepository(private val context: Context) {
       isVibrationEnabled = prefs[Keys.IS_VIBRATION_ENABLED] ?: true,
       profileName = prefs[Keys.PROFILE_NAME] ?: "Player 1",
       avatarId = (prefs[Keys.AVATAR_ID] ?: 0).coerceIn(0, LudoStats.MAX_AVATAR_ID),
-      coins = prefs[Keys.COINS] ?: 250,
-      unlockedItems = (prefs[Keys.UNLOCKED_ITEMS] ?: emptySet()) + LudoStats.DEFAULT_UNLOCKED_ITEMS,
+      coins = 0,
+      unlockedItems = LudoStats.DEFAULT_UNLOCKED_ITEMS,
       equippedBoardTheme = prefs[Keys.EQUIPPED_BOARD] ?: "board_classic",
       equippedDiceTheme = prefs[Keys.EQUIPPED_DICE] ?: "dice_ivory",
       equippedTokenStyle = prefs[Keys.EQUIPPED_TOKEN] ?: "token_classic",
@@ -344,27 +319,6 @@ class LudoStatsRepository(private val context: Context) {
     MatchConfig(playerCount = count, seats = seats, rules = rules)
   }
 
-  private fun ensureCurrentDayInPrefs(prefs: MutablePreferences, dayKey: String) {
-    if (prefs[Keys.DAILY_DAY_KEY] != dayKey) {
-      prefs[Keys.DAILY_DAY_KEY] = dayKey
-      prefs[Keys.DAILY_CLAIMED_IDS] = emptySet()
-      DailyMissionType.entries.forEach { type ->
-        prefs[Keys.dailyMissionProgress(type.id)] = 0
-      }
-    }
-  }
-
-  private fun incrementDailyMission(
-    prefs: MutablePreferences,
-    type: DailyMissionType,
-    delta: Int,
-  ) {
-    if (delta <= 0) return
-    val key = Keys.dailyMissionProgress(type.id)
-    val updated = ((prefs[key] ?: 0) + delta).coerceIn(0, type.target)
-    prefs[key] = updated
-  }
-
   suspend fun saveMatchConfig(config: MatchConfig) {
     context.dataStore.edit { prefs ->
       prefs[Keys.SETUP_PLAYER_COUNT] = config.playerCount.coerceIn(2, 4)
@@ -398,21 +352,15 @@ class LudoStatsRepository(private val context: Context) {
   }
 
   suspend fun setMuted(muted: Boolean) {
-    context.dataStore.edit { prefs ->
-      prefs[Keys.IS_MUTED] = muted
-    }
+    context.dataStore.edit { prefs -> prefs[Keys.IS_MUTED] = muted }
   }
 
   suspend fun setMusicEnabled(enabled: Boolean) {
-    context.dataStore.edit { prefs ->
-      prefs[Keys.IS_MUSIC_ENABLED] = enabled
-    }
+    context.dataStore.edit { prefs -> prefs[Keys.IS_MUSIC_ENABLED] = enabled }
   }
 
   suspend fun setVibrationEnabled(enabled: Boolean) {
-    context.dataStore.edit { prefs ->
-      prefs[Keys.IS_VIBRATION_ENABLED] = enabled
-    }
+    context.dataStore.edit { prefs -> prefs[Keys.IS_VIBRATION_ENABLED] = enabled }
   }
 
   suspend fun updateProfile(name: String, avatarId: Int) {
@@ -422,177 +370,42 @@ class LudoStatsRepository(private val context: Context) {
     }
   }
 
-  suspend fun purchaseOrEquipItem(
+  /**
+   * Equips an item only if it is a starter free item or unlocked on the backend profile.
+   * Paid purchases never occur offline or in local DataStore.
+   */
+  suspend fun equipCosmeticLocally(
     itemId: String,
-    cost: Int,
     category: ShopCategory,
+    cloudUnlockedItems: Set<String> = emptySet(),
   ): Boolean {
-    var succeeded = false
+    val allowed = LudoStats.DEFAULT_UNLOCKED_ITEMS + cloudUnlockedItems
+    if (itemId !in allowed) return false
     context.dataStore.edit { prefs ->
-      val unlocked = ((prefs[Keys.UNLOCKED_ITEMS] ?: emptySet()) + LudoStats.DEFAULT_UNLOCKED_ITEMS).toMutableSet()
-      val currentCoins = prefs[Keys.COINS] ?: 250
-      if (itemId !in unlocked) {
-        if (currentCoins < cost) return@edit
-        prefs[Keys.COINS] = currentCoins - cost
-        unlocked += itemId
-        prefs[Keys.UNLOCKED_ITEMS] = unlocked
-      }
       when (category) {
         ShopCategory.BOARD -> prefs[Keys.EQUIPPED_BOARD] = itemId
         ShopCategory.DICE -> prefs[Keys.EQUIPPED_DICE] = itemId
         ShopCategory.TOKEN -> prefs[Keys.EQUIPPED_TOKEN] = itemId
       }
-      succeeded = true
     }
-    return succeeded
+    return true
   }
 
-  suspend fun recordDailyMissionEvent(
-    dayKey: String = MatchRewardCalculator.currentDayKey(),
-    isEligibleForActionMissions: Boolean,
-    sixesDelta: Int = 0,
-    capturesDelta: Int = 0,
-    homeDelta: Int = 0,
+  suspend fun equipProfileBadgeLocally(
+    badgeId: String,
+    cloudUnlockedBadges: Set<String> = emptySet(),
   ) {
-    if (!isEligibleForActionMissions) return
-    if (sixesDelta <= 0 && capturesDelta <= 0 && homeDelta <= 0) return
+    if (badgeId.isNotEmpty() && badgeId !in cloudUnlockedBadges) return
     context.dataStore.edit { prefs ->
-      ensureCurrentDayInPrefs(prefs, dayKey)
-      incrementDailyMission(prefs, DailyMissionType.ROLL_SIX_5, sixesDelta)
-      incrementDailyMission(prefs, DailyMissionType.CAPTURE_OPPONENT_4, capturesDelta)
-      incrementDailyMission(prefs, DailyMissionType.REACH_HOME_4, homeDelta)
+      prefs[Keys.EQUIPPED_BADGE] = badgeId
     }
   }
 
-  suspend fun equipProfileBadge(badgeId: String) {
-    context.dataStore.edit { prefs ->
-      if (badgeId.isEmpty()) {
-        prefs[Keys.EQUIPPED_BADGE] = ""
-        return@edit
-      }
-      val unlocked = prefs[Keys.UNLOCKED_BADGES] ?: emptySet()
-      if (badgeId in unlocked) {
-        prefs[Keys.EQUIPPED_BADGE] = badgeId
-      }
-    }
-  }
-
-  private fun bumpDailyStreakIfNeeded(prefs: MutablePreferences, dayKey: String): Int {
-    val lastDay = prefs[Keys.DAILY_LAST_CLAIM_DAY] ?: ""
-    val currentStreak = prefs[Keys.DAILY_QUEST_STREAK] ?: 0
-    if (lastDay == dayKey) return currentStreak
-    val nextStreak = runCatching {
-      val prev = java.time.LocalDate.parse(lastDay)
-      val cur = java.time.LocalDate.parse(dayKey)
-      if (prev.plusDays(1) == cur) currentStreak + 1 else 1
-    }.getOrDefault(1)
-    prefs[Keys.DAILY_QUEST_STREAK] = nextStreak
-    prefs[Keys.DAILY_LAST_CLAIM_DAY] = dayKey
-    return nextStreak
-  }
-
-  suspend fun claimDailyMissionRewardWithDetails(
-    type: DailyMissionType,
-    dayKey: String = MatchRewardCalculator.currentDayKey(),
-  ): DailyQuestClaimResult {
-    var result = DailyQuestClaimResult()
-    context.dataStore.edit { prefs ->
-      ensureCurrentDayInPrefs(prefs, dayKey)
-      val progress = prefs[Keys.dailyMissionProgress(type.id)] ?: 0
-      val claimed = (prefs[Keys.DAILY_CLAIMED_IDS] ?: emptySet()).toMutableSet()
-      if (progress >= type.target && type.id !in claimed) {
-        claimed += type.id
-        prefs[Keys.DAILY_CLAIMED_IDS] = claimed
-
-        var unlockedSkinId: String? = null
-        var unlockedSkinTitle: String? = null
-        var unlockedBadge: ProfileBadge? = null
-        var coinsToAdd = type.rewardCoins
-
-        val targetSkinId = type.bonusTokenSkinId
-        if (targetSkinId != null) {
-          val unlockedItems = ((prefs[Keys.UNLOCKED_ITEMS] ?: emptySet()) + LudoStats.DEFAULT_UNLOCKED_ITEMS).toMutableSet()
-          if (targetSkinId !in unlockedItems) {
-            unlockedItems += targetSkinId
-            prefs[Keys.UNLOCKED_ITEMS] = unlockedItems
-            unlockedSkinId = targetSkinId
-            unlockedSkinTitle = type.bonusTokenSkinTitle
-          } else {
-            coinsToAdd += type.repeatBonusCoins
-          }
-        }
-
-        val targetBadge = type.bonusBadge
-        if (targetBadge != null) {
-          val unlockedBadges = (prefs[Keys.UNLOCKED_BADGES] ?: emptySet()).toMutableSet()
-          if (targetBadge.id !in unlockedBadges) {
-            unlockedBadges += targetBadge.id
-            prefs[Keys.UNLOCKED_BADGES] = unlockedBadges
-            if ((prefs[Keys.EQUIPPED_BADGE] ?: "").isEmpty()) {
-              prefs[Keys.EQUIPPED_BADGE] = targetBadge.id
-            }
-            unlockedBadge = targetBadge
-          } else {
-            coinsToAdd += type.repeatBonusCoins
-          }
-        }
-
-        prefs[Keys.COINS] = (prefs[Keys.COINS] ?: 250) + coinsToAdd
-        val newStreak = bumpDailyStreakIfNeeded(prefs, dayKey)
-        result = DailyQuestClaimResult(
-          coinsAwarded = coinsToAdd,
-          unlockedSkinId = unlockedSkinId,
-          unlockedSkinTitle = unlockedSkinTitle,
-          unlockedBadge = unlockedBadge,
-          dailyStreak = newStreak,
-        )
-      }
-    }
-    return result
-  }
-
-  suspend fun claimDailyMissionReward(
-    type: DailyMissionType,
-    dayKey: String = MatchRewardCalculator.currentDayKey(),
-  ): Int = claimDailyMissionRewardWithDetails(type, dayKey).coinsAwarded
-
-  suspend fun claimDailyGrandBonus(
-    dayKey: String = MatchRewardCalculator.currentDayKey(),
-  ): DailyQuestClaimResult {
-    var result = DailyQuestClaimResult()
-    context.dataStore.edit { prefs ->
-      ensureCurrentDayInPrefs(prefs, dayKey)
-      val claimed = (prefs[Keys.DAILY_CLAIMED_IDS] ?: emptySet()).toMutableSet()
-      val allClaimed = DailyMissionType.entries.all { it.id in claimed }
-      if (allClaimed && DailyQuestConstants.GRAND_CHEST_CLAIM_ID !in claimed) {
-        claimed += DailyQuestConstants.GRAND_CHEST_CLAIM_ID
-        prefs[Keys.DAILY_CLAIMED_IDS] = claimed
-
-        val badge = DailyQuestConstants.GRAND_CHEST_BADGE
-        val unlockedBadges = (prefs[Keys.UNLOCKED_BADGES] ?: emptySet()).toMutableSet()
-        var coinsToAdd = DailyQuestConstants.GRAND_CHEST_BASE_COINS
-        var newlyUnlockedBadge: ProfileBadge? = null
-        if (badge.id !in unlockedBadges) {
-          unlockedBadges += badge.id
-          prefs[Keys.UNLOCKED_BADGES] = unlockedBadges
-          prefs[Keys.EQUIPPED_BADGE] = badge.id
-          newlyUnlockedBadge = badge
-        } else {
-          coinsToAdd += DailyQuestConstants.GRAND_CHEST_REPEAT_COINS
-        }
-
-        prefs[Keys.COINS] = (prefs[Keys.COINS] ?: 250) + coinsToAdd
-        val newStreak = bumpDailyStreakIfNeeded(prefs, dayKey)
-        result = DailyQuestClaimResult(
-          coinsAwarded = coinsToAdd,
-          unlockedBadge = newlyUnlockedBadge,
-          dailyStreak = newStreak,
-        )
-      }
-    }
-    return result
-  }
-
+  /**
+   * Records match gameplay statistics only.
+   * Offline, local, and Friends matches earn STRICTLY ZERO Coins (`MatchCoinBreakdown()`).
+   * Online Random Match and Tournament Coins are minted and verified solely in Firestore.
+   */
   suspend fun recordMatchResult(
     players: List<PlayerConfig>,
     winningColors: List<PlayerColor>,
@@ -605,7 +418,6 @@ class LudoStatsRepository(private val context: Context) {
     localPlayerRank: Int = 0,
     earnedFirstOpeningBonus: Boolean = false,
     earnedFirstHomeBonus: Boolean = false,
-    dayKey: String = MatchRewardCalculator.currentDayKey(),
   ): MatchCoinBreakdown {
     players.firstOrNull { it.color in winningColors } ?: return MatchCoinBreakdown()
 
@@ -619,9 +431,11 @@ class LudoStatsRepository(private val context: Context) {
       localHumanWon -> 1
       else -> players.size.coerceAtLeast(2)
     }
-    val isRankedQuickOnline = isOnlineMatch && isQuickOnlineMatch
-    val coinBreakdown = MatchRewardCalculator.calculate(
-      isQuickOnline = isRankedQuickOnline,
+    val isRankedOnline = isOnlineMatch && isQuickOnlineMatch
+
+    // Offline, local, and Friends matches ALWAYS calculate 0 Coins.
+    val expectedOnlineBreakdown = MatchRewardCalculator.calculate(
+      isQuickOnline = isRankedOnline,
       rank = effectiveRank,
       earnedFirstOpeningBonus = earnedFirstOpeningBonus,
       earnedFirstHomeBonus = earnedFirstHomeBonus,
@@ -631,10 +445,6 @@ class LudoStatsRepository(private val context: Context) {
       prefs[Keys.GAMES_PLAYED] = (prefs[Keys.GAMES_PLAYED] ?: 0) + 1
       prefs[Keys.TOTAL_CAPTURES] = (prefs[Keys.TOTAL_CAPTURES] ?: 0) + humanCaptures
       prefs[Keys.TOTAL_SIXES] = (prefs[Keys.TOTAL_SIXES] ?: 0) + humanSixes
-
-      if (coinBreakdown.totalCoins > 0) {
-        prefs[Keys.COINS] = (prefs[Keys.COINS] ?: 250) + coinBreakdown.totalCoins
-      }
 
       winningColors.forEach { winColor ->
         when (winColor) {
@@ -651,10 +461,7 @@ class LudoStatsRepository(private val context: Context) {
 
       val hasBots = players.any { it.isAi }
       val hasHumans = players.any { !it.isAi }
-      if (isRankedQuickOnline) {
-        ensureCurrentDayInPrefs(prefs, dayKey)
-        incrementDailyMission(prefs, DailyMissionType.PLAY_QUICK_ONLINE_2, 1)
-
+      if (isRankedOnline) {
         prefs[Keys.QUICK_ONLINE_PLAYED] = (prefs[Keys.QUICK_ONLINE_PLAYED] ?: 0) + 1
         prefs[Keys.QUICK_ONLINE_CAPTURES] = (prefs[Keys.QUICK_ONLINE_CAPTURES] ?: 0) + humanCaptures
         prefs[Keys.QUICK_ONLINE_SIXES] = (prefs[Keys.QUICK_ONLINE_SIXES] ?: 0) + humanSixes
@@ -663,7 +470,6 @@ class LudoStatsRepository(private val context: Context) {
         }
 
         if (localHumanWon) {
-          incrementDailyMission(prefs, DailyMissionType.WIN_ONLINE_3, 1)
           prefs[Keys.GAMES_WON] = (prefs[Keys.GAMES_WON] ?: 0) + 1
           prefs[Keys.QUICK_ONLINE_WINS] = (prefs[Keys.QUICK_ONLINE_WINS] ?: 0) + 1
 
@@ -686,7 +492,6 @@ class LudoStatsRepository(private val context: Context) {
           prefs[Keys.CURRENT_STREAK] = 0
         }
       } else if (isOnlineMatch) {
-        // Friends / Private online room: no coins, no ranking trophies, no online mission credit.
         if (localHumanWon) {
           prefs[Keys.GAMES_WON] = (prefs[Keys.GAMES_WON] ?: 0) + 1
           val fastest = prefs[Keys.FASTEST_WIN_TURNS] ?: 0
@@ -740,7 +545,7 @@ class LudoStatsRepository(private val context: Context) {
         }
       }
     }
-    return coinBreakdown
+    return expectedOnlineBreakdown
   }
 
   suspend fun resetStats() {
@@ -779,35 +584,28 @@ class LudoStatsRepository(private val context: Context) {
   suspend fun mergeCloudProfile(cloud: UserProfile) {
     context.dataStore.edit { prefs ->
       val localGames = prefs[Keys.GAMES_PLAYED] ?: 0
-      val mergedItems = ((prefs[Keys.UNLOCKED_ITEMS] ?: emptySet()) +
-        LudoStats.DEFAULT_UNLOCKED_ITEMS +
-        cloud.unlockedItems).toSet()
-      prefs[Keys.UNLOCKED_ITEMS] = mergedItems
-
-      val mergedBadges = ((prefs[Keys.UNLOCKED_BADGES] ?: emptySet()) + cloud.unlockedBadges).toSet()
-      if (mergedBadges.isNotEmpty()) {
-        prefs[Keys.UNLOCKED_BADGES] = mergedBadges
-      }
-
+      val cloudItems = LudoStats.DEFAULT_UNLOCKED_ITEMS + cloud.unlockedItems
       if (localGames == 0 && cloud.gamesPlayed > 0) {
         if (cloud.displayName.isNotBlank() && (prefs[Keys.PROFILE_NAME] ?: "Player 1") == "Player 1") {
           prefs[Keys.PROFILE_NAME] = cloud.displayName.take(16)
         }
         prefs[Keys.AVATAR_ID] = cloud.avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID)
-        prefs[Keys.COINS] = maxOf(prefs[Keys.COINS] ?: 250, cloud.coins)
         prefs[Keys.GAMES_PLAYED] = cloud.gamesPlayed
         prefs[Keys.GAMES_WON] = cloud.gamesWon
         prefs[Keys.TOTAL_CAPTURES] = cloud.totalCaptures
         prefs[Keys.TOTAL_SIXES] = cloud.totalSixes
-        if (cloud.equippedBoardTheme.isNotBlank()) prefs[Keys.EQUIPPED_BOARD] = cloud.equippedBoardTheme
-        if (cloud.equippedDiceTheme.isNotBlank()) prefs[Keys.EQUIPPED_DICE] = cloud.equippedDiceTheme
-        if (cloud.equippedTokenStyle.isNotBlank()) prefs[Keys.EQUIPPED_TOKEN] = cloud.equippedTokenStyle
-        if (cloud.equippedBadgeId.isNotBlank() && cloud.equippedBadgeId in mergedBadges) {
-          prefs[Keys.EQUIPPED_BADGE] = cloud.equippedBadgeId
-        }
-        if (cloud.dailyQuestStreak > (prefs[Keys.DAILY_QUEST_STREAK] ?: 0)) {
-          prefs[Keys.DAILY_QUEST_STREAK] = cloud.dailyQuestStreak
-        }
+      }
+      if (cloud.equippedBoardTheme in cloudItems) {
+        prefs[Keys.EQUIPPED_BOARD] = cloud.equippedBoardTheme
+      }
+      if (cloud.equippedDiceTheme in cloudItems) {
+        prefs[Keys.EQUIPPED_DICE] = cloud.equippedDiceTheme
+      }
+      if (cloud.equippedTokenStyle in cloudItems) {
+        prefs[Keys.EQUIPPED_TOKEN] = cloud.equippedTokenStyle
+      }
+      if (cloud.equippedBadgeId.isNotBlank() && cloud.equippedBadgeId in cloud.unlockedBadges) {
+        prefs[Keys.EQUIPPED_BADGE] = cloud.equippedBadgeId
       }
     }
   }

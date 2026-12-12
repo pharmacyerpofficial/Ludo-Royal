@@ -37,9 +37,11 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MonetizationOn
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
@@ -124,6 +126,21 @@ fun OnlineLobbyScreen(
   onTokensPerPlayerChange: (Int) -> Unit,
   onHostColorSelected: (PlayerColor) -> Unit,
   onOpenProfileCustomization: () -> Unit = {},
+  tourneyState: OnlineTournamentUiState = OnlineTournamentUiState(),
+  economyMessage: String? = null,
+  onClearEconomyMessage: () -> Unit = {},
+  onSelectOnlineSubTab: (Boolean) -> Unit = {},
+  onSelectTourney: (String?) -> Unit = {},
+  onTourneyJoinCodeChange: (String) -> Unit = {},
+  onCreateTourney: (String, Int, Int, Int) -> Unit = { _, _, _, _ -> },
+  onJoinTourney: (String) -> Unit = {},
+  onLeaveOrCancelTourney: (String) -> Unit = {},
+  onClaimCancelledRefund: (String) -> Unit = {},
+  onStartTourneyBracket: (String) -> Unit = {},
+  onPlayTourneyMatch: (com.example.data.OnlineTournament, String) -> Unit = { _, _ -> },
+  onSyncTourneyMatch: (String, String) -> Unit = { _, _ -> },
+  onClaimTourneyPayout: (String) -> Unit = {},
+  onDismissTourneyMessages: () -> Unit = {},
 ) {
   BackHandler { onBack() }
 
@@ -148,10 +165,39 @@ fun OnlineLobbyScreen(
       ) {
         OnlineTopBar(
           currentUser = currentUser,
+          coins = stats.coins,
           showRefresh = currentUser != null && onlineState.activeRoom == null,
           onBack = onBack,
           onRefresh = onRefreshPublicRooms,
         )
+
+        if (!economyMessage.isNullOrBlank()) {
+          Surface(
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("online_economy_banner"),
+            shape = RoundedCornerShape(16.dp),
+            color = ArenaSurface,
+            border = BorderStroke(1.dp, GoldAccent),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(imageVector = Icons.Rounded.MonetizationOn, contentDescription = null, tint = GoldAccent)
+              Text(
+                text = economyMessage,
+                style = MaterialTheme.typography.bodySmall,
+                color = ArenaTextPrimary,
+                modifier = Modifier.weight(1f),
+              )
+              IconButton(onClick = onClearEconomyMessage, modifier = Modifier.size(48.dp)) {
+                Icon(imageVector = Icons.Rounded.Close, contentDescription = "Dismiss coin message", tint = ArenaTextSecondary)
+              }
+            }
+          }
+        }
 
         if (onlineState.activeRoom == null) {
           PlayerLoadoutBannerCard(
@@ -165,21 +211,111 @@ fun OnlineLobbyScreen(
           OnlineGoogleSignInGate(stats = stats)
         } else {
           key(currentUser.uid) {
-            AuthenticatedOnlineLobby(
-              uid = currentUser.uid,
-              onlineState = onlineState,
-              setupConfig = setupConfig,
-              onRoomCodeInputChange = onRoomCodeInputChange,
-              onQuickMatch = onQuickMatch,
-              onCreateRoom = onCreateRoom,
-              onJoinRoomByCode = onJoinRoomByCode,
-              onUpdateHostRoomConfig = onUpdateHostRoomConfig,
-              onLeaveRoom = onLeaveRoom,
-              onStartMatch = onStartMatch,
-              onPlayerCountChange = onPlayerCountChange,
-              onTokensPerPlayerChange = onTokensPerPlayerChange,
-              onHostColorSelected = onHostColorSelected,
-            )
+            if (onlineState.activeRoom == null) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                val isCupTab = tourneyState.showCoinTournamentsTab
+                Surface(
+                  modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onSelectOnlineSubTab(false) }
+                    .testTag("online_tab_matches"),
+                  shape = RoundedCornerShape(14.dp),
+                  color = if (!isCupTab) GoldAccent else ArenaSurfaceElevated,
+                  border = BorderStroke(1.dp, if (!isCupTab) GoldAccent else ArenaOutline),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Bolt,
+                      contentDescription = null,
+                      tint = if (!isCupTab) Color(0xFF231900) else GoldAccent,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                      text = "Random & Rooms",
+                      style = MaterialTheme.typography.labelLarge,
+                      color = if (!isCupTab) Color(0xFF231900) else ArenaTextPrimary,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+                }
+                Surface(
+                  modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onSelectOnlineSubTab(true) }
+                    .testTag("online_tab_tournaments"),
+                  shape = RoundedCornerShape(14.dp),
+                  color = if (isCupTab) GoldAccent else ArenaSurfaceElevated,
+                  border = BorderStroke(1.dp, if (isCupTab) GoldAccent else ArenaOutline),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.EmojiEvents,
+                      contentDescription = null,
+                      tint = if (isCupTab) Color(0xFF231900) else GoldAccent,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                      text = "Coin Cups",
+                      style = MaterialTheme.typography.labelLarge,
+                      color = if (isCupTab) Color(0xFF231900) else ArenaTextPrimary,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+                }
+              }
+            }
+
+            if (tourneyState.showCoinTournamentsTab && onlineState.activeRoom == null) {
+              OnlineTournamentTabContent(
+                uid = currentUser.uid,
+                stats = stats,
+                tourneyState = tourneyState,
+                onSelectTourney = onSelectTourney,
+                onJoinCodeChange = onTourneyJoinCodeChange,
+                onCreateTourney = onCreateTourney,
+                onJoinTourney = onJoinTourney,
+                onLeaveOrCancelTourney = onLeaveOrCancelTourney,
+                onClaimCancelledRefund = onClaimCancelledRefund,
+                onStartBracket = onStartTourneyBracket,
+                onPlayMatch = onPlayTourneyMatch,
+                onSyncMatch = onSyncTourneyMatch,
+                onClaimPayout = onClaimTourneyPayout,
+                onDismissMessages = onDismissTourneyMessages,
+              )
+            } else {
+              AuthenticatedOnlineLobby(
+                uid = currentUser.uid,
+                onlineState = onlineState,
+                setupConfig = setupConfig,
+                onRoomCodeInputChange = onRoomCodeInputChange,
+                onQuickMatch = onQuickMatch,
+                onCreateRoom = onCreateRoom,
+                onJoinRoomByCode = onJoinRoomByCode,
+                onUpdateHostRoomConfig = onUpdateHostRoomConfig,
+                onLeaveRoom = onLeaveRoom,
+                onStartMatch = onStartMatch,
+                onPlayerCountChange = onPlayerCountChange,
+                onTokensPerPlayerChange = onTokensPerPlayerChange,
+                onHostColorSelected = onHostColorSelected,
+              )
+            }
           }
         }
       }
@@ -190,6 +326,7 @@ fun OnlineLobbyScreen(
 @Composable
 private fun OnlineTopBar(
   currentUser: FirebaseUser?,
+  coins: Int,
   showRefresh: Boolean,
   onBack: () -> Unit,
   onRefresh: () -> Unit,
@@ -202,6 +339,7 @@ private fun OnlineTopBar(
     Row(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp),
+      modifier = Modifier.weight(1f),
     ) {
       IconButton(
         onClick = onBack,
@@ -218,25 +356,61 @@ private fun OnlineTopBar(
           text = stringResource(R.string.online_lobby_title),
           style = MaterialTheme.typography.headlineSmall,
           color = ArenaTextPrimary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
         Text(
-          text = if (currentUser != null) "Quick Match: Ranked & Coins • Friends: Casual" else "Sign in with Google to play",
+          text = if (currentUser != null) "Random Match & Coin Cup: Coins • Friends: 0 Coins" else "Sign in with Google to play",
           style = MaterialTheme.typography.bodySmall,
           color = ArenaTextSecondary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
       }
     }
 
-    if (showRefresh) {
-      IconButton(
-        onClick = onRefresh,
-        modifier = Modifier.size(48.dp).testTag("online_refresh_button"),
-        colors = IconButtonDefaults.iconButtonColors(
-          containerColor = ArenaSurfaceElevated,
-          contentColor = GoldAccent,
-        ),
-      ) {
-        Icon(imageVector = Icons.Rounded.Refresh, contentDescription = "Refresh public rooms")
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      if (currentUser != null) {
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = ArenaSurfaceElevated,
+          border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.MonetizationOn,
+              contentDescription = "Coins",
+              tint = GoldAccent,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(
+              text = "$coins",
+              style = MaterialTheme.typography.labelLarge,
+              color = GoldAccent,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+      }
+
+      if (showRefresh) {
+        IconButton(
+          onClick = onRefresh,
+          modifier = Modifier.size(48.dp).testTag("online_refresh_button"),
+          colors = IconButtonDefaults.iconButtonColors(
+            containerColor = ArenaSurfaceElevated,
+            contentColor = GoldAccent,
+          ),
+        ) {
+          Icon(imageVector = Icons.Rounded.Refresh, contentDescription = "Refresh public rooms")
+        }
       }
     }
   }
@@ -473,7 +647,7 @@ private fun AuthenticatedOnlineLobby(
         } else {
           Icon(imageVector = Icons.Rounded.Bolt, contentDescription = null)
           Spacer(modifier = Modifier.width(6.dp))
-          Text("Find Match", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+          Text("Find Random Match", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
         }
       }
     }
@@ -625,7 +799,7 @@ private fun AuthenticatedOnlineLobby(
         }
         onlineState.publicRooms.isEmpty() -> {
           Text(
-            text = "No open public rooms right now. Create a Public room or tap Quick Match!",
+            text = "No open public rooms right now. Create a Public room or tap Random Match!",
             style = MaterialTheme.typography.bodySmall,
             color = ArenaTextSecondary,
           )
@@ -751,20 +925,23 @@ private fun ActiveOnlineRoomContent(
           }
         }
       }
-      val modeBanner = if (room.isQuickMatch) {
-        "Quick Match (Ranked & Coins)  •  ${room.maxPlayers}P  •  ${room.rules.tokensPerPlayer} Tokens"
-      } else {
-        "Friends Room (${if (room.publicRoom) "Public" else "Private"} • Unranked)  •  ${room.maxPlayers}P  •  ${room.rules.tokensPerPlayer} Tokens"
+      val modeBanner = when {
+        room.isTournamentMatch ->
+          "Coin Cup Duel • ${room.tournamentId} (${room.tournamentMatchId})  •  ${room.rules.tokensPerPlayer} Tokens"
+        room.isQuickMatch ->
+          "Random Matchmaking Active (Ranked & Coins)  •  ${room.members.size}/${room.maxPlayers} Matched  •  ${room.rules.tokensPerPlayer} Tokens"
+        else ->
+          "Friends Room (${if (room.publicRoom) "Public" else "Private"} • Unranked • 0 Coins)  •  ${room.maxPlayers}P  •  ${room.rules.tokensPerPlayer} Tokens"
       }
       Text(
         text = modeBanner,
         style = MaterialTheme.typography.labelMedium,
-        color = if (room.isQuickMatch) GoldAccent else ArenaTextSecondary,
+        color = if (room.isCoinRankedMatch) GoldAccent else ArenaTextSecondary,
       )
     }
   }
 
-  if (isHost) {
+  if (isHost && !room.isTournamentMatch) {
     Card(
       modifier = Modifier.fillMaxWidth(),
       shape = RoundedCornerShape(22.dp),
@@ -784,7 +961,7 @@ private fun ActiveOnlineRoomContent(
           minPlayers = maxOf(2, room.members.size),
           tokensPerPlayer = room.rules.tokensPerPlayer,
           hostColor = room.hostColor,
-          showVisibilityToggle = !room.isQuickMatch,
+          showVisibilityToggle = !room.isQuickMatch && !room.isTournamentMatch,
           onPublicRoomChanged = { onUpdateHostRoomConfig(it, room.maxPlayers, room.rules.tokensPerPlayer, room.hostColor) },
           onPlayerCountChanged = { onUpdateHostRoomConfig(room.publicRoom, it, room.rules.tokensPerPlayer, room.hostColor) },
           onTokensChanged = { onUpdateHostRoomConfig(room.publicRoom, room.maxPlayers, it, room.hostColor) },
@@ -821,7 +998,11 @@ private fun ActiveOnlineRoomContent(
           Icon(imageVector = Icons.Rounded.HourglassTop, contentDescription = null, tint = ArenaTextSecondary, modifier = Modifier.size(16.dp))
           Text(
             text = if (room.members.size < 2) {
-              "Waiting for at least 1 more player to join…"
+              if (room.isQuickMatch) {
+                "Auto-matching opponents online… Wait for 1+ player or cancel anytime."
+              } else {
+                "Waiting for at least 1 more player to join…"
+              }
             } else {
               "$botsCount open seat${if (botsCount == 1) "" else "s"} will be filled by Bots when started."
             },
@@ -888,8 +1069,14 @@ private fun ActiveOnlineRoomContent(
       contentColor = RedPalette.highlight,
     ),
   ) {
+    val leaveLabel = when {
+      room.isQuickMatch && isHost -> "Cancel Matchmaking"
+      room.isQuickMatch -> "Leave Matchmaking"
+      isHost -> stringResource(R.string.online_close_room)
+      else -> stringResource(R.string.online_leave_room)
+    }
     Text(
-      text = stringResource(if (isHost) R.string.online_close_room else R.string.online_leave_room),
+      text = leaveLabel,
       style = MaterialTheme.typography.labelLarge,
       fontWeight = FontWeight.Bold,
     )

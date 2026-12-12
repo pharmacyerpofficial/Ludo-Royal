@@ -81,11 +81,17 @@ fun LudoRoyaleApp(
   val stats by viewModel.stats.collectAsStateWithLifecycle()
   val bluetoothState by viewModel.bluetoothState.collectAsStateWithLifecycle()
   val onlineState by viewModel.onlineState.collectAsStateWithLifecycle()
+  val onlineTournamentState by viewModel.onlineTournamentState.collectAsStateWithLifecycle()
+  val economyMessage by viewModel.economyMessage.collectAsStateWithLifecycle()
   val lastReplay by viewModel.lastReplay.collectAsStateWithLifecycle()
   val tournamentSetup by viewModel.tournamentSetup.collectAsStateWithLifecycle()
   val tournamentState by viewModel.tournamentState.collectAsStateWithLifecycle()
   val isSimulatingTournamentMatch by viewModel.isSimulatingTournamentMatch.collectAsStateWithLifecycle()
   val profileReturnScreen by viewModel.profileReturnScreen.collectAsStateWithLifecycle()
+
+  LaunchedEffect(currentUser?.uid) {
+    viewModel.onAuthUserChanged(currentUser?.uid)
+  }
 
   LaunchedEffect(Unit) {
     attemptAutoSignIn(
@@ -197,7 +203,10 @@ fun LudoRoyaleApp(
             currentUser = currentUser,
             lastReplay = lastReplay,
             activeTournament = tournamentState,
+            economyMessage = economyMessage,
+            onClearEconomyMessage = viewModel::clearEconomyMessage,
             onOpenTournament = viewModel::openTournament,
+            onOpenOnlineTournaments = { viewModel.openOnlineTournaments(currentUser?.uid) },
             onOpenReplay = viewModel::openReplayViewer,
             onOpenProfileCustomization = {
               viewModel.openProfileCustomization(AppScreen.PLAY_HUB)
@@ -217,6 +226,8 @@ fun LudoRoyaleApp(
             stats = stats,
             returnLabel = returnLabel,
             showsPreGameSyncNote = true,
+            economyMessage = economyMessage,
+            onClearEconomyMessage = viewModel::clearEconomyMessage,
             onBack = viewModel::closeProfileCustomization,
             onSaveLoadout = viewModel::saveProfileLoadout,
             onUnlockAndEquipDice = { diceId, cost ->
@@ -270,6 +281,9 @@ fun LudoRoyaleApp(
             onOpenProfileCustomization = {
               viewModel.openProfileCustomization(AppScreen.TOURNAMENT)
             },
+            onOpenOnlineCoinCup = {
+              viewModel.openOnlineTournaments(currentUser?.uid)
+            },
           )
         }
 
@@ -315,7 +329,7 @@ fun LudoRoyaleApp(
             onBack = viewModel::leaveOnlineLobby,
             onRefreshPublicRooms = viewModel::refreshOnlinePublicRooms,
             onRoomCodeInputChange = viewModel::updateOnlineRoomCodeInput,
-            onQuickMatch = viewModel::quickMatchOnline,
+            onQuickMatch = viewModel::randomMatchOnline,
             onCreateRoom = viewModel::createOnlineRoom,
             onJoinRoomByCode = viewModel::joinOnlineRoomByCode,
             onUpdateHostRoomConfig = viewModel::updateOnlineRoomConfig,
@@ -327,6 +341,21 @@ fun LudoRoyaleApp(
             onOpenProfileCustomization = {
               viewModel.openProfileCustomization(AppScreen.ONLINE_LOBBY)
             },
+            tourneyState = onlineTournamentState,
+            economyMessage = economyMessage,
+            onClearEconomyMessage = viewModel::clearEconomyMessage,
+            onSelectOnlineSubTab = viewModel::setOnlineLobbySubTab,
+            onSelectTourney = viewModel::selectOnlineTournament,
+            onTourneyJoinCodeChange = viewModel::updateOnlineTournamentJoinCodeInput,
+            onCreateTourney = viewModel::createOnlineTournament,
+            onJoinTourney = viewModel::joinOnlineTournament,
+            onLeaveOrCancelTourney = viewModel::leaveOrCancelOnlineTournament,
+            onClaimCancelledRefund = viewModel::claimCancelledTournamentRefund,
+            onStartTourneyBracket = viewModel::startOnlineTournamentBracket,
+            onPlayTourneyMatch = viewModel::playOnlineTournamentMatch,
+            onSyncTourneyMatch = viewModel::syncOnlineTournamentMatch,
+            onClaimTourneyPayout = viewModel::claimOnlineTournamentPayout,
+            onDismissTourneyMessages = viewModel::clearOnlineTournamentMessages,
           )
         }
 
@@ -347,6 +376,7 @@ fun LudoRoyaleApp(
             diceThemeId = stats.equippedDiceTheme,
             tokenStyleId = stats.equippedTokenStyle,
             stats = stats,
+            economyMessage = economyMessage,
             hasLastReplay = lastReplay != null,
             onSelectOrPurchaseBoardTheme = viewModel::purchaseOrEquipShopItem,
             onRollDice = viewModel::onDiceTapped,
@@ -357,10 +387,10 @@ fun LudoRoyaleApp(
             onResume = viewModel::resumeGame,
             onRestart = viewModel::restartMatch,
             onExitToMenu = {
-              if (gameState.isTournamentMatch) {
-                viewModel.returnToTournamentFromGame()
-              } else {
-                viewModel.backToHome()
+              when {
+                gameState.isOnlineTournamentMatch -> viewModel.returnToOnlineTournamentFromGame()
+                gameState.isTournamentMatch -> viewModel.returnToTournamentFromGame()
+                else -> viewModel.backToHome()
               }
             },
             onWatchReplay = viewModel::openReplayViewer,
