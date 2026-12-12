@@ -1,0 +1,783 @@
+package com.example.data
+
+import android.content.Context
+import androidx.annotation.Keep
+import com.example.R
+import com.example.game.AiDifficulty
+import com.example.game.CaptureMode
+import com.example.game.CapturePenalty
+import com.example.game.LudoRules
+import com.example.game.MatchConfig
+import com.example.game.PlayerColor
+import com.example.game.SeatConfig
+import com.example.game.ThreeSixesPenalty
+import com.example.game.WinCondition
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import kotlin.random.Random
+
+@Keep
+@IgnoreExtraProperties
+data class OnlineMember(
+  val uid: String = "",
+  val name: String = "Player",
+  val avatarId: Int = 0,
+  val color: PlayerColor = PlayerColor.RED,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class OnlineRoom(
+  val roomCode: String = "",
+  val hostUid: String = "",
+  val hostName: String = "Host",
+  val status: String = "waiting",
+  val matchMode: String = "friends",
+  val publicRoom: Boolean = true,
+  val publicListing: Boolean = true,
+  val maxPlayers: Int = 4,
+  val hostColor: PlayerColor = PlayerColor.RED,
+  val memberUids: List<String> = emptyList(),
+  val members: List<OnlineMember> = emptyList(),
+  val rules: LudoRules = LudoRules.classic(),
+  val winnerUids: List<String> = emptyList(),
+  val seq: Int = 0,
+) {
+  val isQuickMatch: Boolean
+    get() = matchMode == "quick"
+
+  fun buildMatchConfig(): MatchConfig {
+    val targetCount = maxPlayers.coerceIn(maxOf(2, members.size), 4)
+    val usedColors = mutableSetOf<PlayerColor>()
+    val seats = MutableList(4) { idx ->
+      SeatConfig(
+        seatIndex = idx,
+        isBot = true,
+        difficulty = AiDifficulty.MEDIUM,
+        name = PlayerColor.ALL_COLORS[idx].botName,
+        color = PlayerColor.ALL_COLORS[idx],
+      )
+    }
+
+    members.take(4).forEachIndexed { idx, m ->
+      val color = if (m.color !in usedColors) {
+        m.color
+      } else {
+        PlayerColor.ALL_COLORS.first { it !in usedColors }
+      }
+      usedColors += color
+      seats[idx] = SeatConfig(
+        seatIndex = idx,
+        isBot = false,
+        difficulty = AiDifficulty.MEDIUM,
+        name = m.name.ifBlank { "Player ${idx + 1}" },
+        color = color,
+      )
+    }
+
+    for (idx in members.size.coerceAtMost(4) until 4) {
+      val color = PlayerColor.ALL_COLORS.first { it !in usedColors }
+      usedColors += color
+      seats[idx] = SeatConfig(
+        seatIndex = idx,
+        isBot = true,
+        difficulty = AiDifficulty.MEDIUM,
+        name = color.botName,
+        color = color,
+      )
+    }
+
+    val normalizedRules = rules.copy(
+      teamMode = rules.teamMode && LudoRules.isTeamModeSupported(targetCount),
+      tokensPerPlayer = rules.tokensPerPlayer.coerceIn(1, 4),
+      diceCount = rules.diceCount.coerceIn(1, 2),
+    )
+    return MatchConfig(
+      playerCount = targetCount,
+      seats = seats,
+      rules = normalizedRules,
+    )
+  }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class OnlineEvent(
+  val id: String = "",
+  val roomId: String = "",
+  val memberUids: List<String> = emptyList(),
+  val senderUid: String = "",
+  val kind: String = "",
+  val playerColor: PlayerColor = PlayerColor.RED,
+  val seq: Int = 0,
+  val diceValues: List<Int> = emptyList(),
+  val dieIndex: Int = 0,
+  val tokenId: Int = 0,
+  val promotionName: String = "",
+  val createdAtMs: Long = 0L,
+)
+
+class OnlineMatchRepository(
+  private val db: FirebaseFirestore,
+  private val auth: FirebaseAuth = Firebase.auth,
+) {
+  constructor(context: Context) : this(
+    FirebaseFirestore.getInstance(
+      context.applicationContext.getString(R.string.firestore_database_id),
+    ),
+  )
+
+  private fun requireUserId(): String {
+    return auth.currentUser?.uid
+      ?: throw IllegalStateException("Sign in with Google before accessing Online Multiplayer.")
+  }
+
+  fun observePublicWaitingRooms(): Flow<List<OnlineRoom>> = flow {
+    val uid = requireUserId()
+    val path = "online_rooms"
+    emitAll(
+      db.collection(path)
+        .whereEqualTo("publicListing", true)
+        .limit(20)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.documents.mapNotNull { parseRoom(it) }
+            .filter { it.status == "waiting" && it.memberUids.size < it.maxPlayers }
+        }
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val exceptionToLog = firestoreError ?: (error as? Exception)
+          if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+          }
+          throw error
+        },
+    )
+  }
+
+  fun observeRoom(roomId: String): Flow<OnlineRoom?> = flow {
+    val uid = requireUserId()
+    val docRef = db.collection("online_rooms").document(roomId)
+    emitAll(
+      docRef.snapshots()
+        .map { snap -> if (snap.exists()) parseRoom(snap) else null }
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val exceptionToLog = firestoreError ?: (error as? Exception)
+          if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+            handleFirestoreError(exceptionToLog, OperationType.GET, docRef.path)
+          }
+          throw error
+        },
+    )
+  }
+
+  fun observeRoomEvents(roomId: String): Flow<List<OnlineEvent>> = flow {
+    val uid = requireUserId()
+    val path = "online_rooms/$roomId/events"
+    emitAll(
+      db.collection("online_rooms")
+        .document(roomId)
+        .collection("events")
+        .whereArrayContains("memberUids", uid)
+        .snapshots(com.google.firebase.firestore.MetadataChanges.EXCLUDE)
+        .map { snapshot ->
+          snapshot.documents.mapNotNull { parseEvent(it) }
+            .sortedWith(compareBy<OnlineEvent> { it.seq }.thenBy { it.createdAtMs }.thenBy { it.id })
+        }
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val exceptionToLog = firestoreError ?: (error as? Exception)
+          if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+          }
+          throw error
+        },
+    )
+  }
+
+  suspend fun createRoom(
+    playerName: String,
+    avatarId: Int,
+    publicRoom: Boolean,
+    config: MatchConfig,
+    matchMode: String = "friends",
+  ): Result<OnlineRoom> {
+    var path = "online_rooms"
+    return try {
+      val uid = requireUserId()
+      val safeName = playerName.trim().ifBlank { "Player 1" }.take(24)
+      val safeAvatar = avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID)
+      val normalizedMode = if (matchMode == "quick") "quick" else "friends"
+      val effectivePublic = if (normalizedMode == "quick") true else publicRoom
+      val maxPlayers = config.playerCount.coerceIn(2, 4)
+      val hostColor = config.seats.firstOrNull()?.color ?: PlayerColor.RED
+      val normalizedRules = config.rules.copy(
+        tokensPerPlayer = config.rules.tokensPerPlayer.coerceIn(1, 4),
+        diceCount = config.rules.diceCount.coerceIn(1, 2),
+        teamMode = config.rules.teamMode && LudoRules.isTeamModeSupported(maxPlayers),
+      )
+
+      var roomCode = generateRoomCode()
+      var docRef = db.collection("online_rooms").document(roomCode)
+      repeat(3) {
+        val snap = docRef.get().await()
+        if (!snap.exists()) return@repeat
+        roomCode = generateRoomCode()
+        docRef = db.collection("online_rooms").document(roomCode)
+      }
+      path = docRef.path
+
+      val member = OnlineMember(
+        uid = uid,
+        name = safeName,
+        avatarId = safeAvatar,
+        color = hostColor,
+      )
+      val membersList = listOf(encodeMember(member))
+      val payload = mapOf(
+        "roomCode" to roomCode,
+        "hostUid" to uid,
+        "hostName" to safeName,
+        "status" to "waiting",
+        "matchMode" to normalizedMode,
+        "publicRoom" to effectivePublic,
+        "publicListing" to effectivePublic,
+        "maxPlayers" to maxPlayers,
+        "hostColor" to hostColor.name,
+        "memberUids" to listOf(uid),
+        "members" to membersList,
+        "rules" to encodeRules(normalizedRules),
+        "winnerUids" to emptyList<String>(),
+        "seq" to 0,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      )
+      docRef.set(payload).await()
+
+      Result.success(
+        OnlineRoom(
+          roomCode = roomCode,
+          hostUid = uid,
+          hostName = safeName,
+          status = "waiting",
+          matchMode = normalizedMode,
+          publicRoom = effectivePublic,
+          publicListing = effectivePublic,
+          maxPlayers = maxPlayers,
+          hostColor = hostColor,
+          memberUids = listOf(uid),
+          members = listOf(member),
+          rules = normalizedRules,
+          winnerUids = emptyList(),
+          seq = 0,
+        ),
+      )
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun joinRoom(
+    rawCode: String,
+    playerName: String,
+    avatarId: Int,
+  ): Result<OnlineRoom> {
+    val roomCode = rawCode.trim().uppercase()
+    if (!ROOM_CODE_REGEX.matches(roomCode)) {
+      return Result.failure(IllegalArgumentException("Enter a valid 4–16 character room code."))
+    }
+    val docRef = db.collection("online_rooms").document(roomCode)
+    return try {
+      val uid = requireUserId()
+      val safeName = playerName.trim().ifBlank { "Player" }.take(24)
+      val safeAvatar = avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID)
+
+      val joinedRoom = db.runTransaction { tx ->
+        val snap = tx.get(docRef)
+        if (!snap.exists()) {
+          throw IllegalStateException("Room $roomCode not found.")
+        }
+        val room = parseRoom(snap)
+          ?: throw IllegalStateException("Room $roomCode data is invalid.")
+
+        if (uid in room.memberUids) {
+          return@runTransaction room
+        }
+        if (room.status != "waiting") {
+          throw IllegalStateException("Match already started or room is closed.")
+        }
+        if (room.memberUids.size >= room.maxPlayers) {
+          throw IllegalStateException("Room $roomCode is already full.")
+        }
+
+        val usedColors = room.members.map { it.color }.toSet()
+        val assignedColor = PlayerColor.ALL_COLORS.first { it !in usedColors }
+        val newMember = OnlineMember(
+          uid = uid,
+          name = safeName,
+          avatarId = safeAvatar,
+          color = assignedColor,
+        )
+        val updatedMembers = room.members + newMember
+        val updatedUids = room.memberUids + uid
+
+        tx.update(
+          docRef,
+          mapOf(
+            "memberUids" to updatedUids,
+            "members" to updatedMembers.map(::encodeMember),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        room.copy(memberUids = updatedUids, members = updatedMembers)
+      }.await()
+
+      Result.success(joinedRoom)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun quickMatch(
+    playerName: String,
+    avatarId: Int,
+    fallbackConfig: MatchConfig,
+  ): Result<OnlineRoom> {
+    return try {
+      val uid = requireUserId()
+      val candidates = db.collection("online_rooms")
+        .whereEqualTo("publicListing", true)
+        .limit(12)
+        .get()
+        .await()
+        .documents
+        .mapNotNull { parseRoom(it) }
+        .filter { room ->
+          room.status == "waiting" &&
+            room.matchMode == "quick" &&
+            room.hostUid != uid &&
+            uid !in room.memberUids &&
+            room.memberUids.size < room.maxPlayers
+        }
+
+      for (candidate in candidates) {
+        val joined = joinRoom(candidate.roomCode, playerName, avatarId)
+        if (joined.isSuccess) return joined
+      }
+
+      createRoom(
+        playerName = playerName,
+        avatarId = avatarId,
+        publicRoom = true,
+        config = fallbackConfig,
+        matchMode = "quick",
+      )
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.LIST, "online_rooms")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun updateHostLobbyConfig(
+    roomCode: String,
+    publicRoom: Boolean,
+    maxPlayers: Int,
+    hostColor: PlayerColor,
+    rules: LudoRules,
+  ): Result<Unit> {
+    val docRef = db.collection("online_rooms").document(roomCode)
+    return try {
+      val uid = requireUserId()
+      db.runTransaction { tx ->
+        val snap = tx.get(docRef)
+        val room = parseRoom(snap) ?: throw IllegalStateException("Room no longer exists.")
+        check(room.hostUid == uid) { "Only the host can modify room settings." }
+        check(room.status == "waiting") { "Room has already started." }
+
+        val clampedMax = maxPlayers.coerceIn(maxOf(2, room.memberUids.size), 4)
+        val normalizedRules = rules.copy(
+          tokensPerPlayer = rules.tokensPerPlayer.coerceIn(1, 4),
+          diceCount = rules.diceCount.coerceIn(1, 2),
+          teamMode = rules.teamMode && LudoRules.isTeamModeSupported(clampedMax),
+        )
+
+        val usedColors = mutableSetOf(hostColor)
+        val updatedMembers = room.members.mapIndexed { idx, member ->
+          if (idx == 0 && member.uid == uid) {
+            member.copy(color = hostColor)
+          } else {
+            val nextColor = if (member.color !in usedColors) {
+              member.color
+            } else {
+              PlayerColor.ALL_COLORS.first { it !in usedColors }
+            }
+            usedColors += nextColor
+            member.copy(color = nextColor)
+          }
+        }
+
+        val effectivePublic = if (room.matchMode == "quick") true else publicRoom
+        tx.update(
+          docRef,
+          mapOf(
+            "publicRoom" to effectivePublic,
+            "publicListing" to effectivePublic,
+            "maxPlayers" to clampedMax,
+            "hostColor" to hostColor.name,
+            "rules" to encodeRules(normalizedRules),
+            "members" to updatedMembers.map(::encodeMember),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+      }.await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun leaveWaitingRoom(roomCode: String): Result<Unit> {
+    val docRef = db.collection("online_rooms").document(roomCode)
+    return try {
+      val uid = requireUserId()
+      db.runTransaction { tx ->
+        val snap = tx.get(docRef)
+        if (!snap.exists()) return@runTransaction
+        val room = parseRoom(snap) ?: return@runTransaction
+        if (room.status in setOf("finished", "closed")) return@runTransaction
+
+        if (room.hostUid == uid) {
+          tx.update(
+            docRef,
+            mapOf(
+              "status" to "closed",
+              "publicListing" to false,
+              "winnerUids" to emptyList<String>(),
+              "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+          )
+        } else if (room.status == "waiting" && uid in room.memberUids) {
+          val remainingMembers = room.members.filterNot { it.uid == uid }
+          val remainingUids = room.memberUids.filterNot { it == uid }
+          if (remainingUids.isNotEmpty()) {
+            tx.update(
+              docRef,
+              mapOf(
+                "memberUids" to remainingUids,
+                "members" to remainingMembers.map(::encodeMember),
+                "updatedAt" to FieldValue.serverTimestamp(),
+              ),
+            )
+          }
+        }
+      }.await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun startMatch(room: OnlineRoom): Result<MatchConfig> {
+    val docRef = db.collection("online_rooms").document(room.roomCode)
+    return try {
+      val uid = requireUserId()
+      val config = room.buildMatchConfig()
+      check(room.hostUid == uid) { "Only host can start match." }
+      check(room.memberUids.size >= 2) { "At least 2 online players are needed to start." }
+
+      val usedColors = mutableSetOf<PlayerColor>()
+      val finalizedMembers = room.members.take(4).mapIndexed { idx, m ->
+        val c = if (m.color !in usedColors) m.color else PlayerColor.ALL_COLORS.first { it !in usedColors }
+        usedColors += c
+        m.copy(color = c)
+      }
+
+      docRef.update(
+        mapOf(
+          "status" to "playing",
+          "publicListing" to false,
+          "members" to finalizedMembers.map(::encodeMember),
+          "seq" to 0,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      ).await()
+
+      Result.success(room.copy(status = "playing", publicListing = false, members = finalizedMembers).buildMatchConfig())
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun finishOrCloseRoom(
+    roomCode: String,
+    finishStatus: String,
+    winnerUids: List<String> = emptyList(),
+  ): Result<Unit> {
+    val docRef = db.collection("online_rooms").document(roomCode)
+    return try {
+      val uid = requireUserId()
+      db.runTransaction { tx ->
+        val snap = tx.get(docRef)
+        if (!snap.exists()) return@runTransaction
+        val room = parseRoom(snap) ?: return@runTransaction
+        if (room.hostUid != uid) return@runTransaction
+        if (room.status in setOf("finished", "closed")) return@runTransaction
+        val targetStatus = if (room.status == "waiting") "closed" else finishStatus
+        tx.update(
+          docRef,
+          mapOf(
+            "status" to targetStatus,
+            "publicListing" to false,
+            "winnerUids" to winnerUids.take(4),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+      }.await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun sendEvent(
+    roomCode: String,
+    memberUids: List<String>,
+    eventId: String,
+    kind: String,
+    playerColor: PlayerColor,
+    seq: Int = 0,
+    diceValues: List<Int> = emptyList(),
+    dieIndex: Int = 0,
+    tokenId: Int = 0,
+    promotionName: String = "",
+  ): Result<Unit> {
+    val docRef = db.collection("online_rooms")
+      .document(roomCode)
+      .collection("events")
+      .document(eventId)
+    return try {
+      val uid = requireUserId()
+      val payload = mapOf(
+        "roomId" to roomCode,
+        "memberUids" to memberUids,
+        "senderUid" to uid,
+        "kind" to kind,
+        "playerColor" to playerColor.name,
+        "seq" to seq.coerceIn(0, 100000),
+        "diceValues" to diceValues.take(2),
+        "dieIndex" to dieIndex.coerceIn(0, 1),
+        "tokenId" to tokenId.coerceIn(0, 3),
+        "promotionName" to promotionName.take(16),
+        "createdAt" to FieldValue.serverTimestamp(),
+      )
+      docRef.set(payload).await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, docRef.path)
+      Result.failure(e)
+    }
+  }
+
+  private fun parseRoom(doc: DocumentSnapshot): OnlineRoom? {
+    val data = doc.data ?: return null
+    val roomCode = (data["roomCode"] as? String) ?: doc.id
+    val hostUid = (data["hostUid"] as? String) ?: return null
+    val hostName = (data["hostName"] as? String) ?: "Host"
+    val status = (data["status"] as? String) ?: "waiting"
+    val matchMode = (data["matchMode"] as? String)?.takeIf { it == "quick" || it == "friends" } ?: "friends"
+    val publicRoom = (data["publicRoom"] as? Boolean) ?: true
+    val publicListing = (data["publicListing"] as? Boolean) ?: (publicRoom && status == "waiting")
+    val maxPlayers = ((data["maxPlayers"] as? Number)?.toInt() ?: 4).coerceIn(2, 4)
+    val hostColor = (data["hostColor"] as? String)?.let { parseColor(it) } ?: PlayerColor.RED
+    val memberUids = (data["memberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+    val rawMembers = (data["members"] as? List<*>) ?: emptyList<Any>()
+    val members = rawMembers.mapNotNull { entry ->
+      val m = entry as? Map<*, *> ?: return@mapNotNull null
+      val uid = (m["uid"] as? String) ?: return@mapNotNull null
+      OnlineMember(
+        uid = uid,
+        name = (m["name"] as? String) ?: "Player",
+        avatarId = ((m["avatarId"] as? Number)?.toInt() ?: 0).coerceIn(0, LudoStats.MAX_AVATAR_ID),
+        color = (m["color"] as? String)?.let(::parseColor) ?: PlayerColor.RED,
+      )
+    }
+    val rules = decodeRules(data["rules"] as? Map<*, *>)
+    val winnerUids = (data["winnerUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+    val seq = ((data["seq"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+
+    return OnlineRoom(
+      roomCode = roomCode,
+      hostUid = hostUid,
+      hostName = hostName,
+      status = status,
+      matchMode = matchMode,
+      publicRoom = publicRoom,
+      publicListing = publicListing,
+      maxPlayers = maxPlayers,
+      hostColor = hostColor,
+      memberUids = memberUids,
+      members = members,
+      rules = rules,
+      winnerUids = winnerUids,
+      seq = seq,
+    )
+  }
+
+  private fun parseEvent(doc: DocumentSnapshot): OnlineEvent? {
+    val data = doc.data ?: return null
+    val roomId = (data["roomId"] as? String) ?: return null
+    val senderUid = (data["senderUid"] as? String) ?: return null
+    val kind = (data["kind"] as? String) ?: return null
+    val color = (data["playerColor"] as? String)?.let(::parseColor) ?: PlayerColor.RED
+    val memberUids = (data["memberUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+    val seq = ((data["seq"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+    val diceValues = (data["diceValues"] as? List<*>)
+      ?.mapNotNull { (it as? Number)?.toInt()?.coerceIn(1, 6) }
+      .orEmpty()
+    val dieIndex = ((data["dieIndex"] as? Number)?.toInt() ?: 0).coerceIn(0, 1)
+    val tokenId = ((data["tokenId"] as? Number)?.toInt() ?: 0).coerceIn(0, 3)
+    val promotionName = (data["promotionName"] as? String).orEmpty()
+    val ts = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+    val createdAtMs = ts?.toDate()?.time ?: 0L
+
+    return OnlineEvent(
+      id = doc.id,
+      roomId = roomId,
+      memberUids = memberUids,
+      senderUid = senderUid,
+      kind = kind,
+      playerColor = color,
+      seq = seq,
+      diceValues = diceValues,
+      dieIndex = dieIndex,
+      tokenId = tokenId,
+      promotionName = promotionName,
+      createdAtMs = createdAtMs,
+    )
+  }
+
+  private fun encodeMember(m: OnlineMember): Map<String, Any> = mapOf(
+    "uid" to m.uid,
+    "name" to m.name.take(24),
+    "avatarId" to m.avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID),
+    "color" to m.color.name,
+  )
+
+  private fun encodeRules(r: LudoRules): Map<String, Any> = mapOf(
+    "needSixToLeaveHome" to r.needSixToLeaveHome,
+    "needOneOrSixToLeaveHome" to r.needOneOrSixToLeaveHome,
+    "tokensPerPlayer" to r.tokensPerPlayer.coerceIn(1, 4),
+    "captureMode" to r.captureMode.name,
+    "needSixToCapture" to r.needSixToCapture,
+    "capturePenalty" to r.capturePenalty.name,
+    "safeStarSquares" to r.safeStarSquares,
+    "extraTurnOnSix" to r.extraTurnOnSix,
+    "extraTurnOnCapture" to r.extraTurnOnCapture,
+    "extraTurnOnCenter" to r.extraTurnOnCenter,
+    "threeSixesPenalty" to r.threeSixesPenalty.name,
+    "diceCount" to r.diceCount.coerceIn(1, 2),
+    "blockingEnabled" to r.blockingEnabled,
+    "exactRollToCenter" to r.exactRollToCenter,
+    "mustMoveIfAvailable" to r.mustMoveIfAvailable,
+    "stackedTokensMoveTogether" to r.stackedTokensMoveTogether,
+    "winCondition" to r.winCondition.name,
+    "teamMode" to r.teamMode,
+    "turnTimerSeconds" to r.turnTimerSeconds,
+  )
+
+  private fun decodeRules(raw: Map<*, *>?): LudoRules {
+    val classic = LudoRules.classic()
+    if (raw == null) return classic
+    return LudoRules(
+      needSixToLeaveHome = (raw["needSixToLeaveHome"] as? Boolean) ?: classic.needSixToLeaveHome,
+      needOneOrSixToLeaveHome = (raw["needOneOrSixToLeaveHome"] as? Boolean) ?: classic.needOneOrSixToLeaveHome,
+      tokensPerPlayer = ((raw["tokensPerPlayer"] as? Number)?.toInt() ?: classic.tokensPerPlayer).coerceIn(1, 4),
+      captureMode = (raw["captureMode"] as? String)
+        ?.let { n -> enumValues<CaptureMode>().firstOrNull { it.name == n } }
+        ?: classic.captureMode,
+      needSixToCapture = (raw["needSixToCapture"] as? Boolean) ?: classic.needSixToCapture,
+      capturePenalty = (raw["capturePenalty"] as? String)
+        ?.let { n -> enumValues<CapturePenalty>().firstOrNull { it.name == n } }
+        ?: classic.capturePenalty,
+      safeStarSquares = (raw["safeStarSquares"] as? Boolean) ?: classic.safeStarSquares,
+      extraTurnOnSix = (raw["extraTurnOnSix"] as? Boolean) ?: classic.extraTurnOnSix,
+      extraTurnOnCapture = (raw["extraTurnOnCapture"] as? Boolean) ?: classic.extraTurnOnCapture,
+      extraTurnOnCenter = (raw["extraTurnOnCenter"] as? Boolean) ?: classic.extraTurnOnCenter,
+      threeSixesPenalty = (raw["threeSixesPenalty"] as? String)
+        ?.let { n -> enumValues<ThreeSixesPenalty>().firstOrNull { it.name == n } }
+        ?: classic.threeSixesPenalty,
+      diceCount = ((raw["diceCount"] as? Number)?.toInt() ?: classic.diceCount).coerceIn(1, 2),
+      blockingEnabled = (raw["blockingEnabled"] as? Boolean) ?: classic.blockingEnabled,
+      exactRollToCenter = (raw["exactRollToCenter"] as? Boolean) ?: classic.exactRollToCenter,
+      mustMoveIfAvailable = (raw["mustMoveIfAvailable"] as? Boolean) ?: classic.mustMoveIfAvailable,
+      stackedTokensMoveTogether = (raw["stackedTokensMoveTogether"] as? Boolean) ?: classic.stackedTokensMoveTogether,
+      winCondition = (raw["winCondition"] as? String)
+        ?.let { n -> enumValues<WinCondition>().firstOrNull { it.name == n } }
+        ?: classic.winCondition,
+      teamMode = (raw["teamMode"] as? Boolean) ?: classic.teamMode,
+      turnTimerSeconds = ((raw["turnTimerSeconds"] as? Number)?.toInt() ?: classic.turnTimerSeconds).coerceAtLeast(0),
+    )
+  }
+
+  private fun parseColor(raw: String): PlayerColor {
+    return enumValues<PlayerColor>().firstOrNull { it.name == raw } ?: PlayerColor.RED
+  }
+
+  companion object {
+    private val ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    private val ROOM_CODE_REGEX = Regex("^[A-Z0-9_\\-]{4,16}$")
+
+    fun generateRoomCode(): String = buildString(6) {
+      repeat(6) {
+        append(ROOM_CODE_ALPHABET[Random.nextInt(ROOM_CODE_ALPHABET.length)])
+      }
+    }
+  }
+}

@@ -1,0 +1,388 @@
+package com.example
+
+import android.app.Activity
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.auth.attemptAutoSignIn
+import com.example.auth.authStateFlow
+import com.example.data.LeaderboardRepository
+import com.example.data.ShopCategory
+import com.example.game.LudoRules
+import com.example.ui.AppScreen
+import com.example.ui.BluetoothLobbyScreen
+import com.example.ui.CustomRulesScreen
+import com.example.ui.GameScreen
+import com.example.ui.LudoViewModel
+import com.example.ui.MatchReplayScreen
+import com.example.ui.OfflineSetupScreen
+import com.example.ui.OnlineLobbyScreen
+import com.example.ui.PlayHubScreen
+import com.example.ui.ProfileCustomizationScreen
+import com.example.ui.RulesDialog
+import com.example.ui.TournamentScreen
+import com.example.ui.WelcomeScreen
+import com.example.ui.rememberModalDismissGuard
+import com.example.ui.theme.LudoRoyaleTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+
+class MainActivity : ComponentActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    enableEdgeToEdge(
+      statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+      navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+    )
+    setContent {
+      LudoRoyaleTheme {
+        LudoRoyaleApp()
+      }
+    }
+  }
+}
+
+@Composable
+fun LudoRoyaleApp(
+  viewModel: LudoViewModel = viewModel(),
+) {
+  val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val scope = rememberCoroutineScope()
+  val credentialManager = remember(context) { CredentialManager.create(context) }
+
+  val auth = Firebase.auth
+  val currentUser by remember(auth) { auth.authStateFlow() }
+    .collectAsStateWithLifecycle(initialValue = auth.currentUser)
+
+  val screen by viewModel.screen.collectAsStateWithLifecycle()
+  val hubTab by viewModel.hubTab.collectAsStateWithLifecycle()
+  val setupConfig by viewModel.setupConfig.collectAsStateWithLifecycle()
+  val gameState by viewModel.gameState.collectAsStateWithLifecycle()
+  val stats by viewModel.stats.collectAsStateWithLifecycle()
+  val bluetoothState by viewModel.bluetoothState.collectAsStateWithLifecycle()
+  val onlineState by viewModel.onlineState.collectAsStateWithLifecycle()
+  val lastReplay by viewModel.lastReplay.collectAsStateWithLifecycle()
+  val tournamentSetup by viewModel.tournamentSetup.collectAsStateWithLifecycle()
+  val tournamentState by viewModel.tournamentState.collectAsStateWithLifecycle()
+  val isSimulatingTournamentMatch by viewModel.isSimulatingTournamentMatch.collectAsStateWithLifecycle()
+  val profileReturnScreen by viewModel.profileReturnScreen.collectAsStateWithLifecycle()
+
+  LaunchedEffect(Unit) {
+    attemptAutoSignIn(
+      context = context,
+      credentialManager = credentialManager,
+      onAuthSuccess = {},
+      onUnauthenticated = {},
+      scope = scope,
+    )
+  }
+
+  val signedInUser = currentUser
+  if (signedInUser != null) {
+    val leaderboardRepository = remember(signedInUser.uid) {
+      LeaderboardRepository(context.applicationContext)
+    }
+    LaunchedEffect(
+      signedInUser.uid,
+      stats.profileName,
+      stats.avatarId,
+      stats.coins,
+      stats.gamesPlayed,
+      stats.gamesWon,
+      stats.totalCaptures,
+      stats.totalSixes,
+      stats.equippedBoardTheme,
+      stats.equippedDiceTheme,
+      stats.equippedTokenStyle,
+      stats.equippedBadgeId,
+      stats.unlockedItems,
+      stats.unlockedBadges,
+      stats.dailyQuestStreak,
+    ) {
+      viewModel.syncSignedInUserProfile(
+        uid = signedInUser.uid,
+        stats = stats,
+        googleFallbackName = signedInUser.displayName,
+      )
+    }
+    LaunchedEffect(
+      signedInUser.uid,
+      stats.quickOnlinePlayed,
+      stats.quickOnlineWins,
+      stats.quickOnlinePodiums,
+      stats.quickOnlineCaptures,
+      stats.quickOnlineBestStreak,
+      stats.profileName,
+      stats.avatarId,
+    ) {
+      leaderboardRepository.syncPlayerStats(
+        currentUserId = signedInUser.uid,
+        stats = stats,
+        googleFallbackName = signedInUser.displayName,
+      )
+    }
+  }
+
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_START -> viewModel.setAppForeground(true)
+        Lifecycle.Event.ON_STOP -> viewModel.setAppForeground(false)
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+    }
+  }
+
+  val modalGuard = rememberModalDismissGuard()
+
+  Box(modifier = Modifier.fillMaxSize()) {
+    Crossfade(targetState = screen, label = "screenTransition") { activeScreen ->
+      when (activeScreen) {
+        AppScreen.WELCOME -> {
+          WelcomeScreen(
+            stats = stats,
+            onPlay = { viewModel.openPlayHub() },
+            onToggleMusic = viewModel::setMusicEnabled,
+            onToggleSound = viewModel::setSoundEnabled,
+            onToggleVibration = viewModel::setVibrationEnabled,
+            onExit = { (context as? Activity)?.finish() },
+          )
+        }
+
+        AppScreen.PLAY_HUB -> {
+          PlayHubScreen(
+            activeTab = hubTab,
+            stats = stats,
+            onSelectTab = viewModel::selectHubTab,
+            onBackToWelcome = viewModel::backToWelcome,
+            onOpenOfflineSetup = viewModel::openOfflineSetup,
+            onOpenOnline = { viewModel.openOnlineLobby(currentUser?.uid) },
+            onOpenBluetooth = viewModel::openBluetoothLobby,
+            onOpenRules = {
+              if (modalGuard.canOpen()) viewModel.setRulesDialogVisible(true)
+            },
+            onToggleMusic = viewModel::setMusicEnabled,
+            onToggleSound = viewModel::setSoundEnabled,
+            onToggleVibration = viewModel::setVibrationEnabled,
+            onPurchaseOrEquipShopItem = viewModel::purchaseOrEquipShopItem,
+            onClaimDailyMission = viewModel::claimDailyMission,
+            onClaimDailyGrandBonus = viewModel::claimDailyGrandBonus,
+            onEquipBadge = viewModel::equipProfileBadge,
+            onUpdateProfile = viewModel::updateProfile,
+            onResetStats = viewModel::resetStats,
+            currentUser = currentUser,
+            lastReplay = lastReplay,
+            activeTournament = tournamentState,
+            onOpenTournament = viewModel::openTournament,
+            onOpenReplay = viewModel::openReplayViewer,
+            onOpenProfileCustomization = {
+              viewModel.openProfileCustomization(AppScreen.PLAY_HUB)
+            },
+          )
+        }
+
+        AppScreen.PROFILE_CUSTOMIZATION -> {
+          val returnLabel = when (profileReturnScreen) {
+            AppScreen.OFFLINE_SETUP -> "Save & Return to Match Setup"
+            AppScreen.ONLINE_LOBBY -> "Save & Return to Online Lobby"
+            AppScreen.BLUETOOTH_LOBBY -> "Save & Return to Bluetooth"
+            AppScreen.TOURNAMENT -> "Save & Return to Tournament"
+            else -> "Save Loadout"
+          }
+          ProfileCustomizationScreen(
+            stats = stats,
+            returnLabel = returnLabel,
+            showsPreGameSyncNote = true,
+            onBack = viewModel::closeProfileCustomization,
+            onSaveLoadout = viewModel::saveProfileLoadout,
+            onUnlockAndEquipDice = { diceId, cost ->
+              viewModel.purchaseOrEquipShopItem(diceId, cost, ShopCategory.DICE)
+            },
+            onEquipBadge = viewModel::equipProfileBadge,
+          )
+        }
+
+        AppScreen.OFFLINE_SETUP -> {
+          OfflineSetupScreen(
+            config = setupConfig,
+            stats = stats,
+            onBack = viewModel::backToHome,
+            onPlayerCountSelected = viewModel::setPlayerCount,
+            onTokensPerPlayerSelected = viewModel::setTokensPerPlayer,
+            onSeatIsBotChanged = viewModel::setSeatIsBot,
+            onSeatDifficultyChanged = viewModel::setSeatDifficulty,
+            onSeatNameChanged = viewModel::setSeatName,
+            onSeatColorSelected = viewModel::setSeatColor,
+            onSelectClassicPreset = {
+              viewModel.updateRules { LudoRules.classic() }
+            },
+            onOpenCustomRules = viewModel::openCustomRules,
+            onOpenProfileCustomization = {
+              viewModel.openProfileCustomization(AppScreen.OFFLINE_SETUP)
+            },
+            onStartGame = { viewModel.startMatch() },
+          )
+        }
+
+        AppScreen.TOURNAMENT -> {
+          TournamentScreen(
+            setup = tournamentSetup,
+            activeTournament = tournamentState,
+            isSimulatingMatch = isSimulatingTournamentMatch,
+            hasReplay = lastReplay != null,
+            onBack = viewModel::leaveTournamentScreen,
+            onParticipantCountSelected = viewModel::setTournamentParticipantCount,
+            onTokensPerPlayerSelected = viewModel::setTournamentTokensPerPlayer,
+            onParticipantNameChanged = viewModel::setTournamentParticipantName,
+            onParticipantBotChanged = viewModel::setTournamentParticipantBot,
+            onParticipantDifficultyChanged = viewModel::setTournamentParticipantDifficulty,
+            onParticipantColorSelected = viewModel::setTournamentParticipantColor,
+            onStartTournament = viewModel::startTournamentBracket,
+            onResetTournament = viewModel::resetTournamentBracket,
+            onPlayMatch = viewModel::playTournamentMatch,
+            onSimulateMatch = viewModel::simulateTournamentMatch,
+            onOpenReplay = viewModel::openReplayViewer,
+            stats = stats,
+            onOpenProfileCustomization = {
+              viewModel.openProfileCustomization(AppScreen.TOURNAMENT)
+            },
+          )
+        }
+
+        AppScreen.MATCH_REPLAY -> {
+          MatchReplayScreen(
+            replay = lastReplay,
+            fallbackBoardThemeId = stats.equippedBoardTheme,
+            fallbackDiceThemeId = stats.equippedDiceTheme,
+            fallbackTokenStyleId = stats.equippedTokenStyle,
+            onBack = viewModel::closeReplayViewer,
+          )
+        }
+
+        AppScreen.BLUETOOTH_LOBBY -> {
+          BluetoothLobbyScreen(
+            btState = bluetoothState,
+            setupConfig = setupConfig,
+            stats = stats,
+            onBack = viewModel::leaveBluetoothLobby,
+            onRefreshBluetooth = viewModel::refreshBluetoothState,
+            onStartHosting = viewModel::startBluetoothHosting,
+            onStopHosting = viewModel::stopBluetoothHosting,
+            onStartScan = viewModel::startBluetoothScan,
+            onStopScan = viewModel::stopBluetoothScan,
+            onConnectToDevice = viewModel::connectToBluetoothDevice,
+            onPlayerCountChange = viewModel::updateBluetoothHostPlayerCount,
+            onTokensPerPlayerChange = viewModel::updateBluetoothHostTokensPerPlayer,
+            onHostColorSelected = viewModel::updateBluetoothHostColor,
+            onStartMatch = viewModel::startBluetoothMatchAsHost,
+            onOpenProfileCustomization = {
+              viewModel.openProfileCustomization(AppScreen.BLUETOOTH_LOBBY)
+            },
+          )
+        }
+
+        AppScreen.ONLINE_LOBBY -> {
+          OnlineLobbyScreen(
+            currentUser = currentUser,
+            onlineState = onlineState,
+            setupConfig = setupConfig,
+            stats = stats,
+            onAuthChanged = viewModel::onOnlineAuthChanged,
+            onBack = viewModel::leaveOnlineLobby,
+            onRefreshPublicRooms = viewModel::refreshOnlinePublicRooms,
+            onRoomCodeInputChange = viewModel::updateOnlineRoomCodeInput,
+            onQuickMatch = viewModel::quickMatchOnline,
+            onCreateRoom = viewModel::createOnlineRoom,
+            onJoinRoomByCode = viewModel::joinOnlineRoomByCode,
+            onUpdateHostRoomConfig = viewModel::updateOnlineRoomConfig,
+            onLeaveRoom = viewModel::leaveActiveOnlineRoom,
+            onStartMatch = viewModel::startOnlineMatchAsHost,
+            onPlayerCountChange = viewModel::setPlayerCount,
+            onTokensPerPlayerChange = viewModel::setTokensPerPlayer,
+            onHostColorSelected = { viewModel.setSeatColor(0, it) },
+            onOpenProfileCustomization = {
+              viewModel.openProfileCustomization(AppScreen.ONLINE_LOBBY)
+            },
+          )
+        }
+
+        AppScreen.CUSTOM_RULES -> {
+          CustomRulesScreen(
+            rules = setupConfig.rules,
+            playerCount = setupConfig.playerCount,
+            onRulesChanged = viewModel::updateRules,
+            onDone = viewModel::openOfflineSetup,
+          )
+        }
+
+        AppScreen.GAME -> {
+          GameScreen(
+            gameState = gameState,
+            isMuted = stats.isMuted,
+            boardThemeId = stats.equippedBoardTheme,
+            diceThemeId = stats.equippedDiceTheme,
+            tokenStyleId = stats.equippedTokenStyle,
+            stats = stats,
+            hasLastReplay = lastReplay != null,
+            onSelectOrPurchaseBoardTheme = viewModel::purchaseOrEquipShopItem,
+            onRollDice = viewModel::onDiceTapped,
+            onSelectDie = viewModel::onSelectRemainingDie,
+            onSkipMove = viewModel::onSkipMove,
+            onTokenTap = viewModel::onTokenTapped,
+            onPause = viewModel::pauseGame,
+            onResume = viewModel::resumeGame,
+            onRestart = viewModel::restartMatch,
+            onExitToMenu = {
+              if (gameState.isTournamentMatch) {
+                viewModel.returnToTournamentFromGame()
+              } else {
+                viewModel.backToHome()
+              }
+            },
+            onWatchReplay = viewModel::openReplayViewer,
+            onToggleMute = viewModel::toggleMute,
+            onOpenRules = {
+              if (modalGuard.canOpen()) viewModel.setRulesDialogVisible(true)
+            },
+          )
+        }
+      }
+    }
+
+    val activeRules = if (screen == AppScreen.GAME) gameState.config.rules else setupConfig.rules
+    val activeCount = if (screen == AppScreen.GAME) gameState.players.size else setupConfig.playerCount
+    RulesDialog(
+      visible = gameState.showRulesDialog,
+      rules = activeRules,
+      playerCount = activeCount,
+      onDismiss = {
+        modalGuard.markDismissed()
+        viewModel.setRulesDialogVisible(false)
+      },
+    )
+  }
+}

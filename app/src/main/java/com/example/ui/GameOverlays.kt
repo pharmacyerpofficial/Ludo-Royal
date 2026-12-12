@@ -1,0 +1,755 @@
+package com.example.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ExitToApp
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.MonetizationOn
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.game.CaptureMode
+import com.example.game.LudoRules
+import com.example.game.PlayerColor
+import com.example.game.PlayerConfig
+import com.example.game.PlayerStanding
+import com.example.ui.theme.ArenaBackgroundDeep
+import com.example.ui.theme.ArenaOutline
+import com.example.ui.theme.ArenaSurface
+import com.example.ui.theme.ArenaSurfaceElevated
+import com.example.ui.theme.ArenaTextPrimary
+import com.example.ui.theme.ArenaTextSecondary
+import com.example.ui.theme.BluePalette
+import com.example.ui.theme.CyanPalette
+import com.example.ui.theme.GoldAccent
+import com.example.ui.theme.GreenPalette
+import com.example.ui.theme.OrangePalette
+import com.example.ui.theme.PinkPalette
+import com.example.ui.theme.PurplePalette
+import com.example.ui.theme.RedPalette
+import com.example.ui.theme.YellowPalette
+import com.example.ui.theme.palette
+import kotlin.math.sin
+import kotlin.random.Random
+
+@Composable
+fun PauseMenuOverlay(
+  isMuted: Boolean,
+  canRestart: Boolean = true,
+  isTournamentMatch: Boolean = false,
+  activeBoardThemeId: String = "board_classic",
+  onResume: () -> Unit,
+  onToggleMute: () -> Unit,
+  onOpenBoardThemes: (() -> Unit)? = null,
+  onOpenRules: () -> Unit,
+  onRestart: () -> Unit,
+  onExitToMenu: () -> Unit,
+) {
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .background(ArenaBackgroundDeep.copy(alpha = 0.82f))
+      .padding(24.dp)
+      .testTag("pause_overlay"),
+    contentAlignment = Alignment.Center,
+  ) {
+    Card(
+      modifier = Modifier
+        .fillMaxWidth()
+        .widthIn(max = 420.dp),
+      shape = RoundedCornerShape(28.dp),
+      colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+      border = BorderStroke(1.5.dp, ArenaOutline),
+    ) {
+      Column(
+        modifier = Modifier.padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text(
+          text = stringResource(R.string.pause_title),
+          style = MaterialTheme.typography.headlineMedium,
+          color = ArenaTextPrimary,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+
+        Button(
+          onClick = onResume,
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .testTag("resume_button"),
+          shape = RoundedCornerShape(18.dp),
+          colors = ButtonDefaults.buttonColors(
+            containerColor = GoldAccent,
+            contentColor = Color(0xFF231900),
+          ),
+        ) {
+          Icon(imageVector = Icons.Rounded.PlayArrow, contentDescription = null)
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(text = stringResource(R.string.resume_game), style = MaterialTheme.typography.titleMedium)
+        }
+
+        OutlinedButton(
+          onClick = onToggleMute,
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .testTag("pause_mute_button"),
+          shape = RoundedCornerShape(16.dp),
+          border = BorderStroke(1.dp, ArenaOutline),
+          colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = ArenaSurfaceElevated,
+            contentColor = ArenaTextPrimary,
+          ),
+        ) {
+          Icon(
+            imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+            contentDescription = null,
+            tint = if (isMuted) ArenaTextSecondary else GoldAccent,
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(
+            text = stringResource(if (isMuted) R.string.sound_off else R.string.sound_on),
+            style = MaterialTheme.typography.labelLarge,
+          )
+        }
+
+        if (onOpenBoardThemes != null) {
+          OutlinedButton(
+            onClick = onOpenBoardThemes,
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(52.dp)
+              .testTag("pause_board_themes_button"),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, ArenaOutline),
+            colors = ButtonDefaults.outlinedButtonColors(
+              containerColor = ArenaSurfaceElevated,
+              contentColor = ArenaTextPrimary,
+            ),
+          ) {
+            Icon(imageVector = Icons.Rounded.Palette, contentDescription = null, tint = GoldAccent)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text = "Board Theme: ${boardSkinTitle(activeBoardThemeId)}",
+              style = MaterialTheme.typography.labelLarge,
+            )
+          }
+        }
+
+        OutlinedButton(
+          onClick = onOpenRules,
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .testTag("pause_rules_button"),
+          shape = RoundedCornerShape(16.dp),
+          border = BorderStroke(1.dp, ArenaOutline),
+          colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = ArenaSurfaceElevated,
+            contentColor = ArenaTextPrimary,
+          ),
+        ) {
+          Icon(imageVector = Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null)
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(text = stringResource(R.string.how_to_play), style = MaterialTheme.typography.labelLarge)
+        }
+
+        if (canRestart) {
+          OutlinedButton(
+            onClick = onRestart,
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(52.dp)
+              .testTag("restart_button"),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, ArenaOutline),
+            colors = ButtonDefaults.outlinedButtonColors(
+              containerColor = ArenaSurfaceElevated,
+              contentColor = ArenaTextPrimary,
+            ),
+          ) {
+            Icon(imageVector = Icons.Rounded.Refresh, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(text = stringResource(R.string.restart_game), style = MaterialTheme.typography.labelLarge)
+          }
+        }
+
+        OutlinedButton(
+          onClick = onExitToMenu,
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .testTag("exit_menu_button"),
+          shape = RoundedCornerShape(16.dp),
+          border = BorderStroke(1.dp, RedPalette.primary.copy(alpha = 0.5f)),
+          colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = RedPalette.primary.copy(alpha = 0.14f),
+            contentColor = RedPalette.highlight,
+          ),
+        ) {
+          Icon(imageVector = Icons.AutoMirrored.Rounded.ExitToApp, contentDescription = null)
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(
+            text = if (isTournamentMatch) "Back to Bracket" else stringResource(R.string.exit_to_menu),
+            style = MaterialTheme.typography.labelLarge,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun WinScreenOverlay(
+  winningColors: List<PlayerColor>,
+  players: List<PlayerConfig>,
+  standings: List<PlayerStanding>,
+  totalTurns: Int,
+  earnedCoins: Int = 0,
+  placementCoins: Int = 0,
+  firstOpeningCoins: Int = 0,
+  firstHomeCoins: Int = 0,
+  localPlayerRank: Int = 0,
+  isOnlineMatch: Boolean = false,
+  isQuickOnlineMatch: Boolean = false,
+  isTournamentMatch: Boolean = false,
+  hasReplay: Boolean = false,
+  promotionAnnouncement: String? = null,
+  canRestart: Boolean = true,
+  onWatchReplay: (() -> Unit)? = null,
+  onPlayAgain: () -> Unit,
+  onBackToMenu: () -> Unit,
+) {
+  val primaryWinnerColor = winningColors.firstOrNull() ?: PlayerColor.RED
+  val winnerPlayers = players.filter { it.color in winningColors }
+  val pal = primaryWinnerColor.palette()
+
+  val headlineText = if (winnerPlayers.size > 1) {
+    val teamNum = winnerPlayers.first().teamId + 1
+    "Team $teamNum Wins!"
+  } else {
+    "${winnerPlayers.firstOrNull()?.name ?: primaryWinnerColor.displayName} Wins!"
+  }
+
+  val subtitleText = if (winnerPlayers.size > 1) {
+    "${winnerPlayers.joinToString(" & ") { it.name }} finished in $totalTurns turns"
+  } else {
+    "Finished in $totalTurns turns"
+  }
+
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .background(ArenaBackgroundDeep.copy(alpha = 0.86f))
+      .testTag("win_overlay"),
+    contentAlignment = Alignment.Center,
+  ) {
+    ConfettiOverlayCanvas(modifier = Modifier.fillMaxSize())
+
+    Card(
+      modifier = Modifier
+        .padding(20.dp)
+        .fillMaxWidth()
+        .widthIn(max = 460.dp),
+      shape = RoundedCornerShape(28.dp),
+      colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+      border = BorderStroke(2.dp, GoldAccent),
+    ) {
+      Column(
+        modifier = Modifier.padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        Box(
+          modifier = Modifier
+            .size(72.dp)
+            .clip(CircleShape)
+            .background(pal.primary)
+            .border(3.dp, GoldAccent, CircleShape),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.EmojiEvents,
+            contentDescription = "Winner trophy",
+            tint = GoldAccent,
+            modifier = Modifier.size(40.dp),
+          )
+        }
+
+        Text(
+          text = headlineText,
+          style = MaterialTheme.typography.headlineLarge,
+          color = GoldAccent,
+        )
+        Text(
+          text = subtitleText,
+          style = MaterialTheme.typography.bodyMedium,
+          color = ArenaTextSecondary,
+        )
+
+        if (!promotionAnnouncement.isNullOrBlank()) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = pal.primary.copy(alpha = 0.2f),
+            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.7f)),
+          ) {
+            Text(
+              text = promotionAnnouncement,
+              style = MaterialTheme.typography.labelMedium,
+              color = GoldAccent,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+          }
+        }
+
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = if (earnedCoins > 0) GoldAccent.copy(alpha = 0.16f) else ArenaSurfaceElevated,
+          border = BorderStroke(
+            width = 1.dp,
+            color = if (earnedCoins > 0) GoldAccent else ArenaOutline,
+          ),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("win_coins_reward"),
+        ) {
+          Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.MonetizationOn,
+                contentDescription = null,
+                tint = if (earnedCoins > 0) GoldAccent else ArenaTextSecondary,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = when {
+                  earnedCoins > 0 -> "+$earnedCoins Coins Earned"
+                  isQuickOnlineMatch -> "Quick Online complete • Place #1-#3 for Coins"
+                  isOnlineMatch -> "Friends Room • Casual (No Coins or Rank)"
+                  else -> "Offline stats saved • Earn Coins in Quick Online"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = if (earnedCoins > 0) GoldAccent else ArenaTextSecondary,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+            if (isQuickOnlineMatch && earnedCoins > 0) {
+              val parts = buildList {
+                if (placementCoins > 0) add("#${localPlayerRank.coerceAtLeast(1)} Place: +$placementCoins")
+                if (firstOpeningCoins > 0) add("1st Opening: +$firstOpeningCoins")
+                if (firstHomeCoins > 0) add("1st Home: +$firstHomeCoins")
+              }
+              if (parts.isNotEmpty()) {
+                Text(
+                  text = parts.joinToString("  •  "),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = ArenaTextPrimary,
+                )
+              }
+            }
+          }
+        }
+
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 260.dp)
+            .verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          standings.forEach { entry ->
+            val entryPal = entry.player.color.palette()
+            val isWinner = entry.player.color in winningColors
+            val rankPayout = if (isQuickOnlineMatch) {
+              com.example.data.MatchRewardCalculator.placementCoins(entry.rank, isQuickOnline = true)
+            } else {
+              0
+            }
+            Surface(
+              modifier = Modifier.fillMaxWidth(),
+              shape = RoundedCornerShape(14.dp),
+              color = if (isWinner) entryPal.primary.copy(alpha = 0.2f) else ArenaSurfaceElevated,
+              border = BorderStroke(
+                width = 1.dp,
+                color = if (isWinner) GoldAccent.copy(alpha = 0.6f) else ArenaOutline,
+              ),
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Text(
+                    text = "#${entry.rank}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (isWinner) GoldAccent else ArenaTextSecondary,
+                    fontWeight = FontWeight.Bold,
+                  )
+                  Box(
+                    modifier = Modifier
+                      .size(14.dp)
+                      .clip(CircleShape)
+                      .background(entryPal.primary),
+                  )
+                  Text(
+                    text = entry.player.name,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ArenaTextPrimary,
+                  )
+                }
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  if (isQuickOnlineMatch) {
+                    Text(
+                      text = "+$rankPayout",
+                      style = MaterialTheme.typography.labelMedium,
+                      color = if (rankPayout > 0) GoldAccent else ArenaTextSecondary,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+                  Text(
+                    text = "${entry.finishedCount}/${entry.totalTokens} Home  •  ${entry.capturesMade} KO",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ArenaTextSecondary,
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        if (canRestart) {
+          Button(
+            onClick = onPlayAgain,
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(56.dp)
+              .testTag("play_again_button"),
+            shape = RoundedCornerShape(18.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = GoldAccent,
+              contentColor = Color(0xFF231900),
+            ),
+          ) {
+            Icon(imageVector = Icons.Rounded.Refresh, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(text = stringResource(R.string.play_again), style = MaterialTheme.typography.titleMedium)
+          }
+        } else if (isTournamentMatch) {
+          Button(
+            onClick = onBackToMenu,
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(56.dp)
+              .testTag("win_back_menu_button"),
+            shape = RoundedCornerShape(18.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = GoldAccent,
+              contentColor = Color(0xFF231900),
+            ),
+          ) {
+            Icon(imageVector = Icons.Rounded.EmojiEvents, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(text = "Continue Bracket", style = MaterialTheme.typography.titleMedium)
+          }
+        }
+
+        if (hasReplay && onWatchReplay != null) {
+          OutlinedButton(
+            onClick = onWatchReplay,
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(50.dp)
+              .testTag("win_watch_replay_button"),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
+            colors = ButtonDefaults.outlinedButtonColors(
+              containerColor = ArenaSurfaceElevated,
+              contentColor = GoldAccent,
+            ),
+          ) {
+            Icon(imageVector = Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(text = "Watch Match Replay", style = MaterialTheme.typography.labelLarge)
+          }
+        }
+
+        if (!isTournamentMatch || canRestart) {
+          OutlinedButton(
+            onClick = onBackToMenu,
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(52.dp)
+              .testTag("win_back_menu_button"),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, ArenaOutline),
+            colors = ButtonDefaults.outlinedButtonColors(
+              containerColor = ArenaSurfaceElevated,
+              contentColor = ArenaTextPrimary,
+            ),
+          ) {
+            Text(
+              text = if (isTournamentMatch) "Back to Bracket" else stringResource(R.string.back_to_menu),
+              style = MaterialTheme.typography.labelLarge,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+private data class ConfettiParticle(
+  val xFraction: Float,
+  val yStart: Float,
+  val speed: Float,
+  val swayPhase: Float,
+  val sizeDp: Float,
+  val rotationSpeed: Float,
+  val color: Color,
+  val isCircle: Boolean,
+)
+
+@Composable
+private fun ConfettiOverlayCanvas(modifier: Modifier = Modifier) {
+  val paletteColors = remember {
+    listOf(
+      RedPalette.primary,
+      GreenPalette.primary,
+      YellowPalette.primary,
+      BluePalette.primary,
+      PurplePalette.primary,
+      CyanPalette.primary,
+      OrangePalette.primary,
+      PinkPalette.primary,
+      GoldAccent,
+    )
+  }
+
+  val particles = remember {
+    val rng = Random(42)
+    List(75) {
+      ConfettiParticle(
+        xFraction = rng.nextFloat(),
+        yStart = -rng.nextFloat() * 1.1f,
+        speed = 0.22f + rng.nextFloat() * 0.28f,
+        swayPhase = rng.nextFloat() * 6.28f,
+        sizeDp = 7f + rng.nextFloat() * 8f,
+        rotationSpeed = (rng.nextFloat() - 0.5f) * 320f,
+        color = paletteColors[it % paletteColors.size],
+        isCircle = it % 4 == 0,
+      )
+    }
+  }
+
+  var elapsedNanos by remember { mutableLongStateOf(0L) }
+  LaunchedEffect(Unit) {
+    val startNanos = withFrameNanos { it }
+    while (true) {
+      withFrameNanos { now ->
+        elapsedNanos = now - startNanos
+      }
+    }
+  }
+
+  val elapsedSec = elapsedNanos / 1_000_000_000f
+
+  Canvas(modifier = modifier) {
+    particles.forEach { p ->
+      val yCycle = (p.yStart + elapsedSec * p.speed) % 1.25f
+      val yPos = (if (yCycle < -0.1f) yCycle + 1.25f else yCycle) * size.height
+      val sway = sin(elapsedSec * 2.4f + p.swayPhase) * 28f
+      val xPos = p.xFraction * size.width + sway
+      val px = p.sizeDp * density
+
+      if (p.isCircle) {
+        drawCircle(
+          color = p.color.copy(alpha = 0.9f),
+          radius = px * 0.45f,
+          center = Offset(xPos, yPos),
+        )
+      } else {
+        rotate(degrees = elapsedSec * p.rotationSpeed, pivot = Offset(xPos, yPos)) {
+          drawRect(
+            color = p.color.copy(alpha = 0.92f),
+            topLeft = Offset(xPos - px * 0.5f, yPos - px * 0.3f),
+            size = Size(px, px * 0.6f),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun RulesDialog(
+  visible: Boolean,
+  rules: LudoRules,
+  playerCount: Int,
+  onDismiss: () -> Unit,
+) {
+  LudoModalDialog(
+    visible = visible,
+    onDismissRequest = onDismiss,
+    title = {
+      Text(
+        text = if (rules.isClassicPreset) "Match Rules (Classic)" else "Match Rules (Custom)",
+        style = MaterialTheme.typography.headlineSmall,
+      )
+    },
+    text = {
+      Column(
+        modifier = Modifier
+          .heightIn(max = 380.dp)
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        val tokenLabel = if (rules.tokensPerPlayer == 1) "1 token" else "${rules.tokensPerPlayer} tokens"
+        val leaveRule = when {
+          rules.needOneOrSixToLeaveHome -> "Roll a 1 or 6 to move a token out of home ($tokenLabel per player)."
+          rules.needSixToLeaveHome -> "Roll a 6 to move a token out of home ($tokenLabel per player)."
+          else -> "Any dice roll moves a token out of home ($tokenLabel per player)."
+        }
+        RuleLine("Starting", leaveRule)
+
+        val captureText = when (rules.captureMode) {
+          CaptureMode.DISABLED -> "Capturing is disabled — tokens share squares peacefully."
+          CaptureMode.NORMAL -> {
+            val need6 = if (rules.needSixToCapture) "Requires rolling a 6 to capture. " else ""
+            val effect = "Captured tokens ${rules.capturePenalty.label.lowercase()}. "
+            val safe = if (rules.safeStarSquares) "Star & start squares are safe." else "No safe star squares."
+            "$need6$effect$safe"
+          }
+          CaptureMode.FORCED -> {
+            val need6 = if (rules.needSixToCapture) "Requires a 6 to capture. " else ""
+            val effect = "Captured tokens ${rules.capturePenalty.label.lowercase()}. "
+            val safe = if (rules.safeStarSquares) "Star & start squares are safe." else "No safe star squares."
+            "Forced capture: if a capture is possible, you must take it. $need6$effect$safe"
+          }
+        }
+        RuleLine("Capturing", captureText)
+
+        val bonusList = buildList {
+          if (rules.extraTurnOnSix) add("rolling a 6")
+          if (rules.extraTurnOnCapture) add("capturing")
+          if (rules.extraTurnOnCenter) add("reaching the center")
+        }
+        val bonusDesc = if (bonusList.isEmpty()) "No bonus rolls." else "Bonus roll on ${bonusList.joinToString(", ")}."
+        RuleLine(
+          "Dice (${rules.diceCount} ${if (rules.diceCount == 1) "Die" else "Dice"})",
+          "$bonusDesc Three 6s in a row: ${rules.threeSixesPenalty.label}.",
+        )
+
+        val moveNotes = buildList {
+          if (rules.blockingEnabled) add("2 same-color tokens block opponents")
+          add(if (rules.exactRollToCenter) "exact roll needed for center" else "overshoot allowed to enter center")
+          if (!rules.mustMoveIfAvailable) add("optional move (Skip allowed)")
+          if (rules.stackedTokensMoveTogether) add("stacked own tokens move together")
+        }
+        RuleLine("Movement", moveNotes.joinToString("; ").replaceFirstChar { it.uppercase() } + ".")
+
+        val winDesc = if (rules.teamMode && LudoRules.isTeamModeSupported(playerCount)) {
+          "2 vs 2 Team Mode: partners win when both finish all tokens."
+        } else {
+          rules.winCondition.label + "."
+        }
+        val timerDesc = if (rules.turnTimerSeconds > 0) " Turn timer: ${rules.turnTimerSeconds}s (auto-moves on timeout)." else ""
+        RuleLine("Winning & Extras", "$winDesc$timerDesc")
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss) {
+        Text(text = stringResource(R.string.close), color = GoldAccent)
+      }
+    },
+  )
+}
+
+@Composable
+private fun RuleLine(title: String, body: String) {
+  Column {
+    Text(
+      text = title,
+      style = MaterialTheme.typography.labelLarge,
+      color = GoldAccent,
+    )
+    Text(
+      text = body,
+      style = MaterialTheme.typography.bodyMedium,
+      color = ArenaTextSecondary,
+    )
+  }
+}

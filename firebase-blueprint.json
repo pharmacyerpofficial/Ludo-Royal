@@ -1,0 +1,376 @@
+{
+  "entities": {
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public ranked Ludo Royale player entry storing League trophies, match statistics, and chosen display emblem without PII.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase user UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player's public in-game nickname (1 to 24 characters)."
+        },
+        "avatarId": {
+          "type": "integer",
+          "description": "Selected profile emblem index (0 to 11)."
+        },
+        "trophies": {
+          "type": "integer",
+          "description": "Calculated League trophy score (>= 0)."
+        },
+        "leagueTitle": {
+          "type": "string",
+          "description": "Human-readable League tier title such as Bronze III or Conqueror."
+        },
+        "leagueFamily": {
+          "type": "string",
+          "enum": [
+            "BRONZE",
+            "SILVER",
+            "GOLD",
+            "PLATINUM",
+            "DIAMOND",
+            "CROWN",
+            "CHAMPION",
+            "CONQUEROR"
+          ],
+          "description": "League family identifier."
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total matches won (>= 0)."
+        },
+        "gamesPlayed": {
+          "type": "integer",
+          "description": "Total completed matches (>= 0)."
+        },
+        "totalCaptures": {
+          "type": "integer",
+          "description": "Total opponent tokens captured (>= 0)."
+        },
+        "bestStreak": {
+          "type": "integer",
+          "description": "Best consecutive win streak (>= 0)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated creation timestamp submitted via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated last update timestamp submitted via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "avatarId",
+        "trophies",
+        "leagueTitle",
+        "leagueFamily",
+        "wins",
+        "gamesPlayed",
+        "totalCaptures",
+        "bestStreak",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OnlineRoom": {
+      "title": "OnlineRoom",
+      "description": "Real-time online Ludo Royale multiplayer room with host configuration, bounded member seats, and lifecycle state.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "description": "Uppercase room code matching document ID."
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the room host."
+        },
+        "hostName": {
+          "type": "string",
+          "description": "Display nickname of the room host."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "playing", "finished", "closed"],
+          "description": "Current room lifecycle state."
+        },
+        "matchMode": {
+          "type": "string",
+          "enum": ["quick", "friends"],
+          "description": "Whether the room was created via Quick Match ('quick', ranked & coins enabled) or Friends/Custom host ('friends', unranked, no coins)."
+        },
+        "publicRoom": {
+          "type": "boolean",
+          "description": "True if listed publicly for open matchmaking."
+        },
+        "publicListing": {
+          "type": "boolean",
+          "description": "True only when publicRoom is true and status is waiting."
+        },
+        "maxPlayers": {
+          "type": "integer",
+          "description": "Configured player seat count (2 to 4)."
+        },
+        "hostColor": {
+          "type": "string",
+          "description": "PlayerColor enum name chosen by host."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list (1 to 4) of participant UIDs."
+        },
+        "members": {
+          "type": "array",
+          "description": "Bounded list (1 to 4) of seat metadata objects (uid, name, avatarId, color)."
+        },
+        "rules": {
+          "type": "object",
+          "description": "Match LudoRules configuration map."
+        },
+        "winnerUids": {
+          "type": "array",
+          "description": "Bounded list (0 to 4) of winning participant UIDs once finished."
+        },
+        "seq": {
+          "type": "integer",
+          "description": "Initial event sequence baseline (>= 0)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated creation timestamp submitted via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated update timestamp submitted via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "roomCode",
+        "hostUid",
+        "hostName",
+        "status",
+        "matchMode",
+        "publicRoom",
+        "publicListing",
+        "maxPlayers",
+        "hostColor",
+        "memberUids",
+        "members",
+        "rules",
+        "winnerUids",
+        "seq",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OnlineMatchEvent": {
+      "title": "OnlineMatchEvent",
+      "description": "Immutable synchronized turn intent or host-authoritative dice/move broadcast event inside an online room.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "description": "Parent room ID."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized member UIDs from parent room for zero-lookup read/list rules."
+        },
+        "senderUid": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of event sender."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "ACTION_ROLL",
+            "ACTION_SELECT_DIE",
+            "ACTION_MOVE",
+            "ACTION_SKIP",
+            "ROLL_RESULT",
+            "SELECT_DIE_RESULT",
+            "MOVE_RESULT",
+            "SKIP_RESULT",
+            "PLAYER_LEFT"
+          ],
+          "description": "Turn protocol event kind."
+        },
+        "playerColor": {
+          "type": "string",
+          "description": "PlayerColor enum name associated with this event."
+        },
+        "seq": {
+          "type": "integer",
+          "description": "Authoritative host sequence number (>= 0)."
+        },
+        "diceValues": {
+          "type": "array",
+          "description": "Rolled dice values (0 to 2 ints)."
+        },
+        "dieIndex": {
+          "type": "integer",
+          "description": "Selected die index (0 or 1)."
+        },
+        "tokenId": {
+          "type": "integer",
+          "description": "Moved token ID (0 to 3)."
+        },
+        "promotionName": {
+          "type": "string",
+          "description": "ChessPromotion enum name or empty string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated creation timestamp submitted via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "roomId",
+        "memberUids",
+        "senderUid",
+        "kind",
+        "playerColor",
+        "seq",
+        "diceValues",
+        "dieIndex",
+        "tokenId",
+        "promotionName",
+        "createdAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated player profile and cloud-synced Ludo Royale game progression, currency, unlocked cosmetics, and equipped loadout.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase user UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player nickname (1 to 24 characters)."
+        },
+        "avatarId": {
+          "type": "integer",
+          "description": "Selected profile emblem index (0 to 11)."
+        },
+        "coins": {
+          "type": "integer",
+          "description": "Current shop coin balance (>= 0)."
+        },
+        "gamesPlayed": {
+          "type": "integer",
+          "description": "Total completed matches (>= 0)."
+        },
+        "gamesWon": {
+          "type": "integer",
+          "description": "Total wins (>= 0)."
+        },
+        "totalCaptures": {
+          "type": "integer",
+          "description": "Total opponent captures (>= 0)."
+        },
+        "totalSixes": {
+          "type": "integer",
+          "description": "Total sixes rolled (>= 0)."
+        },
+        "equippedBoardTheme": {
+          "type": "string",
+          "description": "Currently equipped board theme ID."
+        },
+        "equippedDiceTheme": {
+          "type": "string",
+          "description": "Currently equipped dice skin ID."
+        },
+        "equippedTokenStyle": {
+          "type": "string",
+          "description": "Currently equipped token style ID."
+        },
+        "equippedBadgeId": {
+          "type": "string",
+          "description": "Equipped profile badge ID or empty string."
+        },
+        "unlockedItems": {
+          "type": "array",
+          "description": "Unlocked shop cosmetic IDs (bounded list <= 64)."
+        },
+        "unlockedBadges": {
+          "type": "array",
+          "description": "Unlocked profile badge IDs (bounded list <= 32)."
+        },
+        "dailyQuestStreak": {
+          "type": "integer",
+          "description": "Consecutive daily quest streak (>= 0)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated creation timestamp submitted via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated update timestamp submitted via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "avatarId",
+        "coins",
+        "gamesPlayed",
+        "gamesWon",
+        "totalCaptures",
+        "totalSixes",
+        "equippedBoardTheme",
+        "equippedDiceTheme",
+        "equippedTokenStyle",
+        "equippedBadgeId",
+        "unlockedItems",
+        "unlockedBadges",
+        "dailyQuestStreak",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-private user profile and cloud game data created and read upon sign-up."
+    },
+    "/leaderboard/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Global ranked leaderboard entries keyed by authenticated userId."
+    },
+    "/online_rooms/{roomId}": {
+      "schema": {
+        "$ref": "#/entities/OnlineRoom"
+      },
+      "description": "Real-time online multiplayer Ludo rooms."
+    },
+    "/online_rooms/{roomId}/events/{eventId}": {
+      "schema": {
+        "$ref": "#/entities/OnlineMatchEvent"
+      },
+      "description": "Append-only synchronized match action & result events scoped to room members."
+    }
+  }
+}

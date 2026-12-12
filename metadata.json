@@ -1,0 +1,6 @@
+{
+  "name": "Ludo Royale",
+  "description": "Classic 4-player offline Ludo board game with Easy/Medium/Hard AI opponents, Pass & Play (2-4 players), animated dice and token hops, sound effects, pause menu, confetti win screen, and saved statistics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
