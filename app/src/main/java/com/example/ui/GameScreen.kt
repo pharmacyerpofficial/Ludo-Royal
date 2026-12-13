@@ -52,8 +52,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.ButtonDefaults
@@ -83,6 +86,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -95,6 +99,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.LudoStats
+import com.example.data.PowerUpType
 import com.example.data.ShopCategory
 import com.example.game.LudoRules
 import com.example.game.PlayerColor
@@ -129,6 +134,7 @@ fun GameScreen(
   hasLastReplay: Boolean = false,
   onWatchReplay: () -> Unit = {},
   onSelectOrPurchaseBoardTheme: (String, Int, ShopCategory) -> Unit = { _, _, _ -> },
+  onUsePowerUp: (PowerUpType) -> Unit = {},
   onRollDice: () -> Unit,
   onSelectDie: (Int) -> Unit,
   onSkipMove: () -> Unit,
@@ -202,6 +208,7 @@ fun GameScreen(
               modifier = Modifier.fillMaxHeight(0.96f),
               boardThemeId = boardThemeId,
               tokenStyleId = tokenStyleId,
+              shieldedColors = gameState.shieldedColors,
             )
           }
 
@@ -260,6 +267,12 @@ fun GameScreen(
                 }
               }
             }
+
+            PowerUpActionBar(
+              gameState = gameState,
+              stats = stats,
+              onUsePowerUp = onUsePowerUp,
+            )
 
             DiceControlDock(
               gameState = gameState,
@@ -332,6 +345,7 @@ fun GameScreen(
               modifier = Modifier.fillMaxWidth(),
               boardThemeId = boardThemeId,
               tokenStyleId = tokenStyleId,
+              shieldedColors = gameState.shieldedColors,
             )
           }
 
@@ -363,6 +377,12 @@ fun GameScreen(
           }
 
           Spacer(modifier = Modifier.height(6.dp))
+
+          PowerUpActionBar(
+            gameState = gameState,
+            stats = stats,
+            onUsePowerUp = onUsePowerUp,
+          )
 
           DiceControlDock(
             gameState = gameState,
@@ -1064,6 +1084,103 @@ private fun PlayerDiceBox(
             contentDescription = "${playerColor.displayName} dice tray",
             tint = ArenaTextSecondary.copy(alpha = 0.24f),
             modifier = Modifier.size(if (expectedDiceCount > 1) 18.dp else 22.dp),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun PowerUpActionBar(
+  gameState: LudoGameUiState,
+  stats: LudoStats,
+  onUsePowerUp: (PowerUpType) -> Unit,
+) {
+  val showBar = !gameState.isRemoteMatch &&
+    !gameState.isOnlineTournamentMatch &&
+    stats.isBackendEconomySynced &&
+    gameState.isLocalTurn &&
+    gameState.phase != TurnPhase.GAME_OVER
+  if (!showBar) return
+
+  val isShielded = gameState.currentTurnColor in gameState.shieldedColors
+  val canLuckySix = gameState.phase == TurnPhase.WAITING_FOR_ROLL && stats.powerUpLuckySixes > 0
+  val canReroll = gameState.phase == TurnPhase.CHOOSING_TOKEN &&
+    gameState.remainingDice.size == gameState.diceValues.size &&
+    stats.powerUpRerolls > 0
+  val canShield = (gameState.phase == TurnPhase.WAITING_FOR_ROLL || gameState.phase == TurnPhase.CHOOSING_TOKEN) &&
+    !isShielded &&
+    stats.powerUpShields > 0
+
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(bottom = 4.dp)
+      .testTag("powerup_action_bar"),
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    val chips = listOf(
+      Triple(PowerUpType.REROLL, Icons.Rounded.Refresh to "powerup_reroll_btn", canReroll),
+      Triple(PowerUpType.SHIELD, Icons.Rounded.Shield to "powerup_shield_btn", canShield),
+      Triple(PowerUpType.LUCKY_SIX, Icons.Rounded.AutoAwesome to "powerup_lucky_six_btn", canLuckySix),
+    )
+    chips.forEach { (type, iconAndTag, enabled) ->
+      val (icon, tag) = iconAndTag
+      val count = stats.powerUpCount(type)
+      Surface(
+        modifier = Modifier
+          .weight(1f)
+          .heightIn(min = 48.dp)
+          .clip(RoundedCornerShape(14.dp))
+          .clickable(enabled = enabled, role = Role.Button) { onUsePowerUp(type) }
+          .testTag(tag),
+        shape = RoundedCornerShape(14.dp),
+        color = when {
+          type == PowerUpType.SHIELD && isShielded -> Color(0xFF0E3E5C)
+          enabled -> ArenaSurfaceElevated
+          else -> ArenaSurface.copy(alpha = 0.65f)
+        },
+        border = BorderStroke(
+          width = if (enabled || (type == PowerUpType.SHIELD && isShielded)) 1.4.dp else 1.dp,
+          color = when {
+            type == PowerUpType.SHIELD && isShielded -> Color(0xFF4FC3F7)
+            enabled -> GoldAccent
+            else -> ArenaOutline.copy(alpha = 0.7f)
+          },
+        ),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.Center,
+        ) {
+          Icon(
+            imageVector = icon,
+            contentDescription = type.title,
+            tint = when {
+              type == PowerUpType.SHIELD && isShielded -> Color(0xFF4FC3F7)
+              enabled -> GoldAccent
+              else -> ArenaTextSecondary
+            },
+            modifier = Modifier.size(16.dp),
+          )
+          Spacer(modifier = Modifier.width(4.dp))
+          Text(
+            text = if (type == PowerUpType.SHIELD && isShielded) {
+              "Active"
+            } else {
+              "${type.shortLabel} ($count)"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = when {
+              type == PowerUpType.SHIELD && isShielded -> Color(0xFF4FC3F7)
+              enabled -> ArenaTextPrimary
+              else -> ArenaTextSecondary
+            },
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
         }
       }
@@ -1827,8 +1944,96 @@ internal fun DrawScope.draw3DDiceCube(
       ),
     )
 
+    when (dieColors.materialStyle) {
+      DiceMaterialStyle.WOOD_GRAIN -> {
+        val grainBase = dieColors.grainColor ?: Color(0xFF2B1408)
+        val grainColor = grainBase.copy(alpha = (0.34f * face.lightShade).coerceIn(0.14f, 0.44f))
+        val grainHighlight = Color.White.copy(alpha = (0.10f * face.lightShade).coerceIn(0.04f, 0.14f))
+        val grainWidth = (size.minDimension * 0.015f).coerceAtLeast(0.8f)
+        for (g in -3..3) {
+          val vBase = g * 0.21f
+          val arch = if (g % 2 == 0) 0.06f else -0.05f
+          val gPath = Path()
+          for (s in 0..4) {
+            val frac = -0.76f + (s / 4f) * 1.52f
+            val vWave = vBase + arch * (1f - frac * frac) + 0.025f * sin(frac * 3.1f + g)
+            val pt = project(
+              CubeVec3(
+                face.center.x + frac * face.tangentU.x + vWave * face.tangentV.x,
+                face.center.y + frac * face.tangentU.y + vWave * face.tangentV.y,
+                face.center.z + frac * face.tangentU.z + vWave * face.tangentV.z,
+              ),
+            )
+            if (s == 0) gPath.moveTo(pt.x, pt.y) else gPath.lineTo(pt.x, pt.y)
+          }
+          drawPath(
+            path = gPath,
+            color = if (g == 0) grainHighlight else grainColor,
+            style = Stroke(width = grainWidth, cap = StrokeCap.Round),
+          )
+        }
+      }
+      DiceMaterialStyle.NEON_CIRCUIT -> {
+        val neon = dieColors.glowRim ?: dieColors.standardPip
+        val tickStroke = (size.minDimension * 0.018f).coerceAtLeast(1f)
+        val cornerPairs = listOf(-1f to 1f, 1f to 1f, 1f to -1f, -1f to -1f)
+        for ((su, sv) in cornerPairs) {
+          val cPt = project(
+            CubeVec3(
+              face.center.x + (su * 0.72f) * face.tangentU.x + (sv * 0.72f) * face.tangentV.x,
+              face.center.y + (su * 0.72f) * face.tangentU.y + (sv * 0.72f) * face.tangentV.y,
+              face.center.z + (su * 0.72f) * face.tangentU.z + (sv * 0.72f) * face.tangentV.z,
+            ),
+          )
+          val uArm = project(
+            CubeVec3(
+              face.center.x + (su * 0.50f) * face.tangentU.x + (sv * 0.72f) * face.tangentV.x,
+              face.center.y + (su * 0.50f) * face.tangentU.y + (sv * 0.72f) * face.tangentV.y,
+              face.center.z + (su * 0.50f) * face.tangentU.z + (sv * 0.72f) * face.tangentV.z,
+            ),
+          )
+          val vArm = project(
+            CubeVec3(
+              face.center.x + (su * 0.72f) * face.tangentU.x + (sv * 0.50f) * face.tangentV.x,
+              face.center.y + (su * 0.72f) * face.tangentU.y + (sv * 0.50f) * face.tangentV.y,
+              face.center.z + (su * 0.72f) * face.tangentU.z + (sv * 0.50f) * face.tangentV.z,
+            ),
+          )
+          drawLine(neon.copy(alpha = 0.72f * face.lightShade), uArm, cPt, strokeWidth = tickStroke, cap = StrokeCap.Round)
+          drawLine(neon.copy(alpha = 0.72f * face.lightShade), cPt, vArm, strokeWidth = tickStroke, cap = StrokeCap.Round)
+        }
+      }
+      DiceMaterialStyle.METALLIC -> {
+        val sheenColor = (dieColors.glowRim ?: Color.White).copy(alpha = 0.18f * face.lightShade)
+        val sheenA = project(
+          CubeVec3(
+            face.center.x - 0.62f * face.tangentU.x + 0.62f * face.tangentV.x,
+            face.center.y - 0.62f * face.tangentU.y + 0.62f * face.tangentV.y,
+            face.center.z - 0.62f * face.tangentU.z + 0.62f * face.tangentV.z,
+          ),
+        )
+        val sheenB = project(
+          CubeVec3(
+            face.center.x + 0.62f * face.tangentU.x - 0.62f * face.tangentV.x,
+            face.center.y + 0.62f * face.tangentU.y - 0.62f * face.tangentV.y,
+            face.center.z + 0.62f * face.tangentU.z - 0.62f * face.tangentV.z,
+          ),
+        )
+        drawLine(
+          color = sheenColor,
+          start = sheenA,
+          end = sheenB,
+          strokeWidth = (size.minDimension * 0.08f).coerceAtLeast(2f),
+          cap = StrokeCap.Round,
+        )
+      }
+      DiceMaterialStyle.STANDARD -> Unit
+    }
+
     val rimColor = if (dieColors.glowRim != null) {
-      dieColors.glowRim.copy(alpha = (0.75f * face.lightShade).coerceIn(0.35f, 0.95f))
+      dieColors.glowRim.copy(alpha = (0.78f * face.lightShade).coerceIn(0.35f, 0.96f))
+    } else if (dieColors.materialStyle == DiceMaterialStyle.WOOD_GRAIN) {
+      Color(0xFFFFE0A3).copy(alpha = 0.24f * face.lightShade)
     } else {
       Color.White.copy(alpha = if (diceThemeId == "dice_dark") 0.14f else 0.40f * face.lightShade)
     }
@@ -1887,9 +2092,9 @@ internal fun DrawScope.draw3DDiceCube(
         )
         val rimPt = project(
           CubeVec3(
-            face.center.x + u * face.tangentU.x + (v - 0.032f) * face.tangentV.x,
-            face.center.y + u * face.tangentU.y + (v - 0.032f) * face.tangentV.y,
-            face.center.z + u * face.tangentU.z + (v - 0.032f) * face.tangentV.z,
+            face.center.x + u * face.tangentU.x + (v - 0.036f) * face.tangentV.x,
+            face.center.y + u * face.tangentU.y + (v - 0.036f) * face.tangentV.y,
+            face.center.z + u * face.tangentU.z + (v - 0.036f) * face.tangentV.z,
           ),
         )
         if (k == 0) {
@@ -1902,10 +2107,31 @@ internal fun DrawScope.draw3DDiceCube(
       }
       pipPath.close()
       rimPath.close()
-      drawPath(path = rimPath, color = Color.White.copy(alpha = 0.24f * face.lightShade))
+      when (dieColors.materialStyle) {
+        DiceMaterialStyle.WOOD_GRAIN -> {
+          drawPath(path = rimPath, color = Color.Black.copy(alpha = 0.42f * face.lightShade))
+        }
+        DiceMaterialStyle.NEON_CIRCUIT -> {
+          drawPath(
+            path = pipPath,
+            color = pipBaseColor.copy(alpha = 0.35f * face.lightShade),
+            style = Stroke(width = (size.minDimension * 0.038f).coerceAtLeast(1.5f)),
+          )
+        }
+        else -> {
+          drawPath(path = rimPath, color = Color.White.copy(alpha = 0.24f * face.lightShade))
+        }
+      }
       drawPath(path = pipPath, color = pipColor)
     }
   }
+}
+
+internal enum class DiceMaterialStyle {
+  STANDARD,
+  WOOD_GRAIN,
+  NEON_CIRCUIT,
+  METALLIC,
 }
 
 internal data class DiceThemeColors(
@@ -1914,6 +2140,8 @@ internal data class DiceThemeColors(
   val standardPip: Color,
   val onePip: Color,
   val glowRim: Color? = null,
+  val materialStyle: DiceMaterialStyle = DiceMaterialStyle.STANDARD,
+  val grainColor: Color? = null,
 )
 
 internal fun diceThemeColors(diceThemeId: String): DiceThemeColors {
@@ -1923,12 +2151,16 @@ internal fun diceThemeColors(diceThemeId: String): DiceThemeColors {
       lip = Color(0xFFC79100),
       standardPip = Color(0xFF3E2723),
       onePip = Color(0xFFB71C1C),
+      glowRim = Color(0xFFFFF3B0),
+      materialStyle = DiceMaterialStyle.METALLIC,
     )
     "dice_dark" -> DiceThemeColors(
       baseFace = Color(0xFF1E2448),
       lip = Color(0xFF10142D),
       standardPip = Color(0xFFFFCA28),
       onePip = Color(0xFFFF5252),
+      glowRim = Color(0xFFFFCA28),
+      materialStyle = DiceMaterialStyle.METALLIC,
     )
     "dice_ruby" -> DiceThemeColors(
       baseFace = Color(0xFFD32F2F),
@@ -1954,6 +2186,23 @@ internal fun diceThemeColors(diceThemeId: String): DiceThemeColors {
       standardPip = Color(0xFF00F5D4),
       onePip = Color(0xFFFF4081),
       glowRim = Color(0xFF00F5D4),
+      materialStyle = DiceMaterialStyle.NEON_CIRCUIT,
+    )
+    "dice_cyber_pink" -> DiceThemeColors(
+      baseFace = Color(0xFF1A092E),
+      lip = Color(0xFFAA1461),
+      standardPip = Color(0xFFFF4DA6),
+      onePip = Color(0xFF00F5D4),
+      glowRim = Color(0xFFFF2E93),
+      materialStyle = DiceMaterialStyle.NEON_CIRCUIT,
+    )
+    "dice_plasma_volt" -> DiceThemeColors(
+      baseFace = Color(0xFF110A2B),
+      lip = Color(0xFF5D1FBF),
+      standardPip = Color(0xFFB5FF2B),
+      onePip = Color(0xFFFF4081),
+      glowRim = Color(0xFFB5FF2B),
+      materialStyle = DiceMaterialStyle.NEON_CIRCUIT,
     )
     "dice_rose" -> DiceThemeColors(
       baseFace = Color(0xFFF8BBD0),
@@ -1972,6 +2221,49 @@ internal fun diceThemeColors(diceThemeId: String): DiceThemeColors {
       lip = Color(0xFF422310),
       standardPip = Color(0xFFFFF4DC),
       onePip = Color(0xFFFFB300),
+      materialStyle = DiceMaterialStyle.WOOD_GRAIN,
+      grainColor = Color(0xFF341808),
+    )
+    "dice_bamboo_carved" -> DiceThemeColors(
+      baseFace = Color(0xFFC89B54),
+      lip = Color(0xFF8C6328),
+      standardPip = Color(0xFF3A230C),
+      onePip = Color(0xFFB71C1C),
+      materialStyle = DiceMaterialStyle.WOOD_GRAIN,
+      grainColor = Color(0xFF6E4716),
+    )
+    "dice_teak_amber" -> DiceThemeColors(
+      baseFace = Color(0xFF945026),
+      lip = Color(0xFF5A2B10),
+      standardPip = Color(0xFFFFE7BE),
+      onePip = Color(0xFFFFCA28),
+      materialStyle = DiceMaterialStyle.WOOD_GRAIN,
+      grainColor = Color(0xFF471E09),
+    )
+    "dice_rosewood_gold" -> DiceThemeColors(
+      baseFace = Color(0xFF5A1E1B),
+      lip = Color(0xFF330D0B),
+      standardPip = Color(0xFFFFD54F),
+      onePip = Color(0xFFFF6E6E),
+      materialStyle = DiceMaterialStyle.WOOD_GRAIN,
+      grainColor = Color(0xFF260806),
+    )
+    "dice_ebony_inlay" -> DiceThemeColors(
+      baseFace = Color(0xFF281B14),
+      lip = Color(0xFF140C08),
+      standardPip = Color(0xFFF7E7CE),
+      onePip = Color(0xFFFFCA28),
+      materialStyle = DiceMaterialStyle.WOOD_GRAIN,
+      grainColor = Color(0xFF0A0604),
+    )
+    "dice_dragon_wood" -> DiceThemeColors(
+      baseFace = Color(0xFF4A1610),
+      lip = Color(0xFF270906),
+      standardPip = Color(0xFFFFCA28),
+      onePip = Color(0xFF00F5D4),
+      glowRim = Color(0xFFFFB300),
+      materialStyle = DiceMaterialStyle.WOOD_GRAIN,
+      grainColor = Color(0xFF220503),
     )
     else -> DiceThemeColors(
       baseFace = Color(0xFFFFFCF5),

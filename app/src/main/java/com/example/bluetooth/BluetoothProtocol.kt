@@ -16,6 +16,7 @@ sealed interface BluetoothMessage {
   data class Hello(
     val playerName: String,
     val avatarId: Int,
+    val tokenStyle: String = "token_classic",
   ) : BluetoothMessage
 
   data class LobbyUpdate(
@@ -122,6 +123,7 @@ object BluetoothProtocol {
         json.put("type", "HELLO")
         json.put("playerName", msg.playerName)
         json.put("avatarId", msg.avatarId)
+        json.put("tokenStyle", msg.tokenStyle)
       }
       is BluetoothMessage.LobbyUpdate -> {
         json.put("type", "LOBBY_UPDATE")
@@ -255,6 +257,7 @@ object BluetoothProtocol {
         "HELLO" -> BluetoothMessage.Hello(
           playerName = json.optString("playerName", "Guest").ifBlank { "Guest" }.take(16),
           avatarId = json.optInt("avatarId", 0).coerceIn(0, com.example.data.LudoStats.MAX_AVATAR_ID),
+          tokenStyle = json.optString("tokenStyle", "token_classic").ifBlank { "token_classic" }.take(48),
         )
         "LOBBY_UPDATE" -> BluetoothMessage.LobbyUpdate(
           hostName = json.optString("hostName", "Host").ifBlank { "Host" }.take(16),
@@ -401,6 +404,7 @@ object BluetoothProtocol {
           put("difficulty", seat.difficulty.name)
           put("name", seat.name)
           put("color", seat.color.name)
+          put("tokenStyleId", seat.tokenStyleId.ifBlank { "token_classic" })
         },
       )
     }
@@ -449,6 +453,7 @@ object BluetoothProtocol {
           difficulty = parseEnum<AiDifficulty>(obj.optString("difficulty")) ?: def.difficulty,
           name = obj.optString("name", def.name).ifBlank { def.name }.take(16),
           color = parseColor(obj.optString("color")) ?: def.color,
+          tokenStyleId = obj.optString("tokenStyleId", "token_classic").ifBlank { "token_classic" }.take(48),
         )
       }
     }

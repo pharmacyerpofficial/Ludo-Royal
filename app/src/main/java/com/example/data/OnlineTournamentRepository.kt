@@ -531,6 +531,7 @@ class OnlineTournamentRepository(
     playerName: String,
     avatarId: Int,
     onlineRepo: OnlineMatchRepository,
+    tokenStyle: String = "token_classic",
   ): Result<OnlineRoom> {
     val uid = requireUserId()
     val match = tourney.matches.firstOrNull { it.matchId == matchId }
@@ -549,7 +550,7 @@ class OnlineTournamentRepository(
       }.getOrNull()
       val existingRoom = existingSnap?.let { OnlineMatchRepository.parseRoomStatic(it) }
       when (existingRoom?.status) {
-        "waiting", "playing" -> return onlineRepo.joinRoom(match.roomCode, playerName, avatarId)
+        "waiting", "playing" -> return onlineRepo.joinRoom(match.roomCode, playerName, avatarId, tokenStyle)
         "finished" -> {
           syncMatchResultFromRoom(tourney.tourneyId, matchId)
           return Result.failure(IllegalStateException("Duel finished — bracket updated."))
@@ -574,9 +575,10 @@ class OnlineTournamentRepository(
       tokensPerPlayer = duelRules.tokensPerPlayer,
       tourneyId = tourney.tourneyId,
       matchId = matchId,
+      tokenStyle = tokenStyle,
     )
     val room = createRes.getOrElse {
-      return onlineRepo.joinRoom(roomCodeCandidate, playerName, avatarId)
+      return onlineRepo.joinRoom(roomCodeCandidate, playerName, avatarId, tokenStyle)
     }
 
     // Bind roomCode on the tournament match document if empty or replacing a closed room.

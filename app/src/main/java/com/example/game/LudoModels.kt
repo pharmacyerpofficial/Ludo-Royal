@@ -80,6 +80,7 @@ data class SeatConfig(
   val difficulty: AiDifficulty = AiDifficulty.MEDIUM,
   val name: String = "",
   val color: PlayerColor = PlayerColor.entries[seatIndex % PlayerColor.entries.size],
+  val tokenStyleId: String = "token_classic",
 )
 
 data class LudoRules(
@@ -187,6 +188,7 @@ data class PlayerConfig(
   val teamId: Int = 0, // 0 or 1 in 2v2 Team Mode
   val active: Boolean = true,
   val boardSlot: Int = color.defaultBoardSlot,
+  val tokenStyleId: String = "token_classic",
 )
 
 /**

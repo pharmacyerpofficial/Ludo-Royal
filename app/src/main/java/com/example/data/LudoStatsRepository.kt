@@ -58,8 +58,16 @@ data class LudoStats(
   val dailyQuestStreak: Int = 0,
   val lastQuestClaimDayKey: String = "",
   val dailyGrandBonusClaimed: Boolean = false,
+  // Backend-synced consecutive daily login rewards & power-ups (0 when signed out)
+  val dailyLoginStreak: Int = 0,
+  val lastLoginRewardDayKey: String = "",
+  val powerUpRerolls: Int = 0,
+  val powerUpShields: Int = 0,
+  val powerUpLuckySixes: Int = 0,
   val unlockedBadges: Set<String> = emptySet(),
   val equippedBadgeId: String = "",
+  val claimedAchievementIds: Set<String> = emptySet(),
+  val claimedRankRewardIds: Set<String> = emptySet(),
   val redWins: Int = 0,
   val greenWins: Int = 0,
   val yellowWins: Int = 0,
@@ -95,6 +103,21 @@ data class LudoStats(
   val unclaimedMissionCount: Int
     get() = dailyMissions.count { it.canClaim } + if (canClaimDailyGrandBonus) 1 else 0
 
+  val achievementProgressList: List<AchievementProgress>
+    get() = AchievementsCatalog.achievementProgressList(this)
+
+  val rankRewardProgressList: List<RankRewardProgress>
+    get() = AchievementsCatalog.rankRewardProgressList(this)
+
+  val unclaimedAchievementCount: Int
+    get() = if (isBackendEconomySynced) achievementProgressList.count { it.canClaim } else 0
+
+  val unclaimedRankRewardCount: Int
+    get() = if (isBackendEconomySynced) rankRewardProgressList.count { it.canClaim } else 0
+
+  val totalUnclaimedMissionAndAchievementCount: Int
+    get() = unclaimedMissionCount + unclaimedAchievementCount
+
   val completedMissionCount: Int
     get() = dailyMissions.count { it.isCompleted }
 
@@ -103,6 +126,28 @@ data class LudoStats(
 
   val canClaimDailyGrandBonus: Boolean
     get() = allDailyQuestsClaimed && !dailyGrandBonusClaimed
+
+  val canClaimDailyLoginReward: Boolean
+    get() = isBackendEconomySynced && lastLoginRewardDayKey != DailyLoginCatalog.currentUtcDayKey()
+
+  val nextDailyLoginStreakDay: Int
+    get() = if (!canClaimDailyLoginReward) {
+      dailyLoginStreak.coerceAtLeast(1)
+    } else {
+      DailyLoginCatalog.computeNextStreak(dailyLoginStreak, lastLoginRewardDayKey)
+    }
+
+  val nextDailyLoginCycleDay: Int
+    get() = ((nextDailyLoginStreakDay - 1) % DailyLoginCatalog.SEVEN_DAY_REWARDS.size) + 1
+
+  val totalPowerUps: Int
+    get() = powerUpRerolls + powerUpShields + powerUpLuckySixes
+
+  fun powerUpCount(type: PowerUpType): Int = when (type) {
+    PowerUpType.REROLL -> powerUpRerolls
+    PowerUpType.SHIELD -> powerUpShields
+    PowerUpType.LUCKY_SIX -> powerUpLuckySixes
+  }
 
   val equippedBadge: ProfileBadge?
     get() = ProfileBadge.fromId(equippedBadgeId)?.takeIf { it.id in unlockedBadges }
@@ -148,6 +193,7 @@ class LudoStatsRepository(private val context: Context) {
     val QUICK_ONLINE_SIXES = intPreferencesKey("quick_online_sixes")
     val QUICK_ONLINE_CURRENT_STREAK = intPreferencesKey("quick_online_current_streak")
     val QUICK_ONLINE_BEST_STREAK = intPreferencesKey("quick_online_best_streak")
+    val QUICK_ONLINE_OWNER_UID = stringPreferencesKey("quick_online_owner_uid")
 
     val EQUIPPED_BADGE = stringPreferencesKey("equipped_badge")
 
@@ -607,6 +653,22 @@ class LudoStatsRepository(private val context: Context) {
       if (cloud.equippedBadgeId.isNotBlank() && cloud.equippedBadgeId in cloud.unlockedBadges) {
         prefs[Keys.EQUIPPED_BADGE] = cloud.equippedBadgeId
       }
+    }
+  }
+
+  suspend fun ensureQuickOnlineStatsOwner(uid: String) {
+    context.dataStore.edit { prefs ->
+      val previousOwner = prefs[Keys.QUICK_ONLINE_OWNER_UID]
+      if (previousOwner != null && previousOwner != uid) {
+        prefs[Keys.QUICK_ONLINE_PLAYED] = 0
+        prefs[Keys.QUICK_ONLINE_WINS] = 0
+        prefs[Keys.QUICK_ONLINE_PODIUMS] = 0
+        prefs[Keys.QUICK_ONLINE_CAPTURES] = 0
+        prefs[Keys.QUICK_ONLINE_SIXES] = 0
+        prefs[Keys.QUICK_ONLINE_CURRENT_STREAK] = 0
+        prefs[Keys.QUICK_ONLINE_BEST_STREAK] = 0
+      }
+      prefs[Keys.QUICK_ONLINE_OWNER_UID] = uid
     }
   }
 }

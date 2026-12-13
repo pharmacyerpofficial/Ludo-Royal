@@ -40,6 +40,7 @@ object LudoEngine {
         teamId = teamId,
         active = true,
         boardSlot = slots[idx],
+        tokenStyleId = seat.tokenStyleId.ifBlank { "token_classic" },
       )
     }
   }
@@ -159,6 +160,7 @@ object LudoEngine {
     diceValue: Int,
     rules: LudoRules = LudoRules(),
     players: List<PlayerConfig> = emptyList(),
+    shieldedColors: Set<PlayerColor> = emptySet(),
   ): List<Int> {
     val baseLegal = tokens[color].orEmpty()
       .filter { canTokenMoveBase(tokens, players, it, diceValue, rules) }
@@ -169,7 +171,7 @@ object LudoEngine {
     }
 
     val capturingMoves = baseLegal.filter { id ->
-      val (_, outcome) = applyMove(tokens, color, id, diceValue, rules, players)
+      val (_, outcome) = applyMove(tokens, color, id, diceValue, rules, players, shieldedColors = shieldedColors)
       outcome.capturedTokens.isNotEmpty()
     }
     return capturingMoves.ifEmpty { baseLegal }
@@ -181,6 +183,7 @@ object LudoEngine {
     diceValue: Int,
     rules: LudoRules,
     players: List<PlayerConfig> = emptyList(),
+    shieldedColors: Set<PlayerColor> = emptySet(),
   ): Boolean {
     if (rules.captureMode != CaptureMode.FORCED) return false
     if (rules.needSixToCapture && diceValue != 6) return false
@@ -188,7 +191,7 @@ object LudoEngine {
       .filter { canTokenMoveBase(tokens, players, it, diceValue, rules) }
       .map { it.id }
     return baseLegal.any { id ->
-      applyMove(tokens, color, id, diceValue, rules, players).second.capturedTokens.isNotEmpty()
+      applyMove(tokens, color, id, diceValue, rules, players, shieldedColors = shieldedColors).second.capturedTokens.isNotEmpty()
     }
   }
 
@@ -215,6 +218,7 @@ object LudoEngine {
     players: List<PlayerConfig> = emptyList(),
     finishedOrder: List<PlayerColor> = emptyList(),
     goalPromotion: ChessPromotion? = null,
+    shieldedColors: Set<PlayerColor> = emptySet(),
   ): Pair<Map<PlayerColor, List<TokenState>>, MoveOutcome> {
     val moverList = tokens[moverColor] ?: error("Unknown player $moverColor")
     val token = moverList.firstOrNull { it.id == tokenId } ?: error("Unknown token $tokenId")
@@ -226,11 +230,7 @@ object LudoEngine {
     val fromProgress = token.progress
     val toProgress = targetProgress(fromProgress, diceValue, rules, layout)
     val reachedGoal = toProgress == layout.goalProgress
-    val resolvedPromotion = if (reachedGoal) {
-      goalPromotion ?: ChessPromotion.entries[(tokenId + moverColor.ordinal) % ChessPromotion.entries.size]
-    } else {
-      null
-    }
+    val resolvedPromotion = if (reachedGoal) goalPromotion else null
     val groupIds = movingTokenGroupIds(tokens, moverColor, tokenId, rules)
 
     val updatedTokens = tokens.mapValues { (_, list) ->
@@ -259,6 +259,7 @@ object LudoEngine {
     if (canCaptureThisMove && landedTrackIdx != null && !landedOnSafe) {
       for ((otherColor, list) in updatedTokens) {
         if (isTeammate(players, moverColor, otherColor, rules)) continue
+        if (otherColor in shieldedColors) continue
         for (i in list.indices) {
           val opp = list[i]
           if (opp.mainTrackIndex() == landedTrackIdx) {

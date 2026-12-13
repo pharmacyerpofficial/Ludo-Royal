@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SmartToy
@@ -46,6 +47,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -92,6 +94,7 @@ import com.example.ui.theme.palette
 fun OfflineSetupScreen(
   config: MatchConfig,
   stats: LudoStats = LudoStats(),
+  economyMessage: String? = null,
   onBack: () -> Unit,
   onPlayerCountSelected: (Int) -> Unit,
   onTokensPerPlayerSelected: (Int) -> Unit,
@@ -102,9 +105,12 @@ fun OfflineSetupScreen(
   onSelectClassicPreset: () -> Unit,
   onOpenCustomRules: () -> Unit,
   onOpenProfileCustomization: () -> Unit = {},
+  onOpenTokenCustomization: (() -> Unit)? = null,
+  onSelectOrPurchaseBoardTheme: ((String, Int, com.example.data.ShopCategory) -> Unit)? = null,
   onStartGame: () -> Unit,
 ) {
   BackHandler(onBack = onBack)
+  var showBoardThemeMenu by remember { mutableStateOf(false) }
 
   Scaffold(
     containerColor = Color.Transparent,
@@ -221,6 +227,62 @@ fun OfflineSetupScreen(
             onClick = onOpenProfileCustomization,
             modifier = Modifier.testTag("offline_customize_profile_button"),
           )
+
+          if (onOpenTokenCustomization != null || onSelectOrPurchaseBoardTheme != null) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              if (onSelectOrPurchaseBoardTheme != null) {
+                OutlinedButton(
+                  onClick = { showBoardThemeMenu = true },
+                  modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("offline_board_theme_menu_button"),
+                  shape = RoundedCornerShape(16.dp),
+                  border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
+                  colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = ArenaSurface,
+                    contentColor = GoldAccent,
+                  ),
+                ) {
+                  Icon(imageVector = Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(
+                    text = "Theme: ${boardSkinTitle(stats.equippedBoardTheme)}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+              if (onOpenTokenCustomization != null) {
+                OutlinedButton(
+                  onClick = onOpenTokenCustomization,
+                  modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("offline_open_token_board_button"),
+                  shape = RoundedCornerShape(16.dp),
+                  border = BorderStroke(1.dp, ArenaOutline),
+                  colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = ArenaSurface,
+                    contentColor = ArenaTextPrimary,
+                  ),
+                ) {
+                  Text(
+                    text = "Tokens & Dice",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+            }
+          }
 
           // Card 1: Players (count pills + clean inline rows)
           val showTeamBadges = config.rules.teamMode && LudoRules.isTeamModeSupported(config.playerCount)
@@ -459,6 +521,22 @@ fun OfflineSetupScreen(
           }
         }
       }
+    }
+
+    if (onSelectOrPurchaseBoardTheme != null) {
+      BoardThemeSelectorDialog(
+        visible = showBoardThemeMenu,
+        stats = stats,
+        economyMessage = economyMessage,
+        onSelectOrPurchaseBoardTheme = onSelectOrPurchaseBoardTheme,
+        onOpenThemeStudio = onOpenTokenCustomization?.let { openStudio ->
+          {
+            showBoardThemeMenu = false
+            openStudio()
+          }
+        },
+        onDismiss = { showBoardThemeMenu = false },
+      )
     }
   }
 }

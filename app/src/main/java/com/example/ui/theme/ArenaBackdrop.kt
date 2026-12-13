@@ -77,6 +77,27 @@ private fun backdropPaletteForTheme(boardThemeId: String): BackdropPalette = whe
     ),
   )
 
+  "board_royal_marble" -> BackdropPalette(
+    gradientColors = listOf(
+      Color(0xFF3E2257),
+      Color(0xFF281D36),
+      Color(0xFF1F1633),
+      Color(0xFF472B4B),
+    ),
+    topLeftGlow = Color(0xFFE53935),
+    topRightGlow = Color(0xFFFFD54F),
+    bottomLeftGlow = Color(0xFF4FC3F7),
+    bottomRightGlow = Color(0xFFFFCA28),
+    gridTint = Color(0xFFF6E7C1),
+    starTint = Color(0xFFFFD54F),
+    confettiColors = listOf(
+      Color(0xFFFFD54F),
+      Color(0xFFF6F1E7),
+      Color(0xFFFF6E6E),
+      Color(0xFF60B5FF),
+    ),
+  )
+
   "board_candy" -> BackdropPalette(
     gradientColors = listOf(
       Color(0xFF7D2266),
@@ -116,6 +137,174 @@ private fun backdropPaletteForTheme(boardThemeId: String): BackdropPalette = whe
       Color(0xFFFFCA28),
       Color(0xFF60B5FF),
       Color(0xFFFF6B6B),
+    ),
+  )
+
+  "board_crimson" -> BackdropPalette(
+    gradientColors = listOf(
+      Color(0xFF6E1128),
+      Color(0xFF4A0D20),
+      Color(0xFF2E0B1A),
+      Color(0xFF5A1025),
+    ),
+    topLeftGlow = Color(0xFFFF5252),
+    topRightGlow = Color(0xFFFFB74D),
+    bottomLeftGlow = Color(0xFFE91E63),
+    bottomRightGlow = Color(0xFFFFD54F),
+    gridTint = Color(0xFFFFB74D),
+    starTint = Color(0xFFFFD54F),
+    confettiColors = listOf(
+      Color(0xFFFF8A80),
+      Color(0xFFFFB74D),
+      Color(0xFFFFD54F),
+      Color(0xFFFF80AB),
+    ),
+  )
+
+  "board_ocean" -> BackdropPalette(
+    gradientColors = listOf(
+      Color(0xFF0E4D7A),
+      Color(0xFF0B3763),
+      Color(0xFF0B2547),
+      Color(0xFF105D7E),
+    ),
+    topLeftGlow = Color(0xFF4FC3F7),
+    topRightGlow = Color(0xFF2EE59D),
+    bottomLeftGlow = Color(0xFF29B6F6),
+    bottomRightGlow = Color(0xFFFFF59D),
+    gridTint = Color(0xFF81D4FA),
+    starTint = Color(0xFFFFF59D),
+    confettiColors = listOf(
+      Color(0xFF4FC3F7),
+      Color(0xFF80DEEA),
+      Color(0xFF2EE59D),
+      Color(0xFFFFF59D),
+    ),
+  )
+
+  "board_cyber_magenta" -> BackdropPalette(
+    gradientColors = listOf(
+      Color(0xFF4A0D5A),
+      Color(0xFF2C0848),
+      Color(0xFF1B0936),
+      Color(0xFF3E0A4F),
+    ),
+    topLeftGlow = Color(0xFFFF2E93),
+    topRightGlow = Color(0xFF00F5D4),
+    bottomLeftGlow = Color(0xFF9B5DE5),
+    bottomRightGlow = Color(0xFFFF6EC7),
+    gridTint = Color(0xFFFF2E93),
+    starTint = Color(0xFF00F5D4),
+    confettiColors = listOf(
+      Color(0xFFFF2E93),
+      Color(0xFF00F5D4),
+      Color(0xFFFFE600),
+      Color(0xFFC084FC),
+    ),
+  )
+
+  "board_plasma_violet" -> BackdropPalette(
+    gradientColors = listOf(
+      Color(0xFF240F5E),
+      Color(0xFF150942),
+      Color(0xFF0B2748),
+      Color(0xFF291168),
+    ),
+    topLeftGlow = Color(0xFFB5FF2B),
+    topRightGlow = Color(0xFF8B5CF6),
+    bottomLeftGlow = Color(0xFF00F5D4),
+    bottomRightGlow = Color(0xFFB5FF2B),
+    gridTint = Color(0xFFB5FF2B),
+    starTint = Color(0xFFB5FF2B),
+    confettiColors = listOf(
+      Color(0xFFB5FF2B),
+      Color(0xFFA78BFA),
+      Color(0xFF38BDF8),
+      Color(0xFFFF4081),
+    ),
+  )
+
+  "board_royal_mahogany" -> BackdropPalette(
+    gradientColors = listOf(
+      Color(0xFF4F1D11),
+      Color(0xFF3B150D),
+      Color(0xFF2A0F13),
+      Color(0xFF48190E),
+    ),
+    topLeftGlow = Color(0xFFE6B566),
+    topRightGlow = Color(0xFF00B86B),
+    bottomLeftGlow = Color(0xFFE53935),
+    bottomRightGlow = Color(0xFFFFCA28),
+    gridTint = Color(0xFFE6B566),
+    starTint = Color(0xFFFFD54F),
+    confettiColors = listOf(
+      Color(0xFFE6B566),
+      Color(0xFFFFCA28),
+      Color(0xFFFF7043),
+      Color(0xFF5CF2AD),
+    ),
+  )
+
+  "board_obsidian_marble", "board_midnight" -> BackdropPalette(
+    gradientColors = listOf(
+      Color(0xFF1A2136),
+      Color(0xFF121629),
+      Color(0xFF0C1029),
+      Color(0xFF1B2340),
+    ),
+    topLeftGlow = Color(0xFFFFD54F),
+    topRightGlow = Color(0xFF38BDF8),
+    bottomLeftGlow = Color(0xFF818CF8),
+    bottomRightGlow = Color(0xFFFFCA28),
+    gridTint = Color(0xFFFFD54F),
+    starTint = Color(0xFFFFCA28),
+    confettiColors = listOf(
+      Color(0xFFFFD54F),
+      Color(0xFF60A5FA),
+      Color(0xFFA78BFA),
+      Color(0xFF34D399),
+    ),
+  )
+
+  "board_imperial_jade" -> BackdropPalette(
+    gradientColors = listOf(
+      Color(0xFF084C3D),
+      Color(0xFF093936),
+      Color(0xFF0D2E42),
+      Color(0xFF0A4335),
+    ),
+    topLeftGlow = Color(0xFF2EE59D),
+    topRightGlow = Color(0xFFFFCA28),
+    bottomLeftGlow = Color(0xFF38BDF8),
+    bottomRightGlow = Color(0xFFFFD54F),
+    gridTint = Color(0xFF5EEAD4),
+    starTint = Color(0xFFFFCA28),
+    confettiColors = listOf(
+      Color(0xFF2EE59D),
+      Color(0xFFFFCA28),
+      Color(0xFF5EEAD4),
+      Color(0xFFFF8A65),
+    ),
+  )
+
+  "board_conqueror_palace" -> BackdropPalette(
+    gradientColors = listOf(
+      Color(0xFF3A125C),
+      Color(0xFF250B42),
+      Color(0xFF180A33),
+      Color(0xFF421463),
+    ),
+    topLeftGlow = Color(0xFFFFE066),
+    topRightGlow = Color(0xFFD8B4FE),
+    bottomLeftGlow = Color(0xFFFB7185),
+    bottomRightGlow = Color(0xFFFFCA28),
+    gridTint = Color(0xFFFFE066),
+    starTint = Color(0xFFFFE066),
+    confettiColors = listOf(
+      Color(0xFFFFE066),
+      Color(0xFFD8B4FE),
+      Color(0xFFFB7185),
+      Color(0xFF38BDF8),
     ),
   )
 

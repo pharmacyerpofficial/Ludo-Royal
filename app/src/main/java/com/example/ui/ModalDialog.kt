@@ -140,10 +140,12 @@ fun LudoModalDialog(
             title()
           }
 
-          ProvideTextStyle(
-            value = MaterialTheme.typography.bodyMedium.copy(color = ArenaTextSecondary),
-          ) {
-            text()
+          Box(modifier = Modifier.weight(1f, fill = false)) {
+            ProvideTextStyle(
+              value = MaterialTheme.typography.bodyMedium.copy(color = ArenaTextSecondary),
+            ) {
+              text()
+            }
           }
 
           Row(

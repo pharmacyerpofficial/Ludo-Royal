@@ -1,10 +1,17 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.AchievementsCatalog
 import com.example.data.CoinEconomyCatalog
+import com.example.data.DailyLoginCatalog
 import com.example.data.DailyMissionType
 import com.example.data.DailyQuestConstants
+import com.example.data.LudoStats
 import com.example.data.LudoStatsRepository
 import com.example.data.MatchReplay
 import com.example.data.MatchReplayCodec
@@ -15,20 +22,24 @@ import com.example.data.OnlineRoom
 import com.example.data.OnlineTournament
 import com.example.data.OnlineTournamentEngine
 import com.example.data.OnlineTournamentParticipant
+import com.example.data.PowerUpType
 import com.example.data.ProfileBadge
 import com.example.data.ReplayEventType
 import com.example.data.ReplayFrame
 import com.example.data.ShopCategory
 import com.example.data.UserProfile
 import com.example.game.AiDifficulty
+import com.example.game.LudoEngine
 import com.example.game.LudoRules
 import com.example.game.PlayerColor
 import com.example.game.PlayerConfig
 import com.example.game.PlayerStanding
+import com.example.game.TokenState
 import com.example.game.TournamentEngine
 import com.example.game.TournamentSetupState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -48,6 +59,15 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("Ludo Royale", appName)
+  }
+
+  @get:org.junit.Rule
+  val composeTestRule = androidx.compose.ui.test.junit4.createAndroidComposeRule<MainActivity>()
+
+  @Test
+  fun `main activity launches and renders home screen without throwing`() {
+    composeTestRule.waitForIdle()
+    assertFalse(composeTestRule.activity.isFinishing)
   }
 
   @Test
@@ -188,6 +208,7 @@ class ExampleRobolectricTest {
     assertTrue("dice_ruby" in CoinEconomyCatalog.PAID_SHOP_COSTS)
     assertFalse(CoinEconomyCatalog.isPurchasableInShop("token_celestial_lotus"))
     assertEquals(0, CoinEconomyCatalog.costOf("board_futuristic_neon"))
+    assertEquals(0, CoinEconomyCatalog.costOf("board_royal_marble"))
     assertEquals(DailyQuestConstants.GRAND_CHEST_BADGE, ProfileBadge.QUEST_LEGEND)
   }
 
@@ -415,7 +436,7 @@ class ExampleRobolectricTest {
       assertTrue(repo.equipCosmeticLocally(diceId, ShopCategory.DICE))
       assertEquals(diceId, repo.statsFlow.first().equippedDiceTheme)
     }
-    listOf("board_classic_wood", "board_futuristic_neon", "board_candy").forEach { themeId ->
+    listOf("board_classic_wood", "board_futuristic_neon", "board_royal_marble", "board_candy").forEach { themeId ->
       assertTrue(repo.equipCosmeticLocally(themeId, ShopCategory.BOARD))
       assertEquals(themeId, repo.statsFlow.first().equippedBoardTheme)
     }
@@ -480,5 +501,275 @@ class ExampleRobolectricTest {
     assertEquals("dice_walnut", restored.equippedDiceTheme)
     assertEquals("token_cyber_neon", restored.equippedTokenStyle)
     assertEquals(ProfileBadge.LUCKY_SIX.id, restored.equippedBadgeId)
+  }
+
+  @Test
+  fun `daily login catalog UTC streak progression and 7 day power-up rewards match server spec`() {
+    val today = LocalDate.of(2026, 12, 12)
+    val yesterday = today.minusDays(1).toString()
+
+    // First-time claim or missed day resets to streak 1
+    assertEquals(1, DailyLoginCatalog.computeNextStreak(0, "", today))
+    assertEquals(1, DailyLoginCatalog.computeNextStreak(5, "2026-12-01", today))
+
+    // Consecutive UTC day continues streak and wraps 7-day cycle cleanly
+    assertEquals(7, DailyLoginCatalog.computeNextStreak(6, yesterday, today))
+    assertEquals(8, DailyLoginCatalog.computeNextStreak(7, yesterday, today))
+
+    val day1 = DailyLoginCatalog.rewardForStreakDay(1)
+    assertEquals(25, day1.coins)
+    assertEquals(1, day1.rerolls)
+    assertEquals(0, day1.shields)
+
+    val day7 = DailyLoginCatalog.rewardForStreakDay(7)
+    assertEquals(200, day7.coins)
+    assertEquals(2, day7.rerolls)
+    assertEquals(2, day7.shields)
+    assertEquals(2, day7.luckySixes)
+
+    val day8 = DailyLoginCatalog.rewardForStreakDay(8)
+    assertEquals(1, day8.cycleDay)
+    assertEquals(25, day8.coins)
+
+    // LudoStats power-up inventory & new studio cosmetics pricing checks
+    val syncedStats = LudoStats(
+      isBackendEconomySynced = true,
+      dailyLoginStreak = 6,
+      lastLoginRewardDayKey = yesterday,
+      powerUpRerolls = 1,
+      powerUpShields = 2,
+      powerUpLuckySixes = 1,
+    )
+    assertTrue(syncedStats.canClaimDailyLoginReward)
+    assertEquals(4, syncedStats.totalPowerUps)
+    assertEquals(2, syncedStats.powerUpCount(PowerUpType.SHIELD))
+    assertEquals(650, CoinEconomyCatalog.costOf("board_crimson"))
+    assertEquals(950, CoinEconomyCatalog.costOf("board_ocean"))
+    assertEquals(2500, CoinEconomyCatalog.costOf("token_royal_crown"))
+    assertEquals(420, CoinEconomyCatalog.costOf("dice_bamboo_carved"))
+    assertEquals(1350, CoinEconomyCatalog.costOf("board_cyber_magenta"))
+    assertEquals(3500, CoinEconomyCatalog.costOf("token_obsidian_gold"))
+
+    // Rank-exclusive items are excluded from coin shop purchase and return null cost
+    assertTrue(CoinEconomyCatalog.isRankExclusive("dice_plasma_volt"))
+    assertFalse(CoinEconomyCatalog.isPurchasableInShop("dice_plasma_volt"))
+    assertEquals(null, CoinEconomyCatalog.costOf("dice_plasma_volt"))
+    assertTrue(CoinEconomyCatalog.isRankExclusive("board_conqueror_palace"))
+    assertFalse(CoinEconomyCatalog.isPurchasableInShop("board_conqueror_palace"))
+    assertEquals(null, CoinEconomyCatalog.costOf("board_conqueror_palace"))
+  }
+
+  @Test
+  fun `career achievements and rank rewards enforce online stats and exclude starter items`() {
+    val offlineOnlyStats = LudoStats(
+      isBackendEconomySynced = false,
+      gamesPlayed = 40,
+      gamesWon = 30,
+      totalCaptures = 60,
+      bestWinStreak = 8,
+      quickOnlinePlayed = 0,
+      quickOnlineWins = 0,
+      quickOnlineCaptures = 0,
+      quickOnlineBestStreak = 0,
+      unlockedItems = CoinEconomyCatalog.STARTER_FREE_ITEMS + setOf("board_emerald", "dice_ruby"),
+    )
+    // Offline play does not unlock any online achievement or rank reward
+    val offlineAch = AchievementsCatalog.achievementProgressList(offlineOnlyStats)
+    assertTrue(offlineAch.none { it.isCompleted })
+    val offlineRanks = AchievementsCatalog.rankRewardProgressList(offlineOnlyStats)
+    assertTrue(offlineRanks.none { it.isUnlocked })
+
+    // Online progression unlocks corresponding achievements & rank milestones, excluding starter items from collector count
+    val onlineProStats = LudoStats(
+      isBackendEconomySynced = true,
+      quickOnlinePlayed = 28,
+      quickOnlineWins = 25,
+      quickOnlineCaptures = 30,
+      quickOnlineBestStreak = 6,
+      dailyQuestStreak = 3,
+      unlockedItems = CoinEconomyCatalog.STARTER_FREE_ITEMS + setOf(
+        "board_emerald",
+        "board_crimson",
+        "dice_bamboo_carved",
+        "dice_ruby",
+        "token_chess_knight",
+        "token_royal_gem",
+      ),
+    )
+    val onlineAch = AchievementsCatalog.achievementProgressList(onlineProStats).associateBy { it.spec.id }
+    assertTrue(onlineAch.getValue("ach_first_victor").isCompleted)
+    assertTrue(onlineAch.getValue("ach_win_10").isCompleted)
+    assertTrue(onlineAch.getValue("ach_win_25").isCompleted)
+    assertTrue(onlineAch.getValue("ach_captures_25").isCompleted)
+    assertTrue(onlineAch.getValue("ach_streak_5").isCompleted)
+    assertTrue(onlineAch.getValue("ach_quest_streak_3").isCompleted)
+    assertTrue(onlineAch.getValue("ach_collector_6").isCompleted)
+    assertEquals(6, onlineAch.getValue("ach_collector_6").current)
+    assertFalse(onlineAch.getValue("ach_matches_30").isCompleted)
+
+    // onlineProStats has 28 played, 25 wins, 30 captures, 6 streak -> well over 650 trophies (Gold I) and under 1180 (or let's verify Silver I & Gold I unlocked!)
+    val onlineRanks = AchievementsCatalog.rankRewardProgressList(onlineProStats).associateBy { it.spec.id }
+    assertTrue(onlineRanks.getValue("rank_silver_1").isUnlocked)
+    assertTrue(onlineRanks.getValue("rank_gold_1").isUnlocked)
+    assertFalse(onlineRanks.getValue("rank_conqueror").isUnlocked)
+  }
+
+  @Test
+  fun `safe shield power-up protects pawns from capture while unshielded pawns are captured`() {
+    val tokens = mapOf(
+      PlayerColor.RED to listOf(TokenState(id = 0, color = PlayerColor.RED, progress = 11)),
+      PlayerColor.GREEN to listOf(TokenState(id = 0, color = PlayerColor.GREEN, progress = 2)),
+    )
+    val players = listOf(
+      PlayerConfig(seatIndex = 0, color = PlayerColor.RED, name = "Red", isAi = false),
+      PlayerConfig(seatIndex = 1, color = PlayerColor.GREEN, name = "Green", isAi = false),
+    )
+    val rules = LudoRules.classic()
+
+    // With Green shielded, Red landing on track 15 triggers 0 captures
+    val (tokensWithShield, shieldedOutcome) = LudoEngine.applyMove(
+      tokens = tokens,
+      moverColor = PlayerColor.RED,
+      tokenId = 0,
+      diceValue = 4,
+      rules = rules,
+      players = players,
+      shieldedColors = setOf(PlayerColor.GREEN),
+    )
+    assertTrue(shieldedOutcome.capturedTokens.isEmpty())
+    assertEquals(2, tokensWithShield[PlayerColor.GREEN]?.first()?.progress)
+
+    // Without Shield, Red captures Green back to yard (-1)
+    val (tokensNoShield, normalOutcome) = LudoEngine.applyMove(
+      tokens = tokens,
+      moverColor = PlayerColor.RED,
+      tokenId = 0,
+      diceValue = 4,
+      rules = rules,
+      players = players,
+      shieldedColors = emptySet(),
+    )
+    assertEquals(listOf(PlayerColor.GREEN to 0), normalOutcome.capturedTokens)
+    assertEquals(-1, tokensNoShield[PlayerColor.GREEN]?.first()?.progress)
+  }
+
+  @Test
+  fun `token board dice studio screen and daily quests achievements dialog navigate cleanly from play hub`() {
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("welcome_play_button").performClick()
+    composeTestRule.waitForIdle()
+
+    // Daily login banner opens the 7-day rewards modal
+    composeTestRule.onNodeWithTag("daily_login_banner_card").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("claim_daily_login_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("close_daily_login_button").performClick()
+    composeTestRule.waitForIdle()
+    org.robolectric.shadows.ShadowLooper.idleMainLooper(400, java.util.concurrent.TimeUnit.MILLISECONDS)
+    composeTestRule.mainClock.advanceTimeBy(400L)
+    composeTestRule.waitForIdle()
+
+    // Daily missions & achievements banner opens 2-tab dialog
+    composeTestRule.onNodeWithTag("daily_missions_banner_card").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("tab_daily_quests").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("tab_career_achievements").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("achievement_card_ach_first_victor", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("close_daily_quests_button").performClick()
+    composeTestRule.waitForIdle()
+    org.robolectric.shadows.ShadowLooper.idleMainLooper(400, java.util.concurrent.TimeUnit.MILLISECONDS)
+    composeTestRule.mainClock.advanceTimeBy(400L)
+    composeTestRule.waitForIdle()
+
+    // Theme Studio card opens 3-tab Studio with live 3D dice preview & Wood filter
+    composeTestRule.onNodeWithTag("play_token_board_studio_card").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("studio_dice_preview").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("tab_token_pieces").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("tab_board_themes").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("tab_dice_skins").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("studio_filter_wood").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("token_custom_apply_button").assertIsDisplayed()
+  }
+
+  @Test
+  fun `online room and match replay preserve each player token style independently`() {
+    val room = OnlineRoom(
+      roomCode = "MIXED1",
+      hostUid = "u1",
+      hostName = "PawnHost",
+      status = "playing",
+      maxPlayers = 2,
+      hostColor = PlayerColor.RED,
+      memberUids = listOf("u1", "u2"),
+      members = listOf(
+        com.example.data.OnlineMember(uid = "u1", name = "PawnHost", avatarId = 1, color = PlayerColor.RED, tokenStyle = "token_chess_pawn"),
+        com.example.data.OnlineMember(uid = "u2", name = "RingGuest", avatarId = 2, color = PlayerColor.GREEN, tokenStyle = "token_classic"),
+      ),
+    )
+    val config = room.buildMatchConfig()
+    val players = LudoEngine.buildPlayers(config)
+    assertEquals("token_chess_pawn", players[0].tokenStyleId)
+    assertEquals("token_classic", players[1].tokenStyleId)
+
+    val tokens = LudoEngine.initialTokens(players, tokensPerPlayer = 1)
+    val replay = MatchReplay(
+      matchId = "mixed_skins",
+      recordedAtMillis = 1_700_000_000_000L,
+      modeLabel = "Online",
+      players = players,
+      rules = config.rules,
+      winningColors = listOf(PlayerColor.RED),
+      standings = emptyList(),
+      totalTurns = 5,
+      frames = listOf(
+        ReplayFrame(
+          stepIndex = 0,
+          turnNumber = 1,
+          actorColor = PlayerColor.RED,
+          eventType = ReplayEventType.START,
+          summary = "Start",
+          tokenProgressByColor = MatchReplayCodec.snapshotTokenProgress(tokens),
+          tokenPromotionsByColor = MatchReplayCodec.snapshotTokenPromotions(tokens),
+        ),
+      ),
+    )
+    val decoded = MatchReplayCodec.decode(MatchReplayCodec.encode(replay))
+    assertNotNull(decoded)
+    assertEquals("token_chess_pawn", decoded!!.players[0].tokenStyleId)
+    assertEquals("token_classic", decoded.players[1].tokenStyleId)
+  }
+
+  @Test
+  fun `board theme selection menu displays classic wood neon futuristic and royal marble and switches themes`() {
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("welcome_play_button").performClick()
+    composeTestRule.waitForIdle()
+
+    // Open dedicated Board Theme Menu from Play Hub
+    composeTestRule.onNodeWithTag("play_board_theme_menu_button").performScrollTo().performClick()
+    composeTestRule.mainClock.advanceTimeBy(250L)
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("board_theme_selector_dialog", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("signature_theme_card_board_classic_wood").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("signature_theme_card_board_futuristic_neon").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("signature_theme_card_board_royal_marble").assertIsDisplayed()
+
+    // Select Royal Marble & switch cleanly to Theme Studio -> Boards + Marble filter
+    composeTestRule.onNodeWithTag("signature_theme_card_board_royal_marble").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("board_theme_open_studio_button").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("tab_board_themes").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("studio_signature_board_board_royal_marble").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("studio_filter_marble").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("board_custom_option_board_royal_marble").performScrollTo().assertIsDisplayed()
   }
 }

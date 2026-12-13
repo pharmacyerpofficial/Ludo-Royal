@@ -10,6 +10,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import java.time.LocalDate
+import java.time.ZoneOffset
 
 data class ShopPurchaseOutcome(
   val itemId: String,
@@ -76,7 +77,14 @@ class CoinEconomyRepository(
         }
 
         val serverCost = CoinEconomyCatalog.PAID_SHOP_COSTS[itemId]
-          ?: throw IllegalStateException("This item cannot be purchased with Coins. Unlock it via Online Daily Quests.")
+          ?: if (CoinEconomyCatalog.isRankExclusive(itemId)) {
+            val rankSpec = AchievementsCatalog.rankSpecForItem(itemId)
+            throw IllegalStateException(
+              "Rank Exclusive! Reach ${rankSpec?.tierTitle ?: "higher Arena League"} and claim its Rank Reward.",
+            )
+          } else {
+            throw IllegalStateException("This item cannot be purchased with Coins. Unlock it via Online Daily Quests.")
+          }
         if (currentCoins < serverCost) {
           throw IllegalStateException("Need $serverCost Coins (you have $currentCoins). Win Random Match or Coin Cup games online!")
         }
@@ -228,17 +236,33 @@ class CoinEconomyRepository(
             room.memberUids.size >= 2
         }
 
-      val ledgerDocs = db.collection("users")
+      val allLedgerDocs = db.collection("users")
         .document(uid)
         .collection("coin_ledger")
         .whereEqualTo("userId", uid)
-        .limit(80)
+        .limit(250)
         .get()
         .await()
         .documents
+
+      val todayLedgerDocs = allLedgerDocs
         .filter { (it.getString("dayKey") ?: "") == dayKey }
 
-      val claimedTxIds = ledgerDocs.map { it.id }.toSet()
+      val claimedTxIds = todayLedgerDocs.map { it.id }.toSet()
+      val claimedAchievementIds = allLedgerDocs
+        .filter { it.getString("type") == "ACHIEVEMENT_CLAIM" || it.id.startsWith("ach_") }
+        .mapNotNull { doc ->
+          (doc.getString("questId")?.takeIf { it.isNotBlank() } ?: doc.id.removePrefix("ach_"))
+            .takeIf { it.isNotBlank() }
+        }
+        .toSet()
+      val claimedRankRewardIds = allLedgerDocs
+        .filter { it.getString("type") == "RANK_REWARD_CLAIM" || it.id.startsWith("rank_") }
+        .mapNotNull { doc ->
+          (doc.getString("questId")?.takeIf { it.isNotBlank() } ?: doc.id.removePrefix("rank_"))
+            .takeIf { it.isNotBlank() }
+        }
+        .toSet()
 
       val proofMap = mutableMapOf<String, List<String>>()
       val progressList = DailyMissionType.entries.map { mission ->
@@ -275,6 +299,8 @@ class CoinEconomyRepository(
           missions = progressList,
           proofRoomIdsByQuest = proofMap,
           grandBonusClaimed = grandClaimed,
+          claimedAchievementIds = claimedAchievementIds,
+          claimedRankRewardIds = claimedRankRewardIds,
         ),
       )
     } catch (e: CancellationException) {
@@ -514,6 +540,356 @@ class CoinEconomyRepository(
       prevDate == today -> currentStreak.coerceAtLeast(1)
       prevDate.plusDays(1) == today -> currentStreak + 1
       else -> 1
+    }
+  }
+
+  suspend fun claimDailyLoginReward(
+    todayUtc: LocalDate = LocalDate.now(ZoneOffset.UTC),
+  ): Result<DailyLoginClaimResult> {
+    val utcDayKey = DailyLoginCatalog.currentUtcDayKey(todayUtc)
+    val ledgerPath = "users/${auth.currentUser?.uid ?: "guest"}/coin_ledger/login_$utcDayKey"
+    return try {
+      val uid = requireUserId()
+      val userRef = db.collection("users").document(uid)
+      val txId = "login_$utcDayKey"
+      val ledgerRef = userRef.collection("coin_ledger").document(txId)
+
+      val result = db.runTransaction { tx ->
+        if (tx.get(ledgerRef).exists()) {
+          throw IllegalStateException("Today's Daily Login Reward has already been claimed!")
+        }
+        val userSnap = tx.get(userRef)
+        if (!userSnap.exists()) {
+          throw IllegalStateException("Player profile is syncing; please try again in a moment.")
+        }
+
+        val lastDayKey = (userSnap.getString("lastLoginRewardDayKey") ?: "")
+        if (lastDayKey == utcDayKey) {
+          throw IllegalStateException("Today's Daily Login Reward has already been claimed!")
+        }
+
+        val currentStreak = ((userSnap.get("dailyLoginStreak") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+        val nextStreak = DailyLoginCatalog.computeNextStreak(
+          currentStreak = currentStreak,
+          lastRewardDayKey = lastDayKey,
+          todayUtc = todayUtc,
+        )
+        val reward = DailyLoginCatalog.rewardForStreakDay(nextStreak)
+
+        val currentCoins = ((userSnap.get("coins") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+        val afterCoins = currentCoins + reward.coins
+        val curRerolls = ((userSnap.get("powerUpRerolls") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+        val curShields = ((userSnap.get("powerUpShields") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+        val curLuckySixes = ((userSnap.get("powerUpLuckySixes") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+
+        val afterRerolls = curRerolls + reward.rerolls
+        val afterShields = curShields + reward.shields
+        val afterLuckySixes = curLuckySixes + reward.luckySixes
+
+        tx.set(
+          ledgerRef,
+          mapOf(
+            "txId" to txId,
+            "userId" to uid,
+            "type" to "DAILY_LOGIN_REWARD",
+            "delta" to reward.coins,
+            "balanceBefore" to currentCoins,
+            "balanceAfter" to afterCoins,
+            "unlockedItem" to "",
+            "unlockedBadge" to "",
+            "roomId" to "",
+            "tourneyId" to "",
+            "questId" to "login_day_${reward.cycleDay}",
+            "dayKey" to utcDayKey,
+            "proofRoomIds" to emptyList<String>(),
+            "createdAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        tx.update(
+          userRef,
+          mapOf(
+            "coins" to afterCoins,
+            "dailyLoginStreak" to nextStreak,
+            "lastLoginRewardDayKey" to utcDayKey,
+            "powerUpRerolls" to afterRerolls,
+            "powerUpShields" to afterShields,
+            "powerUpLuckySixes" to afterLuckySixes,
+            "lastLedgerTxId" to txId,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+
+        DailyLoginClaimResult(
+          streakDay = nextStreak,
+          cycleDay = reward.cycleDay,
+          dayKey = utcDayKey,
+          reward = reward,
+          newCoinBalance = afterCoins,
+          newRerolls = afterRerolls,
+          newShields = afterShields,
+          newLuckySixes = afterLuckySixes,
+        )
+      }.await()
+
+      Result.success(result)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, ledgerPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun consumePowerUp(type: PowerUpType): Result<Int> {
+    val userPath = "users/${auth.currentUser?.uid ?: "guest"}"
+    return try {
+      val uid = requireUserId()
+      val userRef = db.collection("users").document(uid)
+      val remaining = db.runTransaction { tx ->
+        val snap = tx.get(userRef)
+        if (!snap.exists()) {
+          throw IllegalStateException("Player profile is syncing; please retry.")
+        }
+        val currentCount = ((snap.get(type.firestoreField) as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+        if (currentCount < 1) {
+          throw IllegalStateException("No ${type.title} left. Claim Daily Login rewards to earn more!")
+        }
+        val afterCount = currentCount - 1
+        tx.update(
+          userRef,
+          mapOf(
+            type.firestoreField to afterCount,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        afterCount
+      }.await()
+      Result.success(remaining)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, userPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun claimAchievement(spec: AchievementSpec): Result<MilestoneClaimResult> {
+    val txId = "ach_${spec.id}"
+    val ledgerPath = "users/${auth.currentUser?.uid ?: "guest"}/coin_ledger/$txId"
+    return try {
+      val uid = requireUserId()
+      val userRef = db.collection("users").document(uid)
+      val leaderboardRef = db.collection("leaderboard").document(uid)
+      val ledgerRef = userRef.collection("coin_ledger").document(txId)
+
+      val outcome = db.runTransaction { tx ->
+        if (tx.get(ledgerRef).exists()) {
+          throw IllegalStateException("${spec.title} has already been claimed!")
+        }
+        val userSnap = tx.get(userRef)
+        if (!userSnap.exists()) {
+          throw IllegalStateException("Player account is syncing; please retry.")
+        }
+
+        val lbSnap = when (spec.metric) {
+          AchievementMetric.ONLINE_WINS,
+          AchievementMetric.ONLINE_GAMES,
+          AchievementMetric.ONLINE_CAPTURES,
+          AchievementMetric.ONLINE_STREAK -> tx.get(leaderboardRef)
+          AchievementMetric.QUEST_STREAK,
+          AchievementMetric.UNLOCKED_COSMETICS -> null
+        }
+
+        val currentCoins = ((userSnap.get("coins") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+        val unlockedItems = (userSnap.get("unlockedItems") as? List<*>)
+          ?.mapNotNull { it as? String }
+          ?: emptyList()
+        val unlockedBadges = (userSnap.get("unlockedBadges") as? List<*>)
+          ?.mapNotNull { it as? String }
+          ?.toMutableList()
+          ?: mutableListOf()
+        val questStreak = ((userSnap.get("dailyQuestStreak") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+
+        val currentValue = when (spec.metric) {
+          AchievementMetric.ONLINE_WINS -> ((lbSnap?.get("wins") as? Number)?.toInt() ?: 0)
+          AchievementMetric.ONLINE_GAMES -> ((lbSnap?.get("gamesPlayed") as? Number)?.toInt() ?: 0)
+          AchievementMetric.ONLINE_CAPTURES -> ((lbSnap?.get("totalCaptures") as? Number)?.toInt() ?: 0)
+          AchievementMetric.ONLINE_STREAK -> ((lbSnap?.get("bestStreak") as? Number)?.toInt() ?: 0)
+          AchievementMetric.QUEST_STREAK -> questStreak
+          AchievementMetric.UNLOCKED_COSMETICS -> unlockedItems.distinct().size
+        }
+        if (currentValue < spec.target) {
+          throw IllegalStateException("Reach ${spec.target} (${spec.subtitle}) to claim ${spec.title}.")
+        }
+
+        val badgeId = spec.rewardBadge.id
+        val unlockedBadgeNow = if (badgeId !in unlockedBadges) {
+          unlockedBadges += badgeId
+          badgeId
+        } else {
+          ""
+        }
+        val equippedBadge = userSnap.getString("equippedBadgeId").orEmpty()
+        val nextEquippedBadge = if (equippedBadge.isEmpty() && unlockedBadgeNow.isNotEmpty()) {
+          unlockedBadgeNow
+        } else {
+          equippedBadge
+        }
+
+        val afterCoins = currentCoins + spec.rewardCoins
+        tx.set(
+          ledgerRef,
+          mapOf(
+            "txId" to txId,
+            "userId" to uid,
+            "type" to "ACHIEVEMENT_CLAIM",
+            "delta" to spec.rewardCoins,
+            "balanceBefore" to currentCoins,
+            "balanceAfter" to afterCoins,
+            "unlockedItem" to "",
+            "unlockedBadge" to unlockedBadgeNow,
+            "roomId" to "",
+            "tourneyId" to "",
+            "questId" to spec.id,
+            "dayKey" to "",
+            "proofRoomIds" to emptyList<String>(),
+            "createdAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        tx.update(
+          userRef,
+          mapOf(
+            "coins" to afterCoins,
+            "unlockedBadges" to unlockedBadges.distinct(),
+            "equippedBadgeId" to nextEquippedBadge,
+            "lastLedgerTxId" to txId,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+
+        MilestoneClaimResult(
+          milestoneId = spec.id,
+          coinsAwarded = spec.rewardCoins,
+          newCoinBalance = afterCoins,
+          unlockedBadge = if (unlockedBadgeNow.isNotEmpty()) spec.rewardBadge else null,
+        )
+      }.await()
+
+      Result.success(outcome)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, ledgerPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun claimRankReward(spec: RankRewardSpec): Result<MilestoneClaimResult> {
+    val txId = "rank_${spec.id}"
+    val ledgerPath = "users/${auth.currentUser?.uid ?: "guest"}/coin_ledger/$txId"
+    return try {
+      val uid = requireUserId()
+      val userRef = db.collection("users").document(uid)
+      val leaderboardRef = db.collection("leaderboard").document(uid)
+      val ledgerRef = userRef.collection("coin_ledger").document(txId)
+
+      val outcome = db.runTransaction { tx ->
+        if (tx.get(ledgerRef).exists()) {
+          throw IllegalStateException("${spec.tierTitle} Rank Reward has already been claimed!")
+        }
+        val userSnap = tx.get(userRef)
+        if (!userSnap.exists()) {
+          throw IllegalStateException("Player account is syncing; please retry.")
+        }
+        val lbSnap = tx.get(leaderboardRef)
+        if (!lbSnap.exists()) {
+          throw IllegalStateException("Syncing online rank stats... play Random Match online and retry.")
+        }
+        val trophies = ((lbSnap.get("trophies") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+        val games = ((lbSnap.get("gamesPlayed") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+        if (trophies < spec.minTrophies || games < spec.minGames) {
+          throw IllegalStateException(
+            "Reach ${spec.minTrophies} Trophies & ${spec.minGames} online games for ${spec.tierTitle}!",
+          )
+        }
+
+        val currentCoins = ((userSnap.get("coins") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+        val unlockedItems = (userSnap.get("unlockedItems") as? List<*>)
+          ?.mapNotNull { it as? String }
+          ?.toMutableList()
+          ?: mutableListOf()
+        val unlockedBadges = (userSnap.get("unlockedBadges") as? List<*>)
+          ?.mapNotNull { it as? String }
+          ?.toMutableList()
+          ?: mutableListOf()
+
+        val unlockedItemNow = if (spec.rewardItemId !in unlockedItems) {
+          unlockedItems += spec.rewardItemId
+          spec.rewardItemId
+        } else {
+          ""
+        }
+        val unlockedBadgeNow = if (spec.rewardBadge.id !in unlockedBadges) {
+          unlockedBadges += spec.rewardBadge.id
+          spec.rewardBadge.id
+        } else {
+          ""
+        }
+        val equippedBadge = userSnap.getString("equippedBadgeId").orEmpty()
+        val nextEquippedBadge = if (equippedBadge.isEmpty() && unlockedBadgeNow.isNotEmpty()) {
+          unlockedBadgeNow
+        } else {
+          equippedBadge
+        }
+
+        val afterCoins = currentCoins + spec.rewardCoins
+        tx.set(
+          ledgerRef,
+          mapOf(
+            "txId" to txId,
+            "userId" to uid,
+            "type" to "RANK_REWARD_CLAIM",
+            "delta" to spec.rewardCoins,
+            "balanceBefore" to currentCoins,
+            "balanceAfter" to afterCoins,
+            "unlockedItem" to unlockedItemNow,
+            "unlockedBadge" to unlockedBadgeNow,
+            "roomId" to "",
+            "tourneyId" to "",
+            "questId" to spec.id,
+            "dayKey" to "",
+            "proofRoomIds" to emptyList<String>(),
+            "createdAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        tx.update(
+          userRef,
+          mapOf(
+            "coins" to afterCoins,
+            "unlockedItems" to unlockedItems.distinct(),
+            "unlockedBadges" to unlockedBadges.distinct(),
+            "equippedBadgeId" to nextEquippedBadge,
+            "lastLedgerTxId" to txId,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+
+        MilestoneClaimResult(
+          milestoneId = spec.id,
+          coinsAwarded = spec.rewardCoins,
+          newCoinBalance = afterCoins,
+          unlockedItemId = unlockedItemNow.takeIf { it.isNotEmpty() },
+          unlockedItemTitle = if (unlockedItemNow.isNotEmpty()) spec.rewardItemTitle else null,
+          unlockedBadge = if (unlockedBadgeNow.isNotEmpty()) spec.rewardBadge else null,
+        )
+      }.await()
+
+      Result.success(outcome)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, ledgerPath)
+      Result.failure(e)
     }
   }
 }

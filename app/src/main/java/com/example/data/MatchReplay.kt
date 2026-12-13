@@ -195,6 +195,7 @@ object MatchReplayCodec {
     put("teamId", player.teamId)
     put("active", player.active)
     put("boardSlot", player.boardSlot)
+    put("tokenStyleId", player.tokenStyleId.ifBlank { "token_classic" })
   }
 
   private fun decodePlayer(obj: JSONObject): PlayerConfig {
@@ -209,6 +210,7 @@ object MatchReplayCodec {
       teamId = obj.optInt("teamId", 0),
       active = obj.optBoolean("active", true),
       boardSlot = obj.optInt("boardSlot", color.defaultBoardSlot),
+      tokenStyleId = obj.optString("tokenStyleId", "token_classic").ifBlank { "token_classic" },
     )
   }
 

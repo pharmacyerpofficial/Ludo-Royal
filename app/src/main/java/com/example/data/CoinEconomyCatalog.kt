@@ -7,6 +7,7 @@ object CoinEconomyCatalog {
     "board_classic",
     "board_classic_wood",
     "board_futuristic_neon",
+    "board_royal_marble",
     "board_candy",
   )
 
@@ -25,31 +26,55 @@ object CoinEconomyCatalog {
     STARTER_BOARD_IDS + STARTER_DICE_IDS + STARTER_TOKEN_IDS
 
   // Must match shopCostMap() in firestore.rules identically.
+  // Progression ladder spans accessible entry items (420-650) up to 25-Win Grandmaster Masterworks (2500-3500).
   val PAID_SHOP_COSTS: Map<String, Int> = mapOf(
-    // Board themes
-    "board_emerald" to 150,
-    "board_midnight" to 250,
-    // Dice skins
-    "dice_ruby" to 140,
-    "dice_gold" to 150,
-    "dice_emerald" to 160,
-    "dice_sapphire" to 180,
-    "dice_dark" to 200,
-    "dice_neon" to 240,
-    "dice_rose" to 280,
-    // Token styles
-    "token_chess_knight" to 120,
-    "token_royal_gem" to 150,
-    "token_star_emblem" to 180,
-    "token_chess_king" to 200,
-    "token_cyber_neon" to 220,
-    "token_obsidian_gold" to 260,
+    // Board themes (standard, neon, wood, luxury & 25-win prestige)
+    "board_emerald" to 450,
+    "board_crimson" to 650,
+    "board_ocean" to 950,
+    "board_cyber_magenta" to 1350,
+    "board_plasma_violet" to 1750,
+    "board_royal_mahogany" to 2200,
+    "board_obsidian_marble" to 2650,
+    "board_midnight" to 3100,
+    // Dice designs (carved wooden, neon circuit, gemstone & 25-win bullion)
+    "dice_bamboo_carved" to 420,
+    "dice_teak_amber" to 580,
+    "dice_ruby" to 780,
+    "dice_emerald" to 980,
+    "dice_rose" to 1150,
+    "dice_cyber_pink" to 1350,
+    "dice_rosewood_gold" to 1600,
+    "dice_sapphire" to 1850,
+    "dice_neon" to 2150,
+    "dice_ebony_inlay" to 2550,
+    "dice_gold" to 2900,
+    "dice_dark" to 3300,
+    // Token pieces
+    "token_chess_knight" to 450,
+    "token_royal_gem" to 700,
+    "token_star_emblem" to 1050,
+    "token_chess_king" to 1450,
+    "token_cyber_neon" to 1950,
+    "token_royal_crown" to 2500,
+    "token_obsidian_gold" to 3500,
   )
 
   // Quest-only rewards cannot be bought in the shop.
   val QUEST_EXCLUSIVE_SKIN_IDS: Set<String> = setOf(
     "token_celestial_lotus",
     "token_candy_swirl",
+  )
+
+  // Rank-only rewards cannot be bought with Coins; earned strictly by reaching Arena League Tiers.
+  val RANK_EXCLUSIVE_ITEM_IDS: Set<String> = setOf(
+    "token_platinum_crest",
+    "board_imperial_jade",
+    "dice_plasma_volt",
+    "token_diamond_prism",
+    "dice_dragon_wood",
+    "token_champion_aegis",
+    "board_conqueror_palace",
   )
 
   val TOURNAMENT_ENTRY_FEES: List<Int> = listOf(40, 100, 200, 500)
@@ -60,6 +85,8 @@ object CoinEconomyCatalog {
   }
 
   fun isPurchasableInShop(itemId: String): Boolean = itemId in PAID_SHOP_COSTS
+
+  fun isRankExclusive(itemId: String): Boolean = itemId in RANK_EXCLUSIVE_ITEM_IDS
 
   fun categoryOf(itemId: String): ShopCategory? = when {
     itemId.startsWith("board_") -> ShopCategory.BOARD
@@ -113,4 +140,6 @@ data class OnlineDailyQuestSnapshot(
   val missions: List<DailyMissionProgress>,
   val proofRoomIdsByQuest: Map<String, List<String>>,
   val grandBonusClaimed: Boolean,
+  val claimedAchievementIds: Set<String> = emptySet(),
+  val claimedRankRewardIds: Set<String> = emptySet(),
 )

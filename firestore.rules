@@ -26,6 +26,32 @@ service cloud.firestore {
       return dayKey is string && dayKey.matches('^20[2-9][0-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
     }
 
+    function pad2(n) {
+      return n < 10 ? ('0' + string(n)) : string(n);
+    }
+
+    function utcDayKey(ts) {
+      return string(ts.year()) + '-' + pad2(ts.month()) + '-' + pad2(ts.day());
+    }
+
+    function optInt(data, field) {
+      return (field in data && data[field] is int) ? data[field] : 0;
+    }
+
+    function optStr(data, field) {
+      return (field in data && data[field] is string) ? data[field] : '';
+    }
+
+    function dailyLoginSpec(cycleDay) {
+      return cycleDay == 1 ? {'coins': 25, 'rerolls': 1, 'shields': 0, 'luckySixes': 0} : (
+             cycleDay == 2 ? {'coins': 40, 'rerolls': 0, 'shields': 1, 'luckySixes': 0} : (
+             cycleDay == 3 ? {'coins': 55, 'rerolls': 0, 'shields': 0, 'luckySixes': 1} : (
+             cycleDay == 4 ? {'coins': 75, 'rerolls': 1, 'shields': 1, 'luckySixes': 0} : (
+             cycleDay == 5 ? {'coins': 100, 'rerolls': 0, 'shields': 1, 'luckySixes': 1} : (
+             cycleDay == 6 ? {'coins': 125, 'rerolls': 2, 'shields': 0, 'luckySixes': 1} : (
+                             {'coins': 200, 'rerolls': 2, 'shields': 2, 'luckySixes': 2}))))));
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -35,7 +61,7 @@ service cloud.firestore {
     }
 
     function starterBoardIds() {
-      return ['board_classic', 'board_classic_wood', 'board_futuristic_neon', 'board_candy'];
+      return ['board_classic', 'board_classic_wood', 'board_futuristic_neon', 'board_royal_marble', 'board_candy'];
     }
 
     function starterDiceIds() {
@@ -51,6 +77,7 @@ service cloud.firestore {
         'board_classic',
         'board_classic_wood',
         'board_futuristic_neon',
+        'board_royal_marble',
         'board_candy',
         'dice_ivory',
         'dice_slate',
@@ -62,22 +89,80 @@ service cloud.firestore {
 
     function shopCostMap() {
       return {
-        'board_emerald': 150,
-        'board_midnight': 250,
-        'dice_ruby': 140,
-        'dice_gold': 150,
-        'dice_emerald': 160,
-        'dice_sapphire': 180,
-        'dice_dark': 200,
-        'dice_neon': 240,
-        'dice_rose': 280,
-        'token_chess_knight': 120,
-        'token_royal_gem': 150,
-        'token_star_emblem': 180,
-        'token_chess_king': 200,
-        'token_cyber_neon': 220,
-        'token_obsidian_gold': 260
+        'board_emerald': 450,
+        'board_crimson': 650,
+        'board_ocean': 950,
+        'board_cyber_magenta': 1350,
+        'board_plasma_violet': 1750,
+        'board_royal_mahogany': 2200,
+        'board_obsidian_marble': 2650,
+        'board_midnight': 3100,
+        'dice_bamboo_carved': 420,
+        'dice_teak_amber': 580,
+        'dice_ruby': 780,
+        'dice_emerald': 980,
+        'dice_rose': 1150,
+        'dice_cyber_pink': 1350,
+        'dice_rosewood_gold': 1600,
+        'dice_sapphire': 1850,
+        'dice_neon': 2150,
+        'dice_ebony_inlay': 2550,
+        'dice_gold': 2900,
+        'dice_dark': 3300,
+        'token_chess_knight': 450,
+        'token_royal_gem': 700,
+        'token_star_emblem': 1050,
+        'token_chess_king': 1450,
+        'token_cyber_neon': 1950,
+        'token_royal_crown': 2500,
+        'token_obsidian_gold': 3500
       };
+    }
+
+    function isValidRankRewardId(rankId) {
+      return rankId in [
+        'rank_silver_1',
+        'rank_gold_1',
+        'rank_platinum_1',
+        'rank_diamond_1',
+        'rank_crown_1',
+        'rank_champion_1',
+        'rank_conqueror'
+      ];
+    }
+
+    function rankRewardSpec(rankId) {
+      return rankId == 'rank_silver_1' ? {'minTrophies': 300, 'minGames': 3, 'coins': 100, 'item': 'token_platinum_crest', 'badge': 'badge_silver_vanguard'} : (
+             rankId == 'rank_gold_1' ? {'minTrophies': 650, 'minGames': 6, 'coins': 180, 'item': 'board_imperial_jade', 'badge': 'badge_gold_challenger'} : (
+             rankId == 'rank_platinum_1' ? {'minTrophies': 1180, 'minGames': 10, 'coins': 260, 'item': 'dice_plasma_volt', 'badge': 'badge_platinum_elite'} : (
+             rankId == 'rank_diamond_1' ? {'minTrophies': 1950, 'minGames': 15, 'coins': 380, 'item': 'token_diamond_prism', 'badge': 'badge_diamond_master'} : (
+             rankId == 'rank_crown_1' ? {'minTrophies': 3150, 'minGames': 22, 'coins': 520, 'item': 'dice_dragon_wood', 'badge': 'badge_crown_sovereign'} : (
+             rankId == 'rank_champion_1' ? {'minTrophies': 4100, 'minGames': 28, 'coins': 700, 'item': 'token_champion_aegis', 'badge': 'badge_champion_legend'} : (
+                                          {'minTrophies': 4700, 'minGames': 35, 'coins': 1000, 'item': 'board_conqueror_palace', 'badge': 'badge_conqueror_supreme'}))))));
+    }
+
+    function isValidAchievementId(achId) {
+      return achId in [
+        'ach_first_victor',
+        'ach_win_10',
+        'ach_win_25',
+        'ach_captures_25',
+        'ach_streak_5',
+        'ach_matches_30',
+        'ach_quest_streak_3',
+        'ach_collector_6'
+      ];
+    }
+
+    function achievementSpec(achId) {
+      return achId == 'ach_first_victor' ? {'metric': 'wins', 'target': 1, 'coins': 75, 'badge': 'badge_first_victor'} : (
+             achId == 'ach_win_10' ? {'metric': 'wins', 'target': 10, 'coins': 220, 'badge': 'badge_decathlon_star'} : (
+             achId == 'ach_win_25' ? {'metric': 'wins', 'target': 25, 'coins': 550, 'badge': 'badge_twenty_five_master'} : (
+             achId == 'ach_captures_25' ? {'metric': 'captures', 'target': 25, 'coins': 160, 'badge': 'badge_tactical_hunter'} : (
+             achId == 'ach_streak_5' ? {'metric': 'streak', 'target': 5, 'coins': 240, 'badge': 'badge_unstoppable_streak'} : (
+             achId == 'ach_matches_30' ? {'metric': 'games', 'target': 30, 'coins': 260, 'badge': 'badge_arena_marathon'} : (
+             achId == 'ach_quest_streak_3' ? {'metric': 'quest_streak', 'target': 3, 'coins': 180, 'badge': 'badge_quest_devotee'} : (
+                                             {'metric': 'cosmetics', 'target': 6, 'coins': 300, 'badge': 'badge_royal_collector'})))))));
     }
 
     function missionSpec(questId) {
@@ -214,6 +299,11 @@ service cloud.firestore {
              data.dailyQuestStreak is int &&
              data.dailyQuestStreak >= 0 &&
              data.dailyQuestStreak <= 10000 &&
+             (!('dailyLoginStreak' in data) || (data.dailyLoginStreak is int && data.dailyLoginStreak >= 0 && data.dailyLoginStreak <= 100000)) &&
+             (!('lastLoginRewardDayKey' in data) || (data.lastLoginRewardDayKey is string && (data.lastLoginRewardDayKey == '' || isValidDayKey(data.lastLoginRewardDayKey)))) &&
+             (!('powerUpRerolls' in data) || (data.powerUpRerolls is int && data.powerUpRerolls >= 0 && data.powerUpRerolls <= 10000)) &&
+             (!('powerUpShields' in data) || (data.powerUpShields is int && data.powerUpShields >= 0 && data.powerUpShields <= 10000)) &&
+             (!('powerUpLuckySixes' in data) || (data.powerUpLuckySixes is int && data.powerUpLuckySixes >= 0 && data.powerUpLuckySixes <= 10000)) &&
              data.lastLedgerTxId is string &&
              data.lastLedgerTxId.size() <= 128 &&
              data.createdAt is timestamp &&
@@ -538,6 +628,81 @@ service cloud.firestore {
              data.delta == (120 + (expectedBadge == '' ? 80 : 0));
     }
 
+    function isDailyLoginLedger(txId, beforeUser, afterUser, data) {
+      let todayKey = utcDayKey(request.time);
+      let yesterdayKey = utcDayKey(request.time - duration.value(24, 'h'));
+      let prevStreak = optInt(beforeUser, 'dailyLoginStreak');
+      let prevDayKey = optStr(beforeUser, 'lastLoginRewardDayKey');
+      let prevRerolls = optInt(beforeUser, 'powerUpRerolls');
+      let prevShields = optInt(beforeUser, 'powerUpShields');
+      let prevLuckySixes = optInt(beforeUser, 'powerUpLuckySixes');
+      let expectedStreak = (prevDayKey == yesterdayKey) ? (prevStreak + 1) : 1;
+      let cycleDay = ((expectedStreak - 1) % 7) + 1;
+      let spec = dailyLoginSpec(cycleDay);
+      return isValidDayKey(data.dayKey) &&
+             data.dayKey == todayKey &&
+             txId == ('login_' + todayKey) &&
+             prevDayKey != todayKey &&
+             data.questId == ('login_day_' + string(cycleDay)) &&
+             data.unlockedItem == '' &&
+             data.unlockedBadge == '' &&
+             data.roomId == '' &&
+             data.tourneyId == '' &&
+             data.proofRoomIds.size() == 0 &&
+             data.delta == spec.coins &&
+             afterUser.dailyLoginStreak == expectedStreak &&
+             afterUser.lastLoginRewardDayKey == todayKey &&
+             afterUser.powerUpRerolls == prevRerolls + spec.rerolls &&
+             afterUser.powerUpShields == prevShields + spec.shields &&
+             afterUser.powerUpLuckySixes == prevLuckySixes + spec.luckySixes;
+    }
+
+    function achievementMeetsTarget(userId, beforeUser, metric, target) {
+      return metric == 'quest_streak' ? (beforeUser.dailyQuestStreak >= target) : (
+             metric == 'cosmetics' ? (beforeUser.unlockedItems.size() >= target) : (
+               exists(/databases/$(database)/documents/leaderboard/$(userId)) && (
+                 metric == 'wins' ? (get(/databases/$(database)/documents/leaderboard/$(userId)).data.wins >= target) : (
+                 metric == 'games' ? (get(/databases/$(database)/documents/leaderboard/$(userId)).data.gamesPlayed >= target) : (
+                 metric == 'captures' ? (get(/databases/$(database)/documents/leaderboard/$(userId)).data.totalCaptures >= target) : (
+                 get(/databases/$(database)/documents/leaderboard/$(userId)).data.bestStreak >= target)))
+               )
+             ));
+    }
+
+    function isAchievementLedger(userId, txId, beforeUser, data) {
+      let spec = achievementSpec(data.questId);
+      let expectedBadge = !(spec.badge in beforeUser.unlockedBadges) ? spec.badge : '';
+      return isValidAchievementId(data.questId) &&
+             txId == ('ach_' + data.questId) &&
+             data.roomId == '' &&
+             data.tourneyId == '' &&
+             data.dayKey == '' &&
+             data.proofRoomIds.size() == 0 &&
+             data.unlockedItem == '' &&
+             data.unlockedBadge == expectedBadge &&
+             data.delta == spec.coins &&
+             achievementMeetsTarget(userId, beforeUser, spec.metric, spec.target);
+    }
+
+    function isRankRewardLedger(userId, txId, beforeUser, data) {
+      let spec = rankRewardSpec(data.questId);
+      let lb = get(/databases/$(database)/documents/leaderboard/$(userId)).data;
+      let expectedItem = !(spec.item in beforeUser.unlockedItems) ? spec.item : '';
+      let expectedBadge = !(spec.badge in beforeUser.unlockedBadges) ? spec.badge : '';
+      return isValidRankRewardId(data.questId) &&
+             txId == ('rank_' + data.questId) &&
+             data.roomId == '' &&
+             data.tourneyId == '' &&
+             data.dayKey == '' &&
+             data.proofRoomIds.size() == 0 &&
+             exists(/databases/$(database)/documents/leaderboard/$(userId)) &&
+             lb.trophies >= spec.minTrophies &&
+             lb.gamesPlayed >= spec.minGames &&
+             data.unlockedItem == expectedItem &&
+             data.unlockedBadge == expectedBadge &&
+             data.delta == spec.coins;
+    }
+
     function isValidCoinLedgerEntry(userId, txId, data) {
       let beforeUser = get(/databases/$(database)/documents/users/$(userId)).data;
       let afterUser = getAfter(/databases/$(database)/documents/users/$(userId)).data;
@@ -575,7 +740,10 @@ service cloud.firestore {
                (data.type == 'TOURNAMENT_REFUND' && isTournamentRefundLedger(userId, txId, data)) ||
                (data.type == 'TOURNAMENT_PAYOUT' && isTournamentPayoutLedger(userId, txId, data)) ||
                (data.type == 'DAILY_MISSION_CLAIM' && isDailyMissionLedger(userId, txId, beforeUser, data)) ||
-               (data.type == 'DAILY_GRAND_CHEST' && isDailyGrandChestLedger(userId, txId, beforeUser, data))
+               (data.type == 'DAILY_GRAND_CHEST' && isDailyGrandChestLedger(userId, txId, beforeUser, data)) ||
+               (data.type == 'DAILY_LOGIN_REWARD' && isDailyLoginLedger(txId, beforeUser, afterUser, data)) ||
+               (data.type == 'ACHIEVEMENT_CLAIM' && isAchievementLedger(userId, txId, beforeUser, data)) ||
+               (data.type == 'RANK_REWARD_CLAIM' && isRankRewardLedger(userId, txId, beforeUser, data))
              );
     }
 
@@ -595,18 +763,36 @@ service cloud.firestore {
                (ledger.unlockedBadge == '' && incoming().unlockedBadges == existing().unlockedBadges) ||
                (ledger.unlockedBadge != '' && incoming().unlockedBadges.hasAll(existing().unlockedBadges) && incoming().unlockedBadges.size() == existing().unlockedBadges.size() + 1 && ledger.unlockedBadge in incoming().unlockedBadges)
              ) &&
-             incoming().diff(existing()).affectedKeys().hasOnly([
-               'coins',
-               'unlockedItems',
-               'unlockedBadges',
-               'equippedBoardTheme',
-               'equippedDiceTheme',
-               'equippedTokenStyle',
-               'equippedBadgeId',
-               'dailyQuestStreak',
-               'lastLedgerTxId',
-               'updatedAt'
-             ]);
+             (
+               (
+                 ledger.type == 'DAILY_LOGIN_REWARD' &&
+                 incoming().diff(existing()).affectedKeys().hasOnly([
+                   'coins',
+                   'dailyLoginStreak',
+                   'lastLoginRewardDayKey',
+                   'powerUpRerolls',
+                   'powerUpShields',
+                   'powerUpLuckySixes',
+                   'lastLedgerTxId',
+                   'updatedAt'
+                 ])
+               ) ||
+               (
+                 ledger.type != 'DAILY_LOGIN_REWARD' &&
+                 incoming().diff(existing()).affectedKeys().hasOnly([
+                   'coins',
+                   'unlockedItems',
+                   'unlockedBadges',
+                   'equippedBoardTheme',
+                   'equippedDiceTheme',
+                   'equippedTokenStyle',
+                   'equippedBadgeId',
+                   'dailyQuestStreak',
+                   'lastLedgerTxId',
+                   'updatedAt'
+                 ])
+               )
+             );
     }
 
     match /users/{userId} {
@@ -622,6 +808,11 @@ service cloud.firestore {
                        incoming().coins == 250 &&
                        incoming().unlockedItems.size() == 0 &&
                        incoming().unlockedBadges.size() == 0 &&
+                       incoming().dailyLoginStreak == 0 &&
+                       incoming().lastLoginRewardDayKey == '' &&
+                       incoming().powerUpRerolls == 0 &&
+                       incoming().powerUpShields == 0 &&
+                       incoming().powerUpLuckySixes == 0 &&
                        incoming().lastLedgerTxId == '' &&
                        incoming().equippedBoardTheme in starterBoardIds() &&
                        incoming().equippedDiceTheme in starterDiceIds() &&
@@ -643,6 +834,11 @@ service cloud.firestore {
                          'unlockedItems',
                          'unlockedBadges',
                          'dailyQuestStreak',
+                         'dailyLoginStreak',
+                         'lastLoginRewardDayKey',
+                         'powerUpRerolls',
+                         'powerUpShields',
+                         'powerUpLuckySixes',
                          'lastLedgerTxId',
                          'createdAt',
                          'updatedAt'
@@ -663,6 +859,11 @@ service cloud.firestore {
                          'unlockedItems',
                          'unlockedBadges',
                          'dailyQuestStreak',
+                         'dailyLoginStreak',
+                         'lastLoginRewardDayKey',
+                         'powerUpRerolls',
+                         'powerUpShields',
+                         'powerUpLuckySixes',
                          'lastLedgerTxId',
                          'createdAt',
                          'updatedAt'
@@ -676,11 +877,16 @@ service cloud.firestore {
                        hasEquippedUnlocked(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt && (
-                         // Branch 1: Non-economy profile, stats, and equip updates (cannot alter coins, unlocks, or ledger pointer)
+                         // Branch 1: Non-economy profile, stats, and equip updates (cannot alter coins, unlocks, power-ups, login streak, or ledger pointer)
                          (
                            incoming().coins == existing().coins &&
                            incoming().unlockedItems == existing().unlockedItems &&
                            incoming().unlockedBadges == existing().unlockedBadges &&
+                           optInt(incoming(), 'dailyLoginStreak') == optInt(existing(), 'dailyLoginStreak') &&
+                           optStr(incoming(), 'lastLoginRewardDayKey') == optStr(existing(), 'lastLoginRewardDayKey') &&
+                           optInt(incoming(), 'powerUpRerolls') == optInt(existing(), 'powerUpRerolls') &&
+                           optInt(incoming(), 'powerUpShields') == optInt(existing(), 'powerUpShields') &&
+                           optInt(incoming(), 'powerUpLuckySixes') == optInt(existing(), 'powerUpLuckySixes') &&
                            incoming().lastLedgerTxId == existing().lastLedgerTxId &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'displayName',
@@ -698,7 +904,33 @@ service cloud.firestore {
                            ])
                          ) ||
                          // Branch 2: Atomic ledger-verified economy update
-                         isAtomicUserEconomyUpdate(userId)
+                         isAtomicUserEconomyUpdate(userId) ||
+                         // Branch 3: Single power-up consumption (-1 while >= 1) without altering coins, unlocks, or streak
+                         (
+                           incoming().coins == existing().coins &&
+                           incoming().unlockedItems == existing().unlockedItems &&
+                           incoming().unlockedBadges == existing().unlockedBadges &&
+                           optInt(incoming(), 'dailyLoginStreak') == optInt(existing(), 'dailyLoginStreak') &&
+                           optStr(incoming(), 'lastLoginRewardDayKey') == optStr(existing(), 'lastLoginRewardDayKey') &&
+                           incoming().lastLedgerTxId == existing().lastLedgerTxId &&
+                           (
+                             (
+                               optInt(existing(), 'powerUpRerolls') >= 1 &&
+                               incoming().powerUpRerolls == existing().powerUpRerolls - 1 &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['powerUpRerolls', 'updatedAt'])
+                             ) ||
+                             (
+                               optInt(existing(), 'powerUpShields') >= 1 &&
+                               incoming().powerUpShields == existing().powerUpShields - 1 &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['powerUpShields', 'updatedAt'])
+                             ) ||
+                             (
+                               optInt(existing(), 'powerUpLuckySixes') >= 1 &&
+                               incoming().powerUpLuckySixes == existing().powerUpLuckySixes - 1 &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['powerUpLuckySixes', 'updatedAt'])
+                             )
+                           )
+                         )
                        );
 
       allow delete: if false;
@@ -928,78 +1160,92 @@ service cloud.firestore {
                        incoming().tournamentId == existing().tournamentId &&
                        incoming().tournamentMatchId == existing().tournamentMatchId &&
                        incoming().createdAt == existing().createdAt && (
-                         // Action 1: Join a waiting room
-                         (
-                           existing().status == 'waiting' &&
-                           incoming().status == 'waiting' &&
-                           !(request.auth.uid in existing().memberUids) &&
-                           request.auth.uid in incoming().memberUids &&
-                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
-                           incoming().memberUids.size() <= existing().maxPlayers &&
-                           incoming().memberUids.hasAll(existing().memberUids) &&
-                           incoming().members.size() == existing().members.size() + 1 &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'members', 'updatedAt'])
-                         ) ||
-                         // Action 2: Non-host member leaves waiting room
-                         (
-                           existing().status == 'waiting' &&
-                           incoming().status == 'waiting' &&
-                           request.auth.uid in existing().memberUids &&
-                           request.auth.uid != existing().hostUid &&
-                           !(request.auth.uid in incoming().memberUids) &&
-                           existing().memberUids.hasAll(incoming().memberUids) &&
-                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
-                           incoming().members.size() == existing().members.size() - 1 &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'members', 'updatedAt'])
-                         ) ||
-                         // Action 3: Host updates waiting lobby configuration
-                         (
-                           request.auth.uid == existing().hostUid &&
-                           existing().status == 'waiting' &&
-                           incoming().status == 'waiting' &&
-                           incoming().memberUids == existing().memberUids &&
-                           incoming().members.size() == existing().members.size() &&
-                           incoming().maxPlayers >= existing().memberUids.size() &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'publicRoom',
-                             'publicListing',
-                             'maxPlayers',
-                             'hostColor',
-                             'rules',
-                             'members',
-                             'updatedAt'
-                           ])
-                         ) ||
-                         // Action 4: Host starts the match (2+ human members)
-                         (
-                           request.auth.uid == existing().hostUid &&
-                           existing().status == 'waiting' &&
-                           incoming().status == 'playing' &&
-                           existing().memberUids.size() >= 2 &&
-                           incoming().publicListing == false &&
-                           incoming().memberUids == existing().memberUids &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'status',
-                             'publicListing',
-                             'members',
-                             'seq',
-                             'updatedAt'
-                           ])
-                         ) ||
-                         // Action 5: Host transitions to terminal finished/closed state with standings & action proofs
-                         (
-                           request.auth.uid == existing().hostUid &&
+                         existing().status == 'waiting' ? (
+                           // Action 1: Join a waiting room
                            (
-                             (existing().status == 'waiting' && incoming().status == 'closed') ||
-                             (existing().status == 'playing' && incoming().status in ['finished', 'closed'])
-                           ) &&
+                             incoming().status == 'waiting' &&
+                             !(request.auth.uid in existing().memberUids) &&
+                             request.auth.uid in incoming().memberUids &&
+                             incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                             incoming().memberUids.size() <= existing().maxPlayers &&
+                             incoming().memberUids.hasAll(existing().memberUids) &&
+                             incoming().members.size() == existing().members.size() + 1 &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'members', 'updatedAt'])
+                           ) ||
+                           // Action 2: Non-host member leaves waiting room
+                           (
+                             incoming().status == 'waiting' &&
+                             request.auth.uid in existing().memberUids &&
+                             request.auth.uid != existing().hostUid &&
+                             !(request.auth.uid in incoming().memberUids) &&
+                             existing().memberUids.hasAll(incoming().memberUids) &&
+                             incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                             incoming().members.size() == existing().members.size() - 1 &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'members', 'updatedAt'])
+                           ) ||
+                           // Action 3: Host updates waiting lobby configuration
+                           (
+                             request.auth.uid == existing().hostUid &&
+                             incoming().status == 'waiting' &&
+                             incoming().memberUids == existing().memberUids &&
+                             incoming().members.size() == existing().members.size() &&
+                             incoming().maxPlayers >= existing().memberUids.size() &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'publicRoom',
+                               'publicListing',
+                               'maxPlayers',
+                               'hostColor',
+                               'rules',
+                               'members',
+                               'updatedAt'
+                             ])
+                           ) ||
+                           // Action 4: Host starts the match (2+ human members)
+                           (
+                             request.auth.uid == existing().hostUid &&
+                             incoming().status == 'playing' &&
+                             existing().memberUids.size() >= 2 &&
+                             incoming().publicListing == false &&
+                             incoming().memberUids == existing().memberUids &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'status',
+                               'publicListing',
+                               'members',
+                               'seq',
+                               'updatedAt'
+                             ])
+                           ) ||
+                           // Action 5a: Host closes a waiting room
+                           (
+                             request.auth.uid == existing().hostUid &&
+                             incoming().status == 'closed' &&
+                             incoming().publicListing == false &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'status',
+                               'publicListing',
+                               'winnerUids',
+                               'standingsUids',
+                               'firstOpeningUid',
+                               'firstHomeUid',
+                               'dayKey',
+                               'actionSummaryByUid',
+                               'updatedAt'
+                             ])
+                           )
+                         ) : (
+                           // Action 5b: Host transitions playing room to terminal finished/closed state
+                           request.auth.uid == existing().hostUid &&
+                           existing().status == 'playing' &&
+                           incoming().status in ['finished', 'closed'] &&
                            incoming().publicListing == false &&
                            (
                              incoming().status == 'closed' ||
                              (
                                isValidDayKey(incoming().dayKey) &&
                                incoming().winnerUids.size() >= 1 &&
-                               incoming().standingsUids.size() >= 1
+                               incoming().standingsUids.size() >= 1 &&
+                               incoming().winnerUids[0] in existing().memberUids &&
+                               incoming().standingsUids[0] in existing().memberUids
                              )
                            ) &&
                            incoming().diff(existing()).affectedKeys().hasOnly([

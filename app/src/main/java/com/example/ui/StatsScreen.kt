@@ -11,6 +11,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -28,6 +30,10 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MonetizationOn
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -63,6 +69,7 @@ import com.example.R
 import com.example.data.LeagueFamily
 import com.example.data.LudoLeagueSystem
 import com.example.data.LudoStats
+import com.example.data.RankRewardSpec
 import com.example.game.PlayerColor
 import com.example.ui.theme.ArenaOutline
 import com.example.ui.theme.ArenaSurface
@@ -82,6 +89,7 @@ import kotlin.math.sin
 fun StatsContent(
   stats: LudoStats,
   onRequestResetStats: () -> Unit,
+  onClaimRankReward: (RankRewardSpec) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   Column(
@@ -89,6 +97,11 @@ fun StatsContent(
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
     LeagueOverviewCard(stats = stats)
+
+    RankRewardsSection(
+      stats = stats,
+      onClaimRankReward = onClaimRankReward,
+    )
 
     if (stats.quickOnlinePlayed == 0) {
       Card(
@@ -380,6 +393,228 @@ fun StatsContent(
         Icon(imageVector = Icons.Rounded.DeleteOutline, contentDescription = null)
         Spacer(modifier = Modifier.width(8.dp))
         Text(text = stringResource(R.string.reset_stats), style = MaterialTheme.typography.labelLarge)
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RankRewardsSection(
+  stats: LudoStats,
+  onClaimRankReward: (RankRewardSpec) -> Unit,
+) {
+  var expanded by remember(stats.unclaimedRankRewardCount) {
+    mutableStateOf(stats.unclaimedRankRewardCount > 0)
+  }
+  val rewards = stats.rankRewardProgressList
+  val claimedCount = rewards.count { it.claimed }
+
+  Card(
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("rank_rewards_section"),
+    shape = RoundedCornerShape(22.dp),
+    colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+    border = BorderStroke(
+      width = if (stats.unclaimedRankRewardCount > 0) 1.6.dp else 1.dp,
+      color = if (stats.unclaimedRankRewardCount > 0) GoldAccent else ArenaOutline,
+    ),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 48.dp)
+          .clip(RoundedCornerShape(12.dp))
+          .clickable(role = Role.Button) { expanded = !expanded }
+          .testTag("toggle_rank_rewards_button"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(
+              text = "Rank-Exclusive Unlocks",
+              style = MaterialTheme.typography.titleMedium,
+              color = ArenaTextPrimary,
+              fontWeight = FontWeight.Bold,
+            )
+            if (stats.unclaimedRankRewardCount > 0) {
+              Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = GoldAccent,
+              ) {
+                Text(
+                  text = "${stats.unclaimedRankRewardCount} Ready!",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = Color(0xFF231900),
+                  fontWeight = FontWeight.Bold,
+                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+              }
+            }
+          }
+          Text(
+            text = "Earned strictly by climbing Arena Rank ($claimedCount/${rewards.size} Claimed)",
+            style = MaterialTheme.typography.bodySmall,
+            color = ArenaTextSecondary,
+          )
+        }
+        Icon(
+          imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+          contentDescription = if (expanded) "Collapse rank rewards" else "Expand rank rewards",
+          tint = GoldAccent,
+        )
+      }
+
+      AnimatedVisibility(visible = expanded) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          rewards.forEach { progress ->
+            val spec = progress.spec
+            val pal = spec.family.palette()
+            val canClaimNow = stats.isBackendEconomySynced && progress.canClaim
+
+            Surface(
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("rank_reward_card_${spec.id}"),
+              shape = RoundedCornerShape(16.dp),
+              color = ArenaSurfaceElevated,
+              border = BorderStroke(
+                width = if (canClaimNow) 1.5.dp else 1.dp,
+                color = when {
+                  canClaimNow -> GoldAccent
+                  progress.claimed -> MintSuccess.copy(alpha = 0.55f)
+                  else -> ArenaOutline
+                },
+              ),
+            ) {
+              Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  LeagueShieldBadge(
+                    family = spec.family,
+                    division = "I",
+                    size = 42.dp,
+                  )
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = "${spec.tierTitle} Milestone",
+                      style = MaterialTheme.typography.titleSmall,
+                      color = pal.highlight,
+                      fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                      text = "${spec.minTrophies} Trophies • ${spec.minGames} Online Games",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = ArenaTextSecondary,
+                    )
+                  }
+                  Button(
+                    onClick = { onClaimRankReward(spec) },
+                    enabled = canClaimNow,
+                    modifier = Modifier
+                      .heightIn(min = 42.dp)
+                      .testTag("claim_rank_reward_${spec.id}"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                      containerColor = GoldAccent,
+                      contentColor = Color(0xFF231900),
+                      disabledContainerColor = if (progress.claimed) MintSuccess.copy(alpha = 0.2f) else ArenaSurface,
+                      disabledContentColor = if (progress.claimed) MintSuccess else ArenaTextSecondary,
+                    ),
+                  ) {
+                    when {
+                      progress.claimed -> {
+                        Icon(imageVector = Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Claimed", style = MaterialTheme.typography.labelMedium)
+                      }
+                      canClaimNow -> Text("Claim", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                      else -> {
+                        Icon(imageVector = Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Locked", style = MaterialTheme.typography.labelMedium)
+                      }
+                    }
+                  }
+                }
+
+                FlowRow(
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = pal.deep.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, pal.rim.copy(alpha = 0.65f)),
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.Palette,
+                        contentDescription = null,
+                        tint = pal.highlight,
+                        modifier = Modifier.size(13.dp),
+                      )
+                      Text(
+                        text = spec.rewardItemTitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = pal.highlight,
+                        fontWeight = FontWeight.Bold,
+                      )
+                    }
+                  }
+
+                  Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = GoldAccent.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f)),
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.MonetizationOn,
+                        contentDescription = null,
+                        tint = GoldAccent,
+                        modifier = Modifier.size(13.dp),
+                      )
+                      Text(
+                        text = "+${spec.rewardCoins} Coins",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = GoldAccent,
+                        fontWeight = FontWeight.Bold,
+                      )
+                    }
+                  }
+
+                  ProfileBadgeChip(badge = spec.rewardBadge)
+                }
+              }
+            }
+          }
+        }
       }
     }
   }

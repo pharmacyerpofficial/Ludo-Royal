@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MonetizationOn
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,6 +54,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -110,6 +112,7 @@ fun ProfileCustomizationScreen(
   onSaveLoadout: (playerName: String, avatarId: Int, diceThemeId: String) -> Unit,
   onUnlockAndEquipDice: (diceId: String, cost: Int) -> Unit,
   onEquipBadge: (String) -> Unit,
+  onOpenTokenCustomization: (() -> Unit)? = null,
 ) {
   BackHandler(onBack = onBack)
 
@@ -664,9 +667,10 @@ fun ProfileCustomizationScreen(
               }
 
               DICE_SKIN_OPTIONS.forEach { skin ->
-                val isOwned = skin.cost == 0 || skin.id in stats.unlockedItems
+                val isOwned = skin.id in stats.unlockedItems || (skin.cost == 0 && skin.rankRewardId == null)
+                val isRankLocked = !isOwned && skin.rankRewardId != null
                 val isSelected = draftDiceId == skin.id
-                val canAfford = stats.isBackendEconomySynced && stats.coins >= skin.cost
+                val canAfford = !isRankLocked && stats.isBackendEconomySynced && stats.coins >= skin.cost
 
                 Surface(
                   modifier = Modifier
@@ -776,6 +780,32 @@ fun ProfileCustomizationScreen(
                           )
                         }
                       }
+                      isRankLocked -> {
+                        Surface(
+                          shape = RoundedCornerShape(10.dp),
+                          color = skin.swatchColor.copy(alpha = 0.7f),
+                          border = BorderStroke(1.dp, skin.accentColor.copy(alpha = 0.6f)),
+                        ) {
+                          Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                          ) {
+                            Icon(
+                              imageVector = Icons.Rounded.Lock,
+                              contentDescription = "Rank Exclusive",
+                              tint = skin.accentColor,
+                              modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                              text = skin.rankRequirementLabel ?: "Rank",
+                              style = MaterialTheme.typography.labelSmall,
+                              color = skin.accentColor,
+                              fontWeight = FontWeight.Bold,
+                            )
+                          }
+                        }
+                      }
                       canAfford -> {
                         Surface(
                           shape = RoundedCornerShape(10.dp),
@@ -830,6 +860,30 @@ fun ProfileCustomizationScreen(
                   }
                 }
               }
+            }
+          }
+
+          if (onOpenTokenCustomization != null) {
+            OutlinedButton(
+              onClick = onOpenTokenCustomization,
+              modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .testTag("profile_open_token_board_button"),
+              shape = RoundedCornerShape(18.dp),
+              border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
+              colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = ArenaSurface,
+                contentColor = GoldAccent,
+              ),
+            ) {
+              Icon(imageVector = Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(
+                text = "Theme Customizer Studio (Boards, Dice & Tokens)",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+              )
             }
           }
 

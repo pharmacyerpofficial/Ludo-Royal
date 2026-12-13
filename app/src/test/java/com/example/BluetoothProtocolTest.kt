@@ -28,10 +28,10 @@ class BluetoothProtocolTest {
     val config = MatchConfig(
       playerCount = 3,
       seats = listOf(
-        SeatConfig(seatIndex = 0, isBot = false, difficulty = AiDifficulty.MEDIUM, name = "HostPlayer", color = PlayerColor.CYAN),
-        SeatConfig(seatIndex = 1, isBot = false, difficulty = AiDifficulty.MEDIUM, name = "GuestOne", color = PlayerColor.ORANGE),
-        SeatConfig(seatIndex = 2, isBot = true, difficulty = AiDifficulty.HARD, name = "PurpleBot", color = PlayerColor.PURPLE),
-        SeatConfig(seatIndex = 3, isBot = true, difficulty = AiDifficulty.EASY, name = "BlueBot", color = PlayerColor.BLUE),
+        SeatConfig(seatIndex = 0, isBot = false, difficulty = AiDifficulty.MEDIUM, name = "HostPlayer", color = PlayerColor.CYAN, tokenStyleId = "token_chess_pawn"),
+        SeatConfig(seatIndex = 1, isBot = false, difficulty = AiDifficulty.MEDIUM, name = "GuestOne", color = PlayerColor.ORANGE, tokenStyleId = "token_classic"),
+        SeatConfig(seatIndex = 2, isBot = true, difficulty = AiDifficulty.HARD, name = "PurpleBot", color = PlayerColor.PURPLE, tokenStyleId = "token_classic"),
+        SeatConfig(seatIndex = 3, isBot = true, difficulty = AiDifficulty.EASY, name = "BlueBot", color = PlayerColor.BLUE, tokenStyleId = "token_classic"),
       ),
       rules = LudoRules(
         diceCount = 2,
@@ -63,7 +63,7 @@ class BluetoothProtocolTest {
       rules = LudoRules(tokensPerPlayer = 3),
     )
     val messages = listOf(
-      BluetoothMessage.Hello(playerName = "Alice", avatarId = 3),
+      BluetoothMessage.Hello(playerName = "Alice", avatarId = 3, tokenStyle = "token_chess_pawn"),
       BluetoothMessage.StartMatch(config = config, assignedColor = PlayerColor.GREEN),
       BluetoothMessage.ActionRoll,
       BluetoothMessage.RollResult(rollerColor = PlayerColor.GREEN, diceValues = listOf(6, 4)),

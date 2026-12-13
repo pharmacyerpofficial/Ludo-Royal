@@ -8,6 +8,7 @@ enum class ProfileBadge(
   val subtitle: String,
   val accentHex: Long,
   val deepHex: Long,
+  val sourceCategory: String = "Daily Quest",
 ) {
   LUCKY_SIX(
     id = "badge_lucky_six",
@@ -15,6 +16,7 @@ enum class ProfileBadge(
     subtitle = "Rolled 5 sixes in a single day",
     accentHex = 0xFFFFCA28L,
     deepHex = 0xFF4A3100L,
+    sourceCategory = "Daily Quest",
   ),
   HOMEBOUND_ACE(
     id = "badge_homebound_ace",
@@ -22,6 +24,7 @@ enum class ProfileBadge(
     subtitle = "Guided 4 tokens safely Home",
     accentHex = 0xFF2EE59DL,
     deepHex = 0xFF0A3D28L,
+    sourceCategory = "Daily Quest",
   ),
   ARENA_VETERAN(
     id = "badge_arena_veteran",
@@ -29,6 +32,7 @@ enum class ProfileBadge(
     subtitle = "Completed 2 Quick Online matches",
     accentHex = 0xFF38B6FFL,
     deepHex = 0xFF0C2D48L,
+    sourceCategory = "Daily Quest",
   ),
   QUEST_LEGEND(
     id = "badge_quest_legend",
@@ -36,6 +40,131 @@ enum class ProfileBadge(
     subtitle = "Completed all 5 Daily Quests in one day",
     accentHex = 0xFFFF70A6L,
     deepHex = 0xFF4A1028L,
+    sourceCategory = "Daily Quest",
+  ),
+
+  // Career Achievement Badges
+  FIRST_VICTOR(
+    id = "badge_first_victor",
+    title = "Arena Victor",
+    subtitle = "Won 1 online ranked match",
+    accentHex = 0xFF4ADE80L,
+    deepHex = 0xFF0C3820L,
+    sourceCategory = "Achievement",
+  ),
+  DECATHLON_STAR(
+    id = "badge_decathlon_star",
+    title = "Tenfold Victor",
+    subtitle = "Won 10 online ranked matches",
+    accentHex = 0xFF60A5FAL,
+    deepHex = 0xFF102A52L,
+    sourceCategory = "Achievement",
+  ),
+  TWENTY_FIVE_MASTER(
+    id = "badge_twenty_five_master",
+    title = "25-Win Master",
+    subtitle = "Earned 25 online 1st-place victories",
+    accentHex = 0xFFFFD54FL,
+    deepHex = 0xFF4E3400L,
+    sourceCategory = "Achievement",
+  ),
+  TACTICAL_HUNTER(
+    id = "badge_tactical_hunter",
+    title = "Tactical Hunter",
+    subtitle = "Captured 25 opponent pawns online",
+    accentHex = 0xFFFF6B6BL,
+    deepHex = 0xFF4A1215L,
+    sourceCategory = "Achievement",
+  ),
+  UNSTOPPABLE_STREAK(
+    id = "badge_unstoppable_streak",
+    title = "Streak Titan",
+    subtitle = "Achieved a 5-win online streak",
+    accentHex = 0xFFFF9F43L,
+    deepHex = 0xFF4A2504L,
+    sourceCategory = "Achievement",
+  ),
+  ARENA_MARATHON(
+    id = "badge_arena_marathon",
+    title = "Arena Marathon",
+    subtitle = "Completed 30 online ranked matches",
+    accentHex = 0xFF38BDF8L,
+    deepHex = 0xFF0A2E46L,
+    sourceCategory = "Achievement",
+  ),
+  QUEST_DEVOTEE(
+    id = "badge_quest_devotee",
+    title = "Quest Devotee",
+    subtitle = "Reached a 3-day Daily Quest streak",
+    accentHex = 0xFFC084FCL,
+    deepHex = 0xFF301254L,
+    sourceCategory = "Achievement",
+  ),
+  ROYAL_COLLECTOR(
+    id = "badge_royal_collector",
+    title = "Royal Collector",
+    subtitle = "Unlocked 6 studio boards, dice or tokens",
+    accentHex = 0xFF00F5D4L,
+    deepHex = 0xFF063A38L,
+    sourceCategory = "Achievement",
+  ),
+
+  // League Rank Milestone Badges
+  SILVER_VANGUARD(
+    id = "badge_silver_vanguard",
+    title = "Silver Vanguard",
+    subtitle = "Reached Silver I League (300+ Trophies)",
+    accentHex = 0xFFE2E8F0L,
+    deepHex = 0xFF283344L,
+    sourceCategory = "League Rank",
+  ),
+  GOLD_CHALLENGER(
+    id = "badge_gold_challenger",
+    title = "Gold Challenger",
+    subtitle = "Reached Gold I League (650+ Trophies)",
+    accentHex = 0xFFFFCA28L,
+    deepHex = 0xFF4A3100L,
+    sourceCategory = "League Rank",
+  ),
+  PLATINUM_ELITE(
+    id = "badge_platinum_elite",
+    title = "Platinum Tactician",
+    subtitle = "Reached Platinum I League (1180+ Trophies)",
+    accentHex = 0xFF5EEAD4L,
+    deepHex = 0xFF0B3A38L,
+    sourceCategory = "League Rank",
+  ),
+  DIAMOND_MASTER(
+    id = "badge_diamond_master",
+    title = "Diamond Master",
+    subtitle = "Reached Diamond I League (1950+ Trophies)",
+    accentHex = 0xFF7DD3FCL,
+    deepHex = 0xFF0E2F4FL,
+    sourceCategory = "League Rank",
+  ),
+  CROWN_SOVEREIGN(
+    id = "badge_crown_sovereign",
+    title = "Crown Sovereign",
+    subtitle = "Reached Crown I League (3150+ Trophies)",
+    accentHex = 0xFFD8B4FEL,
+    deepHex = 0xFF35135CL,
+    sourceCategory = "League Rank",
+  ),
+  CHAMPION_LEGEND(
+    id = "badge_champion_legend",
+    title = "Champion Legend",
+    subtitle = "Reached Champion I League (4100+ Trophies)",
+    accentHex = 0xFFFB7185L,
+    deepHex = 0xFF4D0E1FL,
+    sourceCategory = "League Rank",
+  ),
+  CONQUEROR_SUPREME(
+    id = "badge_conqueror_supreme",
+    title = "Supreme Conqueror",
+    subtitle = "Reached Conqueror League (4700+ Trophies)",
+    accentHex = 0xFFFFE066L,
+    deepHex = 0xFF45194DL,
+    sourceCategory = "League Rank",
   );
 
   companion object {

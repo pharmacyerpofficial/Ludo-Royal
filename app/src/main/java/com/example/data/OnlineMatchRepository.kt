@@ -37,6 +37,7 @@ data class OnlineMember(
   val name: String = "Player",
   val avatarId: Int = 0,
   val color: PlayerColor = PlayerColor.RED,
+  val tokenStyle: String = "token_classic",
 )
 
 @Keep
@@ -63,6 +64,7 @@ data class OnlineRoom(
   val tournamentId: String = "",
   val tournamentMatchId: String = "",
   val seq: Int = 0,
+  val updatedAtMs: Long = 0L,
 ) {
   val isQuickMatch: Boolean
     get() = matchMode == "random" || matchMode == "quick"
@@ -99,6 +101,7 @@ data class OnlineRoom(
         difficulty = AiDifficulty.MEDIUM,
         name = m.name.ifBlank { "Player ${idx + 1}" },
         color = color,
+        tokenStyleId = OnlineMatchRepository.sanitizeTokenStyle(m.tokenStyle),
       )
     }
 
@@ -168,8 +171,13 @@ class OnlineMatchRepository(
         .limit(20)
         .snapshots()
         .map { snapshot ->
+          val nowMs = System.currentTimeMillis()
           snapshot.documents.mapNotNull(::parseRoomStatic)
-            .filter { it.status == "waiting" && it.memberUids.size < it.maxPlayers }
+            .filter { room ->
+              room.status == "waiting" &&
+                room.memberUids.size < room.maxPlayers &&
+                (room.updatedAtMs == 0L || nowMs - room.updatedAtMs <= STALE_WAITING_ROOM_MS)
+            }
         }
         .catch { error ->
           val firestoreError = generateSequence(error) { it.cause }
@@ -241,12 +249,14 @@ class OnlineMatchRepository(
     explicitRoomCode: String? = null,
     tournamentId: String = "",
     tournamentMatchId: String = "",
+    tokenStyle: String = "token_classic",
   ): Result<OnlineRoom> {
     var path = "online_rooms"
     return try {
       val uid = requireUserId()
       val safeName = playerName.trim().ifBlank { "Player 1" }.take(24)
       val safeAvatar = avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID)
+      val safeTokenStyle = sanitizeTokenStyle(tokenStyle)
       val normalizedMode = when (matchMode) {
         "random", "quick" -> "random"
         "tournament" -> "tournament"
@@ -282,6 +292,7 @@ class OnlineMatchRepository(
         name = safeName,
         avatarId = safeAvatar,
         color = hostColor,
+        tokenStyle = safeTokenStyle,
       )
       val membersList = listOf(encodeMember(member))
       val payload = mapOf(
@@ -351,6 +362,7 @@ class OnlineMatchRepository(
     tokensPerPlayer: Int,
     tourneyId: String,
     matchId: String,
+    tokenStyle: String = "token_classic",
   ): Result<OnlineRoom> {
     val config = MatchConfig(
       playerCount = 2,
@@ -365,6 +377,7 @@ class OnlineMatchRepository(
       explicitRoomCode = roomCode,
       tournamentId = tourneyId,
       tournamentMatchId = matchId,
+      tokenStyle = tokenStyle,
     )
   }
 
@@ -372,6 +385,7 @@ class OnlineMatchRepository(
     rawCode: String,
     playerName: String,
     avatarId: Int,
+    tokenStyle: String = "token_classic",
   ): Result<OnlineRoom> {
     val roomCode = rawCode.trim().uppercase()
     if (!ROOM_CODE_REGEX.matches(roomCode)) {
@@ -382,6 +396,7 @@ class OnlineMatchRepository(
       val uid = requireUserId()
       val safeName = playerName.trim().ifBlank { "Player" }.take(24)
       val safeAvatar = avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID)
+      val safeTokenStyle = sanitizeTokenStyle(tokenStyle)
 
       val joinedRoom = db.runTransaction { tx ->
         val snap = tx.get(docRef)
@@ -397,6 +412,10 @@ class OnlineMatchRepository(
         if (room.status != "waiting") {
           throw IllegalStateException("Match already started or room is closed.")
         }
+        val nowMs = System.currentTimeMillis()
+        if (room.isQuickMatch && room.updatedAtMs > 0L && nowMs - room.updatedAtMs > STALE_WAITING_ROOM_MS) {
+          throw IllegalStateException("This matchmaking room expired. Searching again…")
+        }
         if (room.memberUids.size >= room.maxPlayers) {
           throw IllegalStateException("Room $roomCode is already full.")
         }
@@ -408,6 +427,7 @@ class OnlineMatchRepository(
           name = safeName,
           avatarId = safeAvatar,
           color = assignedColor,
+          tokenStyle = safeTokenStyle,
         )
         val updatedMembers = room.members + newMember
         val updatedUids = room.memberUids + uid
@@ -436,9 +456,50 @@ class OnlineMatchRepository(
     playerName: String,
     avatarId: Int,
     fallbackConfig: MatchConfig,
+    tokenStyle: String = "token_classic",
   ): Result<OnlineRoom> {
     return try {
       val uid = requireUserId()
+      val nowMs = System.currentTimeMillis()
+
+      // Prevent duplicate queue entries or simultaneous active random matches.
+      val existingMemberRooms = db.collection("online_rooms")
+        .whereArrayContains("memberUids", uid)
+        .limit(10)
+        .get()
+        .await()
+        .documents
+        .mapNotNull(::parseRoomStatic)
+
+      var reusableWaitingRoom: OnlineRoom? = null
+      for (room in existingMemberRooms) {
+        val ageMs = if (room.updatedAtMs > 0L) nowMs - room.updatedAtMs else 0L
+        when (room.status) {
+          "waiting" -> {
+            if (ageMs > STALE_WAITING_ROOM_MS) {
+              if (room.hostUid == uid) {
+                finishOrCloseRoom(room.roomCode, "closed")
+              } else {
+                leaveWaitingRoom(room.roomCode)
+              }
+            } else if (room.isQuickMatch && reusableWaitingRoom == null) {
+              reusableWaitingRoom = room
+            }
+          }
+          "playing" -> {
+            if (!room.isTournamentMatch && ageMs <= STALE_ACTIVE_ROOM_MS) {
+              return Result.failure(
+                IllegalStateException("You already have an active match (${room.roomCode}) in progress."),
+              )
+            }
+          }
+        }
+      }
+
+      if (reusableWaitingRoom != null) {
+        return Result.success(reusableWaitingRoom)
+      }
+
       val candidates = db.collection("online_rooms")
         .whereEqualTo("publicListing", true)
         .limit(16)
@@ -447,15 +508,17 @@ class OnlineMatchRepository(
         .documents
         .mapNotNull(::parseRoomStatic)
         .filter { room ->
+          val ageMs = if (room.updatedAtMs > 0L) nowMs - room.updatedAtMs else 0L
           room.status == "waiting" &&
             room.isQuickMatch &&
             room.hostUid != uid &&
             uid !in room.memberUids &&
-            room.memberUids.size < room.maxPlayers
+            room.memberUids.size < room.maxPlayers &&
+            ageMs <= STALE_WAITING_ROOM_MS
         }
 
       for (candidate in candidates) {
-        val joined = joinRoom(candidate.roomCode, playerName, avatarId)
+        val joined = joinRoom(candidate.roomCode, playerName, avatarId, tokenStyle)
         if (joined.isSuccess) return joined
       }
 
@@ -465,6 +528,7 @@ class OnlineMatchRepository(
         publicRoom = true,
         config = fallbackConfig,
         matchMode = "random",
+        tokenStyle = tokenStyle,
       )
     } catch (e: CancellationException) {
       throw e
@@ -478,7 +542,8 @@ class OnlineMatchRepository(
     playerName: String,
     avatarId: Int,
     fallbackConfig: MatchConfig,
-  ): Result<OnlineRoom> = randomMatch(playerName, avatarId, fallbackConfig)
+    tokenStyle: String = "token_classic",
+  ): Result<OnlineRoom> = randomMatch(playerName, avatarId, fallbackConfig, tokenStyle)
 
   suspend fun updateHostLobbyConfig(
     roomCode: String,
@@ -486,6 +551,7 @@ class OnlineMatchRepository(
     maxPlayers: Int,
     hostColor: PlayerColor,
     rules: LudoRules,
+    hostTokenStyle: String? = null,
   ): Result<Unit> {
     val docRef = db.collection("online_rooms").document(roomCode)
     return try {
@@ -506,7 +572,10 @@ class OnlineMatchRepository(
         val usedColors = mutableSetOf(hostColor)
         val updatedMembers = room.members.mapIndexed { idx, member ->
           if (idx == 0 && member.uid == uid) {
-            member.copy(color = hostColor)
+            member.copy(
+              color = hostColor,
+              tokenStyle = hostTokenStyle?.let(::sanitizeTokenStyle) ?: member.tokenStyle,
+            )
           } else {
             val nextColor = if (member.color !in usedColors) {
               member.color
@@ -590,7 +659,10 @@ class OnlineMatchRepository(
     }
   }
 
-  suspend fun startMatch(room: OnlineRoom): Result<MatchConfig> {
+  suspend fun startMatch(
+    room: OnlineRoom,
+    hostTokenStyle: String? = null,
+  ): Result<MatchConfig> {
     val docRef = db.collection("online_rooms").document(room.roomCode)
     return try {
       val uid = requireUserId()
@@ -601,7 +673,12 @@ class OnlineMatchRepository(
       val finalizedMembers = room.members.take(4).map { m ->
         val c = if (m.color !in usedColors) m.color else PlayerColor.ALL_COLORS.first { it !in usedColors }
         usedColors += c
-        m.copy(color = c)
+        val updatedTokenStyle = if (m.uid == uid && hostTokenStyle != null) {
+          sanitizeTokenStyle(hostTokenStyle)
+        } else {
+          sanitizeTokenStyle(m.tokenStyle)
+        }
+        m.copy(color = c, tokenStyle = updatedTokenStyle)
       }
 
       docRef.update(
@@ -754,6 +831,7 @@ class OnlineMatchRepository(
     "name" to m.name.take(24),
     "avatarId" to m.avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID),
     "color" to m.color.name,
+    "tokenStyle" to sanitizeTokenStyle(m.tokenStyle),
   )
 
   private fun encodeRules(r: LudoRules): Map<String, Any> = mapOf(
@@ -779,6 +857,8 @@ class OnlineMatchRepository(
   )
 
   companion object {
+    private const val STALE_WAITING_ROOM_MS = 10 * 60_000L
+    private const val STALE_ACTIVE_ROOM_MS = 2 * 60 * 60_000L
     private val ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val ROOM_CODE_REGEX = Regex("^[A-Z0-9_\\-]{4,16}$")
 
@@ -787,6 +867,9 @@ class OnlineMatchRepository(
         append(ROOM_CODE_ALPHABET[Random.nextInt(ROOM_CODE_ALPHABET.length)])
       }
     }
+
+    internal fun sanitizeTokenStyle(raw: String?): String =
+      raw?.trim()?.takeIf { it.isNotEmpty() && it.length <= 48 } ?: "token_classic"
 
     fun parseRoomStatic(doc: DocumentSnapshot): OnlineRoom? {
       val data = doc.data ?: return null
@@ -811,6 +894,7 @@ class OnlineMatchRepository(
           name = (m["name"] as? String) ?: "Player",
           avatarId = ((m["avatarId"] as? Number)?.toInt() ?: 0).coerceIn(0, LudoStats.MAX_AVATAR_ID),
           color = (m["color"] as? String)?.let(::parseColorStatic) ?: PlayerColor.RED,
+          tokenStyle = sanitizeTokenStyle(m["tokenStyle"] as? String),
         )
       }
       val rules = decodeRulesStatic(data["rules"] as? Map<*, *>)
@@ -837,6 +921,8 @@ class OnlineMatchRepository(
       val tournamentId = (data["tournamentId"] as? String).orEmpty()
       val tournamentMatchId = (data["tournamentMatchId"] as? String).orEmpty()
       val seq = ((data["seq"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+      val updatedAtMs = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        ?.toDate()?.time ?: 0L
 
       return OnlineRoom(
         roomCode = roomCode,
@@ -860,6 +946,7 @@ class OnlineMatchRepository(
         tournamentId = tournamentId,
         tournamentMatchId = tournamentMatchId,
         seq = seq,
+        updatedAtMs = updatedAtMs,
       )
     }
 

@@ -15,10 +15,11 @@ object LudoAi {
     remainingDice: List<Int>,
     rules: LudoRules = LudoRules(),
     random: Random = Random,
+    shieldedColors: Set<PlayerColor> = emptySet(),
   ): Pair<Int, Int> {
     val candidates = mutableListOf<Pair<Int, Int>>() // (dieIndex, tokenId)
     remainingDice.forEachIndexed { dieIdx, dieVal ->
-      val legalIds = LudoEngine.legalTokenIds(tokens, aiColor, dieVal, rules, players)
+      val legalIds = LudoEngine.legalTokenIds(tokens, aiColor, dieVal, rules, players, shieldedColors)
       legalIds.forEach { tid -> candidates += dieIdx to tid }
     }
     require(candidates.isNotEmpty()) { "No legal moves for $aiColor with dice $remainingDice" }
@@ -40,7 +41,7 @@ object LudoAi {
     for ((dieIdx, tokenId) in candidates) {
       val token = myTokens.first { it.id == tokenId }
       val dieVal = remainingDice[dieIdx]
-      val score = evaluateMove(tokens, players, aiColor, token, dieVal, rules, hardMode) +
+      val score = evaluateMove(tokens, players, aiColor, token, dieVal, rules, hardMode, shieldedColors) +
         random.nextDouble(-0.5, 0.5)
       if (score > bestScore) {
         bestScore = score
@@ -78,9 +79,10 @@ object LudoAi {
     diceValue: Int,
     rules: LudoRules,
     hardMode: Boolean,
+    shieldedColors: Set<PlayerColor> = emptySet(),
   ): Double {
     val layout = token.layout
-    val (_, outcome) = LudoEngine.applyMove(tokens, aiColor, token.id, diceValue, rules, players)
+    val (_, outcome) = LudoEngine.applyMove(tokens, aiColor, token.id, diceValue, rules, players, shieldedColors = shieldedColors)
     var score = 0.0
 
     if (aiColor in outcome.winningColors || outcome.playerFinishedAllTokens) return 10_000.0

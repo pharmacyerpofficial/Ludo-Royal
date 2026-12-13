@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import android.util.Log
 import androidx.annotation.Keep
+import com.example.BuildConfig
 import com.example.R
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -53,30 +54,38 @@ fun handleFirestoreError(
     ?: exception
 
   val currentUser = Firebase.auth.currentUser
+  val sanitizedUid = currentUser?.uid?.let { uid ->
+    if (uid.length > 6) "${uid.take(6)}..." else "redacted"
+  }
   val providerInfoList = currentUser?.providerData?.map { provider ->
     JSONObject().apply {
       put("providerId", provider.providerId)
-      put("email", provider.email)
+      put("hasEmail", !provider.email.isNullOrBlank())
     }
   } ?: emptyList()
 
   val authInfoJson = JSONObject().apply {
-    put("userId", currentUser?.uid)
-    put("email", currentUser?.email)
+    put("signedIn", currentUser != null)
+    put("userIdHint", sanitizedUid)
     put("emailVerified", currentUser?.isEmailVerified)
-    put("tenantId", currentUser?.tenantId)
     put("providerInfo", JSONArray(providerInfoList))
   }
 
+  val errorCode = (rootError as? FirebaseFirestoreException)?.code?.name ?: "UNKNOWN"
   val errorInfoJson = JSONObject().apply {
-    put("error", rootError.message ?: rootError.toString())
+    put("code", errorCode)
+    put("error", if (BuildConfig.DEBUG) (rootError.message ?: rootError.toString()) else errorCode)
     put("operationType", operationType.value)
-    put("path", path)
-    put("authInfo", authInfoJson)
+    if (BuildConfig.DEBUG) {
+      put("path", path)
+      put("authInfo", authInfoJson)
+    }
   }
 
   val jsonString = errorInfoJson.toString()
-  Log.e("FirestoreError", "Firestore Error: $jsonString")
+  if (BuildConfig.DEBUG) {
+    Log.e("FirestoreError", "Firestore Error: $jsonString")
+  }
   return jsonString
 }
 

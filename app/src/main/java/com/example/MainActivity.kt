@@ -28,10 +28,12 @@ import com.example.auth.authStateFlow
 import com.example.data.LeaderboardRepository
 import com.example.data.ShopCategory
 import com.example.game.LudoRules
+import com.example.security.configureAppCheck
 import com.example.ui.AppScreen
 import com.example.ui.BluetoothLobbyScreen
 import com.example.ui.CustomRulesScreen
 import com.example.ui.GameScreen
+import com.example.ui.HubTab
 import com.example.ui.LudoViewModel
 import com.example.ui.MatchReplayScreen
 import com.example.ui.OfflineSetupScreen
@@ -39,6 +41,7 @@ import com.example.ui.OnlineLobbyScreen
 import com.example.ui.PlayHubScreen
 import com.example.ui.ProfileCustomizationScreen
 import com.example.ui.RulesDialog
+import com.example.ui.TokenCustomizationScreen
 import com.example.ui.TournamentScreen
 import com.example.ui.WelcomeScreen
 import com.example.ui.rememberModalDismissGuard
@@ -49,6 +52,7 @@ import com.google.firebase.auth.auth
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    configureAppCheck(this, intent)
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -88,6 +92,7 @@ fun LudoRoyaleApp(
   val tournamentState by viewModel.tournamentState.collectAsStateWithLifecycle()
   val isSimulatingTournamentMatch by viewModel.isSimulatingTournamentMatch.collectAsStateWithLifecycle()
   val profileReturnScreen by viewModel.profileReturnScreen.collectAsStateWithLifecycle()
+  val tokenReturnScreen by viewModel.tokenReturnScreen.collectAsStateWithLifecycle()
 
   LaunchedEffect(currentUser?.uid) {
     viewModel.onAuthUserChanged(currentUser?.uid)
@@ -197,6 +202,9 @@ fun LudoRoyaleApp(
             onPurchaseOrEquipShopItem = viewModel::purchaseOrEquipShopItem,
             onClaimDailyMission = viewModel::claimDailyMission,
             onClaimDailyGrandBonus = viewModel::claimDailyGrandBonus,
+            onClaimAchievement = viewModel::claimAchievement,
+            onClaimRankReward = viewModel::claimRankReward,
+            onClaimDailyLoginReward = viewModel::claimDailyLoginReward,
             onEquipBadge = viewModel::equipProfileBadge,
             onUpdateProfile = viewModel::updateProfile,
             onResetStats = viewModel::resetStats,
@@ -211,6 +219,29 @@ fun LudoRoyaleApp(
             onOpenProfileCustomization = {
               viewModel.openProfileCustomization(AppScreen.PLAY_HUB)
             },
+            onOpenTokenCustomization = {
+              viewModel.openTokenCustomization(AppScreen.PLAY_HUB)
+            },
+          )
+        }
+
+        AppScreen.TOKEN_CUSTOMIZATION -> {
+          val returnLabel = when (tokenReturnScreen) {
+            AppScreen.OFFLINE_SETUP -> "Done — Return to Match Setup"
+            AppScreen.PROFILE_CUSTOMIZATION -> "Done — Return to Loadout"
+            else -> "Done — Back to Hub"
+          }
+          TokenCustomizationScreen(
+            stats = stats,
+            returnLabel = returnLabel,
+            economyMessage = economyMessage,
+            onClearEconomyMessage = viewModel::clearEconomyMessage,
+            onBack = viewModel::closeTokenCustomization,
+            onUnlockOrEquipItem = viewModel::purchaseOrEquipShopItem,
+            onOpenQuestsFromLockedToken = {
+              viewModel.openPlayHub(HubTab.SHOP)
+            },
+            onClaimRankReward = viewModel::claimRankReward,
           )
         }
 
@@ -234,6 +265,9 @@ fun LudoRoyaleApp(
               viewModel.purchaseOrEquipShopItem(diceId, cost, ShopCategory.DICE)
             },
             onEquipBadge = viewModel::equipProfileBadge,
+            onOpenTokenCustomization = {
+              viewModel.openTokenCustomization(AppScreen.PROFILE_CUSTOMIZATION)
+            },
           )
         }
 
@@ -241,6 +275,7 @@ fun LudoRoyaleApp(
           OfflineSetupScreen(
             config = setupConfig,
             stats = stats,
+            economyMessage = economyMessage,
             onBack = viewModel::backToHome,
             onPlayerCountSelected = viewModel::setPlayerCount,
             onTokensPerPlayerSelected = viewModel::setTokensPerPlayer,
@@ -255,6 +290,10 @@ fun LudoRoyaleApp(
             onOpenProfileCustomization = {
               viewModel.openProfileCustomization(AppScreen.OFFLINE_SETUP)
             },
+            onOpenTokenCustomization = {
+              viewModel.openTokenCustomization(AppScreen.OFFLINE_SETUP)
+            },
+            onSelectOrPurchaseBoardTheme = viewModel::purchaseOrEquipShopItem,
             onStartGame = { viewModel.startMatch() },
           )
         }
@@ -379,6 +418,7 @@ fun LudoRoyaleApp(
             economyMessage = economyMessage,
             hasLastReplay = lastReplay != null,
             onSelectOrPurchaseBoardTheme = viewModel::purchaseOrEquipShopItem,
+            onUsePowerUp = viewModel::usePowerUp,
             onRollDice = viewModel::onDiceTapped,
             onSelectDie = viewModel::onSelectRemainingDie,
             onSkipMove = viewModel::onSkipMove,

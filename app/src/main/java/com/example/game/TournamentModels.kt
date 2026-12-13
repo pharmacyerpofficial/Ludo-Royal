@@ -13,6 +13,7 @@ data class TournamentParticipant(
   val isBot: Boolean,
   val difficulty: AiDifficulty = AiDifficulty.MEDIUM,
   val preferredColor: PlayerColor = PlayerColor.RED,
+  val tokenStyleId: String = "token_classic",
 )
 
 data class TournamentMatchNode(
@@ -199,6 +200,7 @@ object TournamentEngine {
       difficulty = a.difficulty,
       name = a.name,
       color = colorA,
+      tokenStyleId = a.tokenStyleId.ifBlank { "token_classic" },
     )
     val seatB = SeatConfig(
       seatIndex = 1,
@@ -206,6 +208,7 @@ object TournamentEngine {
       difficulty = b.difficulty,
       name = b.name,
       color = colorB,
+      tokenStyleId = b.tokenStyleId.ifBlank { "token_classic" },
     )
     val tournamentRules = rulesTemplate.copy(
       tokensPerPlayer = tokensPerPlayer.coerceIn(1, 4),
@@ -272,7 +275,15 @@ object TournamentEngine {
     maxTurns: Int = 500,
     random: Random = Random.Default,
   ): SimulatedTournamentMatchResult {
-    val config = buildMatchConfigForNode(node, tokensPerPlayer, rulesTemplate)
+    val effectiveNode = node.copy(
+      playerA = node.playerA?.let { p ->
+        if (!p.isBot && p.tokenStyleId == "token_classic") p.copy(tokenStyleId = tokenStyleId.ifBlank { "token_classic" }) else p
+      },
+      playerB = node.playerB?.let { p ->
+        if (!p.isBot && p.tokenStyleId == "token_classic") p.copy(tokenStyleId = tokenStyleId.ifBlank { "token_classic" }) else p
+      },
+    )
+    val config = buildMatchConfigForNode(effectiveNode, tokensPerPlayer, rulesTemplate)
     val players = LudoEngine.buildPlayers(config)
     val rules = config.rules
     val layout = BoardLayout.forPlayerCount(players.size)
@@ -355,7 +366,20 @@ object TournamentEngine {
             rules = rules,
           )
           val dieVal = remaining.removeAt(dieIdx)
-          val fromProgress = tokens[currentColor]?.firstOrNull { it.id == tokenId }?.progress ?: -1
+          val movingTok = tokens[currentColor]?.firstOrNull { it.id == tokenId }
+          val fromProgress = movingTok?.progress ?: -1
+          val goalPromotion = if (mover.tokenStyleId == "token_chess_pawn" && movingTok != null) {
+            val toProg = LudoEngine.targetProgress(movingTok.progress, dieVal, rules, movingTok.layout)
+            if (toProg == movingTok.layout.goalProgress) {
+              val used = tokens[currentColor].orEmpty().mapNotNull { it.promotedPiece }.toSet()
+              val unused = ChessPromotion.entries.filter { it !in used }
+              (unused.ifEmpty { ChessPromotion.entries.toList() }).random(random)
+            } else {
+              null
+            }
+          } else {
+            null
+          }
           val (nextTokens, outcome) = LudoEngine.applyMove(
             tokens = tokens,
             moverColor = currentColor,
@@ -364,6 +388,7 @@ object TournamentEngine {
             rules = rules,
             players = players,
             finishedOrder = finishedOrder,
+            goalPromotion = goalPromotion,
           )
           tokens = nextTokens
           if (outcome.capturedTokens.isNotEmpty()) {

@@ -74,6 +74,7 @@ data class ConnectedGuestPeer(
   val playerName: String,
   val avatarId: Int,
   val assignedColor: PlayerColor,
+  val tokenStyle: String = "token_classic",
 )
 
 data class BluetoothUiState(
@@ -344,6 +345,7 @@ class BluetoothLudoManager(context: Context) {
     device: DiscoveredBluetoothDevice,
     localPlayerName: String,
     localAvatarId: Int,
+    localTokenStyle: String = "token_classic",
   ) {
     refreshEnvironment()
     val btAdapter = adapter
@@ -394,6 +396,7 @@ class BluetoothLudoManager(context: Context) {
           BluetoothMessage.Hello(
             playerName = localPlayerName.trim().ifBlank { "Guest" }.take(16),
             avatarId = localAvatarId.coerceIn(0, com.example.data.LudoStats.MAX_AVATAR_ID),
+            tokenStyle = localTokenStyle.trim().ifBlank { "token_classic" }.take(48),
           ),
         )
         startGuestClockSyncLoop()
@@ -560,7 +563,11 @@ class BluetoothLudoManager(context: Context) {
             _uiState.update { state ->
               val updated = state.connectedGuests.map { peer ->
                 if (peer.peerId == peerId) {
-                  peer.copy(playerName = msg.playerName, avatarId = msg.avatarId)
+                  peer.copy(
+                    playerName = msg.playerName,
+                    avatarId = msg.avatarId,
+                    tokenStyle = msg.tokenStyle.ifBlank { "token_classic" },
+                  )
                 } else {
                   peer
                 }

@@ -3,6 +3,7 @@ package com.example.ui
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.LeaderboardEntry
 import com.example.data.LeaderboardRepository
 import com.example.data.LudoStats
@@ -39,7 +40,9 @@ class GlobalRankViewModel(
           .firstOrNull()
         if (firestoreError == null && error is CancellationException) throw error
         val rootError = firestoreError ?: error
-        Log.w(TAG, "Error observing global leaderboard", rootError)
+        if (BuildConfig.DEBUG) {
+          Log.w(TAG, "Error observing global leaderboard", rootError)
+        }
         emit(UiState.Error(rootError.message ?: "Failed to load global rank"))
       }
       .stateIn(

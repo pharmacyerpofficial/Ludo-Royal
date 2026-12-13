@@ -432,6 +432,38 @@ class LudoEngineTest {
     assertEquals(1f, legend.leagueProgress.progressFraction)
   }
 
+  @Test
+  fun `reaching goal without explicit pawn promotion leaves promotedPiece null and preserves seat styles`() {
+    val rules = LudoRules(tokensPerPlayer = 1)
+    val config = MatchConfig(
+      playerCount = 2,
+      seats = listOf(
+        SeatConfig(0, isBot = false, name = "PawnPlayer", color = PlayerColor.RED, tokenStyleId = "token_chess_pawn"),
+        SeatConfig(1, isBot = false, name = "RingPlayer", color = PlayerColor.GREEN, tokenStyleId = "token_classic"),
+      ),
+      rules = rules,
+    )
+    val players = LudoEngine.buildPlayers(config)
+    assertEquals("token_chess_pawn", players[0].tokenStyleId)
+    assertEquals("token_classic", players[1].tokenStyleId)
+
+    val tokens = LudoEngine.initialTokens(players, tokensPerPlayer = 1).toMutableMap()
+    tokens[PlayerColor.GREEN] = listOf(tokens[PlayerColor.GREEN]!!.first().copy(progress = 54))
+
+    val (afterGoal, outcome) = LudoEngine.applyMove(
+      tokens = tokens,
+      moverColor = PlayerColor.GREEN,
+      tokenId = 0,
+      diceValue = 2,
+      rules = rules,
+      players = players,
+      goalPromotion = null,
+    )
+    assertTrue(outcome.reachedGoal)
+    assertEquals(null, outcome.promotedPiece)
+    assertEquals(null, afterGoal[PlayerColor.GREEN]!!.first().promotedPiece)
+  }
+
   private fun twoPlayerRedYellow(rules: LudoRules) = MatchConfig(
     playerCount = 2,
     seats = listOf(

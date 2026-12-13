@@ -63,4 +63,6 @@
     <string name="online_start_match">Start Online Match</string>
     <string name="online_leave_room">Leave Room</string>
     <string name="online_close_room">Close Room</string>
+    <string name="token_board_studio_title">Tokens &amp; Boards</string>
+    <string name="daily_login_rewards_title">Daily Login Rewards</string>
 </resources>

@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -57,6 +59,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -98,10 +102,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.heightIn
 import com.example.R
+import com.example.data.AchievementSpec
+import com.example.data.DailyLoginCatalog
 import com.example.data.DailyMissionProgress
 import com.example.data.DailyMissionType
 import com.example.data.LudoStats
 import com.example.data.MatchReplay
+import com.example.data.RankRewardSpec
 import com.example.data.ShopCategory
 import com.example.game.PlayerColor
 import com.example.game.TournamentState
@@ -127,103 +134,35 @@ private data class ShopCosmetic(
   val category: ShopCategory,
   val swatchColor: Color,
   val accentColor: Color,
+  val badgeLabel: String? = null,
   val questRewardHint: String? = null,
+  val rankRewardId: String? = null,
+  val rankRequirementLabel: String? = null,
 )
 
-private val TOKEN_COSMETICS = listOf(
+private enum class ShopFilterChip(val label: String) {
+  ALL("All (${TOKEN_SKIN_OPTIONS.size + BOARD_SKIN_OPTIONS.size + DICE_SKIN_OPTIONS.size})"),
+  BOARDS("Boards"),
+  DICE("Dice"),
+  TOKENS("Tokens"),
+  RANK("Rank Exclusives"),
+}
+
+private val TOKEN_COSMETICS = TOKEN_SKIN_OPTIONS.map { opt ->
   ShopCosmetic(
-    id = "token_classic",
-    title = "Classic Disc",
-    subtitle = "Traditional glossy Ludo pawn",
-    cost = 0,
+    id = opt.id,
+    title = opt.title,
+    subtitle = opt.subtitle,
+    cost = opt.cost,
     category = ShopCategory.TOKEN,
-    swatchColor = Color(0xFF1D234A),
-    accentColor = Color(0xFFFFCA28),
-  ),
-  ShopCosmetic(
-    id = "token_chess_pawn",
-    title = "Chess Pawn",
-    subtitle = "Sculpted Staunton chess pawn",
-    cost = 0,
-    category = ShopCategory.TOKEN,
-    swatchColor = Color(0xFF1D234A),
-    accentColor = Color(0xFFFFCA28),
-  ),
-  ShopCosmetic(
-    id = "token_celestial_lotus",
-    title = "Celestial Lotus",
-    subtitle = "8-petal golden lotus crest (Win 3 Online Quests)",
-    cost = 0,
-    category = ShopCategory.TOKEN,
-    swatchColor = Color(0xFF18224A),
-    accentColor = Color(0xFFFFCA28),
-    questRewardHint = "Quest",
-  ),
-  ShopCosmetic(
-    id = "token_candy_swirl",
-    title = "Candy Swirl",
-    subtitle = "Peppermint sugar glaze disc (Capture 4 Quests)",
-    cost = 0,
-    category = ShopCategory.TOKEN,
-    swatchColor = Color(0xFF3E1832),
-    accentColor = Color(0xFFFF85B3),
-    questRewardHint = "Quest",
-  ),
-  ShopCosmetic(
-    id = "token_chess_knight",
-    title = "Chess Knight",
-    subtitle = "Carved royal stallion piece",
-    cost = 120,
-    category = ShopCategory.TOKEN,
-    swatchColor = Color(0xFF1D234A),
-    accentColor = Color(0xFFFFCA28),
-  ),
-  ShopCosmetic(
-    id = "token_chess_king",
-    title = "Chess King",
-    subtitle = "Crowned grandmaster piece",
-    cost = 200,
-    category = ShopCategory.TOKEN,
-    swatchColor = Color(0xFF1D234A),
-    accentColor = Color(0xFFFFCA28),
-  ),
-  ShopCosmetic(
-    id = "token_royal_gem",
-    title = "Royal Diamond",
-    subtitle = "Faceted crystal octagon",
-    cost = 150,
-    category = ShopCategory.TOKEN,
-    swatchColor = Color(0xFF1A2246),
-    accentColor = Color(0xFF81D4FA),
-  ),
-  ShopCosmetic(
-    id = "token_star_emblem",
-    title = "Star Medallion",
-    subtitle = "Gold-rimmed royal star crest",
-    cost = 180,
-    category = ShopCategory.TOKEN,
-    swatchColor = Color(0xFF281F0C),
-    accentColor = Color(0xFFFFCA28),
-  ),
-  ShopCosmetic(
-    id = "token_cyber_neon",
-    title = "Cyber Neon",
-    subtitle = "Dark core with glowing plasma ring",
-    cost = 220,
-    category = ShopCategory.TOKEN,
-    swatchColor = Color(0xFF0D1224),
-    accentColor = Color(0xFF00F5D4),
-  ),
-  ShopCosmetic(
-    id = "token_obsidian_gold",
-    title = "Obsidian Crest",
-    subtitle = "Black onyx inlaid with royal gold",
-    cost = 260,
-    category = ShopCategory.TOKEN,
-    swatchColor = Color(0xFF121526),
-    accentColor = Color(0xFFFFD54F),
-  ),
-)
+    swatchColor = opt.swatchColor,
+    accentColor = opt.accentColor,
+    badgeLabel = if (opt.rankRequirementLabel != null) opt.rankRequirementLabel else if (opt.cost >= 2400) "25-Win" else null,
+    questRewardHint = opt.questRewardHint,
+    rankRewardId = opt.rankRewardId,
+    rankRequirementLabel = opt.rankRequirementLabel,
+  )
+}
 
 private val BOARD_COSMETICS = BOARD_SKIN_OPTIONS.map { opt ->
   ShopCosmetic(
@@ -234,6 +173,9 @@ private val BOARD_COSMETICS = BOARD_SKIN_OPTIONS.map { opt ->
     category = ShopCategory.BOARD,
     swatchColor = opt.swatchColor,
     accentColor = opt.accentColor,
+    badgeLabel = opt.badgeLabel,
+    rankRewardId = opt.rankRewardId,
+    rankRequirementLabel = opt.rankRequirementLabel,
   )
 }
 
@@ -246,6 +188,9 @@ private val DICE_COSMETICS = DICE_SKIN_OPTIONS.map { opt ->
     category = ShopCategory.DICE,
     swatchColor = opt.swatchColor,
     accentColor = opt.accentColor,
+    badgeLabel = opt.badgeLabel,
+    rankRewardId = opt.rankRewardId,
+    rankRequirementLabel = opt.rankRequirementLabel,
   )
 }
 
@@ -265,6 +210,9 @@ fun PlayHubScreen(
   onPurchaseOrEquipShopItem: (itemId: String, cost: Int, category: ShopCategory) -> Unit,
   onClaimDailyMission: (DailyMissionType) -> Unit = {},
   onClaimDailyGrandBonus: () -> Unit = {},
+  onClaimAchievement: (AchievementSpec) -> Unit = {},
+  onClaimRankReward: (RankRewardSpec) -> Unit = {},
+  onClaimDailyLoginReward: () -> Unit = {},
   onEquipBadge: (String) -> Unit = {},
   onUpdateProfile: (name: String, avatarId: Int) -> Unit,
   onResetStats: () -> Unit,
@@ -277,10 +225,12 @@ fun PlayHubScreen(
   onOpenOnlineTournaments: () -> Unit = {},
   onOpenReplay: () -> Unit = {},
   onOpenProfileCustomization: () -> Unit = {},
+  onOpenTokenCustomization: () -> Unit = {},
 ) {
   var showSettings by remember { mutableStateOf(false) }
   var showConfirmResetStats by remember { mutableStateOf(false) }
   var showDailyMissions by remember { mutableStateOf(false) }
+  var showDailyLoginDialog by remember { mutableStateOf(false) }
   var showBoardThemes by remember { mutableStateOf(false) }
   val modalGuard = rememberModalDismissGuard()
 
@@ -288,6 +238,9 @@ fun PlayHubScreen(
     if (showBoardThemes) {
       modalGuard.markDismissed()
       showBoardThemes = false
+    } else if (showDailyLoginDialog) {
+      modalGuard.markDismissed()
+      showDailyLoginDialog = false
     } else if (showDailyMissions) {
       modalGuard.markDismissed()
       showDailyMissions = false
@@ -536,10 +489,16 @@ fun PlayHubScreen(
                   if (modalGuard.canOpen()) onOpenBluetooth()
                 },
                 onOpenBoardThemes = {
+                  if (modalGuard.canOpen()) onOpenTokenCustomization()
+                },
+                onOpenBoardThemeMenu = {
                   if (modalGuard.canOpen()) showBoardThemes = true
                 },
                 onOpenDailyMissions = {
                   if (modalGuard.canOpen()) showDailyMissions = true
+                },
+                onOpenDailyLogin = {
+                  if (modalGuard.canOpen()) showDailyLoginDialog = true
                 },
                 onOpenReplay = {
                   if (modalGuard.canOpen()) onOpenReplay()
@@ -553,11 +512,16 @@ fun PlayHubScreen(
               ShopTabContent(
                 stats = stats,
                 onPurchaseOrEquip = onPurchaseOrEquipShopItem,
+                onClaimRankReward = onClaimRankReward,
+                onOpenRankMilestones = { onSelectTab(HubTab.STATS) },
                 onOpenDailyMissions = {
                   if (modalGuard.canOpen()) showDailyMissions = true
                 },
                 onOpenBoardThemes = {
                   if (modalGuard.canOpen()) showBoardThemes = true
+                },
+                onOpenTokenCustomization = {
+                  if (modalGuard.canOpen()) onOpenTokenCustomization()
                 },
               )
             }
@@ -567,6 +531,7 @@ fun PlayHubScreen(
                 onRequestResetStats = {
                   if (modalGuard.canOpen()) showConfirmResetStats = true
                 },
+                onClaimRankReward = onClaimRankReward,
               )
             }
             HubTab.RANK -> {
@@ -645,9 +610,20 @@ fun PlayHubScreen(
       economyMessage = economyMessage,
       onClaimMission = onClaimDailyMission,
       onClaimGrandBonus = onClaimDailyGrandBonus,
+      onClaimAchievement = onClaimAchievement,
       onDismiss = {
         modalGuard.markDismissed()
         showDailyMissions = false
+      },
+    )
+    DailyLoginRewardDialog(
+      visible = showDailyLoginDialog,
+      stats = stats,
+      economyMessage = economyMessage,
+      onClaimReward = onClaimDailyLoginReward,
+      onDismiss = {
+        modalGuard.markDismissed()
+        showDailyLoginDialog = false
       },
     )
     BoardThemeSelectorDialog(
@@ -655,6 +631,11 @@ fun PlayHubScreen(
       stats = stats,
       economyMessage = economyMessage,
       onSelectOrPurchaseBoardTheme = onPurchaseOrEquipShopItem,
+      onOpenThemeStudio = {
+        modalGuard.markDismissed()
+        showBoardThemes = false
+        onOpenTokenCustomization()
+      },
       onDismiss = {
         modalGuard.markDismissed()
         showBoardThemes = false
@@ -674,7 +655,9 @@ private fun PlayModeContent(
   onOpenOnline: () -> Unit,
   onOpenBluetooth: () -> Unit,
   onOpenBoardThemes: () -> Unit,
+  onOpenBoardThemeMenu: () -> Unit,
   onOpenDailyMissions: () -> Unit,
+  onOpenDailyLogin: () -> Unit,
   onOpenReplay: () -> Unit,
   onOpenProfileCustomization: () -> Unit,
 ) {
@@ -804,7 +787,18 @@ private fun PlayModeContent(
 
     BoardThemeQuickCard(
       equippedThemeId = stats.equippedBoardTheme,
+      equippedTokenStyleId = stats.equippedTokenStyle,
       onClick = onOpenBoardThemes,
+    )
+
+    BoardThemeMenuQuickCard(
+      equippedThemeId = stats.equippedBoardTheme,
+      onClick = onOpenBoardThemeMenu,
+    )
+
+    DailyLoginBannerCard(
+      stats = stats,
+      onClick = onOpenDailyLogin,
     )
 
     LastMatchReplayCard(
@@ -939,9 +933,17 @@ private fun HubModeButton(
 private fun ShopTabContent(
   stats: LudoStats,
   onPurchaseOrEquip: (itemId: String, cost: Int, category: ShopCategory) -> Unit,
+  onClaimRankReward: (RankRewardSpec) -> Unit,
+  onOpenRankMilestones: () -> Unit,
   onOpenDailyMissions: () -> Unit,
   onOpenBoardThemes: () -> Unit,
+  onOpenTokenCustomization: () -> Unit,
 ) {
+  var selectedFilter by remember { mutableStateOf(ShopFilterChip.ALL) }
+  val rankProgressById = remember(stats.rankRewardProgressList) {
+    stats.rankRewardProgressList.associateBy { it.spec.id }
+  }
+
   Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
     Card(
       modifier = Modifier.fillMaxWidth(),
@@ -972,7 +974,7 @@ private fun ShopTabContent(
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = "Random Match: 1st +100 • 2nd +40 • 3rd +10 • +15 Open • +25 Home",
+              text = "1st +100 Coins • 25-Win Masterworks (2,500–3,500) & Rank Exclusives",
               style = MaterialTheme.typography.bodySmall,
               color = ArenaTextSecondary,
             )
@@ -1010,91 +1012,199 @@ private fun ShopTabContent(
         ) {
           Icon(imageVector = Icons.Rounded.TaskAlt, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(modifier = Modifier.width(6.dp))
-          val claimLabel = if (stats.unclaimedMissionCount > 0) {
-            "Daily Quests (${stats.unclaimedMissionCount} Ready!)"
+          val readyCount = stats.totalUnclaimedMissionAndAchievementCount
+          val claimLabel = if (readyCount > 0) {
+            "Quests & Achievements ($readyCount Ready!)"
           } else {
-            "View Daily Quests (${stats.completedMissionCount}/${DailyMissionType.entries.size})"
+            "Quests & Achievements (${stats.completedMissionCount}/${DailyMissionType.entries.size} Today)"
           }
           Text(text = claimLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        }
+        Button(
+          onClick = onOpenTokenCustomization,
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag("shop_open_studio_button"),
+          shape = RoundedCornerShape(12.dp),
+          colors = ButtonDefaults.buttonColors(
+            containerColor = GoldAccent,
+            contentColor = Color(0xFF231900),
+          ),
+        ) {
+          Icon(imageVector = Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = "Open Theme Customizer Studio",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+          )
         }
       }
     }
 
-    Text(
-      text = "Token Styles",
-      style = MaterialTheme.typography.titleMedium,
-      color = ArenaTextPrimary,
-    )
-    TOKEN_COSMETICS.forEachIndexed { index, item ->
-      val previewColor = PlayerColor.CLASSIC_COLORS[index % PlayerColor.CLASSIC_COLORS.size]
-      val owned = item.id in stats.unlockedItems
-      ShopItemCard(
-        item = item,
-        owned = owned,
-        equipped = item.id == stats.equippedTokenStyle,
-        canAfford = if (item.questRewardHint != null) {
-          owned
-        } else {
-          stats.isBackendEconomySynced && stats.coins >= item.cost
-        },
-        requiresSignIn = !owned && item.cost > 0 && !stats.isBackendEconomySynced,
-        tokenPreviewColor = previewColor,
-        onAction = {
-          if (!owned && item.questRewardHint != null) {
-            onOpenDailyMissions()
-          } else {
-            onPurchaseOrEquip(item.id, item.cost, ShopCategory.TOKEN)
-          }
-        },
-      )
+    // Category filter bar
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .horizontalScroll(rememberScrollState()),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      ShopFilterChip.entries.forEach { chip ->
+        val selected = selectedFilter == chip
+        FilterChip(
+          selected = selected,
+          onClick = { selectedFilter = chip },
+          label = {
+            Text(
+              text = chip.label,
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+            )
+          },
+          modifier = Modifier.testTag("shop_filter_${chip.name.lowercase()}"),
+          colors = FilterChipDefaults.filterChipColors(
+            containerColor = ArenaSurface,
+            labelColor = ArenaTextSecondary,
+            selectedContainerColor = GoldAccent.copy(alpha = 0.22f),
+            selectedLabelColor = GoldAccent,
+          ),
+          border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = ArenaOutline,
+            selectedBorderColor = GoldAccent,
+          ),
+        )
+      }
     }
 
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
+    val shownTokens = if (selectedFilter == ShopFilterChip.ALL || selectedFilter == ShopFilterChip.TOKENS) {
+      TOKEN_COSMETICS
+    } else if (selectedFilter == ShopFilterChip.RANK) {
+      TOKEN_COSMETICS.filter { it.rankRewardId != null }
+    } else {
+      emptyList()
+    }
+
+    val shownBoards = if (selectedFilter == ShopFilterChip.ALL || selectedFilter == ShopFilterChip.BOARDS) {
+      BOARD_COSMETICS
+    } else if (selectedFilter == ShopFilterChip.RANK) {
+      BOARD_COSMETICS.filter { it.rankRewardId != null }
+    } else {
+      emptyList()
+    }
+
+    val shownDice = if (selectedFilter == ShopFilterChip.ALL || selectedFilter == ShopFilterChip.DICE) {
+      DICE_COSMETICS
+    } else if (selectedFilter == ShopFilterChip.RANK) {
+      DICE_COSMETICS.filter { it.rankRewardId != null }
+    } else {
+      emptyList()
+    }
+
+    if (shownTokens.isNotEmpty()) {
       Text(
-        text = "Board Themes",
+        text = "Token Styles (${shownTokens.size})",
         style = MaterialTheme.typography.titleMedium,
         color = ArenaTextPrimary,
       )
-      TextButton(
-        onClick = onOpenBoardThemes,
-        modifier = Modifier.testTag("shop_open_theme_menu_button"),
-      ) {
-        Icon(imageVector = Icons.Rounded.Palette, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(16.dp))
-        Spacer(modifier = Modifier.width(4.dp))
-        Text("Theme Menu", color = GoldAccent, style = MaterialTheme.typography.labelLarge)
+      shownTokens.forEachIndexed { index, item ->
+        val previewColor = PlayerColor.CLASSIC_COLORS[index % PlayerColor.CLASSIC_COLORS.size]
+        val owned = item.id in stats.unlockedItems ||
+          (item.cost == 0 && item.questRewardHint == null && item.rankRewardId == null)
+        val rankProg = if (!owned) item.rankRewardId?.let { rankProgressById[it] } else null
+        ShopItemCard(
+          item = item,
+          owned = owned,
+          equipped = item.id == stats.equippedTokenStyle,
+          canAfford = when {
+            item.questRewardHint != null -> owned
+            rankProg != null -> rankProg.canClaim
+            else -> stats.isBackendEconomySynced && stats.coins >= item.cost
+          },
+          requiresSignIn = !owned && item.cost > 0 && !stats.isBackendEconomySynced,
+          tokenPreviewColor = previewColor,
+          rankReadyToClaim = rankProg?.canClaim == true,
+          onAction = {
+            when {
+              !owned && item.questRewardHint != null -> onOpenDailyMissions()
+              !owned && rankProg != null -> {
+                if (rankProg.canClaim) onClaimRankReward(rankProg.spec) else onOpenRankMilestones()
+              }
+              else -> onPurchaseOrEquip(item.id, item.cost, ShopCategory.TOKEN)
+            }
+          },
+        )
       }
     }
-    BOARD_COSMETICS.forEach { item ->
-      val owned = item.id in stats.unlockedItems || item.cost == 0
-      ShopItemCard(
-        item = item,
-        owned = owned,
-        equipped = item.id == stats.equippedBoardTheme,
-        canAfford = stats.isBackendEconomySynced && stats.coins >= item.cost,
-        requiresSignIn = !owned && item.cost > 0 && !stats.isBackendEconomySynced,
-        onAction = { onPurchaseOrEquip(item.id, item.cost, ShopCategory.BOARD) },
-      )
+
+    if (shownBoards.isNotEmpty()) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = "Board Themes (${shownBoards.size})",
+          style = MaterialTheme.typography.titleMedium,
+          color = ArenaTextPrimary,
+        )
+        TextButton(
+          onClick = onOpenBoardThemes,
+          modifier = Modifier.testTag("shop_open_theme_menu_button"),
+        ) {
+          Icon(imageVector = Icons.Rounded.Palette, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(16.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("Theme Menu", color = GoldAccent, style = MaterialTheme.typography.labelLarge)
+        }
+      }
+      shownBoards.forEach { item ->
+        val owned = item.id in stats.unlockedItems || (item.cost == 0 && item.rankRewardId == null)
+        val rankProg = if (!owned) item.rankRewardId?.let { rankProgressById[it] } else null
+        ShopItemCard(
+          item = item,
+          owned = owned,
+          equipped = item.id == stats.equippedBoardTheme,
+          canAfford = if (rankProg != null) rankProg.canClaim else (stats.isBackendEconomySynced && stats.coins >= item.cost),
+          requiresSignIn = !owned && item.cost > 0 && !stats.isBackendEconomySynced,
+          rankReadyToClaim = rankProg?.canClaim == true,
+          onAction = {
+            if (!owned && rankProg != null) {
+              if (rankProg.canClaim) onClaimRankReward(rankProg.spec) else onOpenRankMilestones()
+            } else {
+              onPurchaseOrEquip(item.id, item.cost, ShopCategory.BOARD)
+            }
+          },
+        )
+      }
     }
 
-    Text(
-      text = "Dice Styles",
-      style = MaterialTheme.typography.titleMedium,
-      color = ArenaTextPrimary,
-    )
-    DICE_COSMETICS.forEach { item ->
-      val owned = item.id in stats.unlockedItems || item.cost == 0
-      ShopItemCard(
-        item = item,
-        owned = owned,
-        equipped = item.id == stats.equippedDiceTheme,
-        canAfford = stats.isBackendEconomySynced && stats.coins >= item.cost,
-        requiresSignIn = !owned && item.cost > 0 && !stats.isBackendEconomySynced,
-        onAction = { onPurchaseOrEquip(item.id, item.cost, ShopCategory.DICE) },
+    if (shownDice.isNotEmpty()) {
+      Text(
+        text = "Dice Styles (${shownDice.size})",
+        style = MaterialTheme.typography.titleMedium,
+        color = ArenaTextPrimary,
       )
+      shownDice.forEach { item ->
+        val owned = item.id in stats.unlockedItems || (item.cost == 0 && item.rankRewardId == null)
+        val rankProg = if (!owned) item.rankRewardId?.let { rankProgressById[it] } else null
+        ShopItemCard(
+          item = item,
+          owned = owned,
+          equipped = item.id == stats.equippedDiceTheme,
+          canAfford = if (rankProg != null) rankProg.canClaim else (stats.isBackendEconomySynced && stats.coins >= item.cost),
+          requiresSignIn = !owned && item.cost > 0 && !stats.isBackendEconomySynced,
+          rankReadyToClaim = rankProg?.canClaim == true,
+          onAction = {
+            if (!owned && rankProg != null) {
+              if (rankProg.canClaim) onClaimRankReward(rankProg.spec) else onOpenRankMilestones()
+            } else {
+              onPurchaseOrEquip(item.id, item.cost, ShopCategory.DICE)
+            }
+          },
+        )
+      }
     }
   }
 }
@@ -1107,6 +1217,7 @@ private fun ShopItemCard(
   canAfford: Boolean,
   requiresSignIn: Boolean = false,
   tokenPreviewColor: PlayerColor = PlayerColor.RED,
+  rankReadyToClaim: Boolean = false,
   onAction: () -> Unit,
 ) {
   Card(
@@ -1169,12 +1280,33 @@ private fun ShopItemCard(
       }
 
       Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = item.title,
-          style = MaterialTheme.typography.titleSmall,
-          color = ArenaTextPrimary,
-          fontWeight = FontWeight.Bold,
-        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Text(
+            text = item.title,
+            style = MaterialTheme.typography.titleSmall,
+            color = ArenaTextPrimary,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          if (!item.badgeLabel.isNullOrBlank()) {
+            Surface(
+              shape = RoundedCornerShape(6.dp),
+              color = item.accentColor.copy(alpha = 0.16f),
+            ) {
+              Text(
+                text = item.badgeLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = item.accentColor,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+              )
+            }
+          }
+        }
         Text(
           text = item.subtitle,
           style = MaterialTheme.typography.bodySmall,
@@ -1183,7 +1315,8 @@ private fun ShopItemCard(
       }
 
       val isQuestLocked = !owned && item.questRewardHint != null
-      val enabled = equipped || owned || canAfford || isQuestLocked
+      val isRankLocked = !owned && item.rankRewardId != null
+      val enabled = equipped || owned || canAfford || isQuestLocked || isRankLocked
       Button(
         onClick = onAction,
         enabled = enabled && !equipped,
@@ -1196,12 +1329,14 @@ private fun ShopItemCard(
             equipped -> MintSuccess.copy(alpha = 0.2f)
             owned -> ArenaSurfaceElevated
             isQuestLocked -> Color(0xFF28204C)
+            isRankLocked && !rankReadyToClaim -> item.swatchColor
             else -> GoldAccent
           },
           contentColor = when {
             equipped -> MintSuccess
             owned -> ArenaTextPrimary
             isQuestLocked -> Color(0xFFD8CCFF)
+            isRankLocked && !rankReadyToClaim -> item.accentColor
             else -> Color(0xFF231900)
           },
           disabledContainerColor = if (equipped) MintSuccess.copy(alpha = 0.18f) else ArenaSurfaceElevated,
@@ -1216,6 +1351,11 @@ private fun ShopItemCard(
           }
           owned -> Text("Equip", style = MaterialTheme.typography.labelMedium)
           isQuestLocked -> Text(item.questRewardHint.orEmpty(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+          isRankLocked -> Text(
+            text = if (rankReadyToClaim) "Claim" else item.rankRequirementLabel ?: "Rank",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+          )
           requiresSignIn -> Text("Sign in", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
           else -> Text("${item.cost}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
         }
@@ -1473,6 +1613,7 @@ private fun ProfileStatBox(
 @Composable
 private fun BoardThemeQuickCard(
   equippedThemeId: String,
+  equippedTokenStyleId: String,
   onClick: () -> Unit,
 ) {
   Card(
@@ -1480,7 +1621,7 @@ private fun BoardThemeQuickCard(
       .fillMaxWidth()
       .clip(RoundedCornerShape(20.dp))
       .clickable(onClick = onClick)
-      .testTag("play_board_theme_card"),
+      .testTag("play_token_board_studio_card"),
     shape = RoundedCornerShape(20.dp),
     colors = CardDefaults.cardColors(containerColor = ArenaSurface),
     border = BorderStroke(1.dp, ArenaOutline),
@@ -1494,18 +1635,27 @@ private fun BoardThemeQuickCard(
     ) {
       Box(
         modifier = Modifier
-          .size(46.dp)
+          .size(48.dp)
           .clip(RoundedCornerShape(12.dp))
           .border(1.5.dp, GoldAccent.copy(alpha = 0.65f), RoundedCornerShape(12.dp)),
+        contentAlignment = Alignment.Center,
       ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
           drawBoardThemeMiniPreview(equippedThemeId)
+        }
+        Canvas(modifier = Modifier.size(26.dp)) {
+          drawTokenPiece(
+            center = center,
+            radius = size.minDimension * 0.44f,
+            color = PlayerColor.RED,
+            tokenStyleId = equippedTokenStyleId,
+          )
         }
       }
 
       Column(modifier = Modifier.weight(1f)) {
         Text(
-          text = "Board Theme: ${boardSkinTitle(equippedThemeId)}",
+          text = "Theme Customizer Studio",
           style = MaterialTheme.typography.titleSmall,
           color = ArenaTextPrimary,
           fontWeight = FontWeight.Bold,
@@ -1513,7 +1663,7 @@ private fun BoardThemeQuickCard(
           overflow = TextOverflow.Ellipsis,
         )
         Text(
-          text = "Switch Classic Wood, Futuristic Neon, Candy & more",
+          text = "${tokenSkinTitle(equippedTokenStyleId)} • ${boardSkinTitle(equippedThemeId)}",
           style = MaterialTheme.typography.bodySmall,
           color = ArenaTextSecondary,
           maxLines = 1,
@@ -1523,8 +1673,174 @@ private fun BoardThemeQuickCard(
 
       Icon(
         imageVector = Icons.Rounded.Palette,
-        contentDescription = "Choose board theme",
+        contentDescription = "Customize themes, dice and tokens",
         tint = GoldAccent,
+      )
+    }
+  }
+}
+
+@Composable
+private fun BoardThemeMenuQuickCard(
+  equippedThemeId: String,
+  onClick: () -> Unit,
+) {
+  Card(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(20.dp))
+      .clickable(onClick = onClick)
+      .testTag("play_board_theme_menu_button"),
+    shape = RoundedCornerShape(20.dp),
+    colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f)),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf("board_classic_wood", "board_futuristic_neon", "board_royal_marble").forEach { id ->
+          val active = equippedThemeId == id
+          Box(
+            modifier = Modifier
+              .size(28.dp)
+              .clip(RoundedCornerShape(8.dp))
+              .border(
+                width = if (active) 1.8.dp else 1.dp,
+                color = if (active) MintSuccess else ArenaOutline,
+                shape = RoundedCornerShape(8.dp),
+              ),
+          ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+              drawBoardThemeMiniPreview(id)
+            }
+          }
+        }
+      }
+
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "Board Theme Menu",
+          style = MaterialTheme.typography.titleSmall,
+          color = ArenaTextPrimary,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = "Classic Wood • Neon Futuristic • Royal Marble",
+          style = MaterialTheme.typography.bodySmall,
+          color = ArenaTextSecondary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+
+      Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = GoldAccent.copy(alpha = 0.16f),
+      ) {
+        Text(
+          text = boardSkinTitle(equippedThemeId),
+          style = MaterialTheme.typography.labelSmall,
+          color = GoldAccent,
+          fontWeight = FontWeight.Bold,
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun DailyLoginBannerCard(
+  stats: LudoStats,
+  onClick: () -> Unit,
+) {
+  val ready = stats.canClaimDailyLoginReward
+  val nextDay = stats.nextDailyLoginCycleDay
+  val dayPreview = DailyLoginCatalog.rewardForStreakDay(nextDay)
+  Card(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(20.dp))
+      .clickable(onClick = onClick)
+      .testTag("daily_login_banner_card"),
+    shape = RoundedCornerShape(20.dp),
+    colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+    border = BorderStroke(
+      width = if (ready) 1.6.dp else 1.dp,
+      color = if (ready) GoldAccent else ArenaOutline,
+    ),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 14.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+      Box(
+        modifier = Modifier
+          .size(44.dp)
+          .clip(RoundedCornerShape(12.dp))
+          .background(GoldAccent.copy(alpha = 0.16f))
+          .border(1.dp, GoldAccent.copy(alpha = 0.55f), RoundedCornerShape(12.dp)),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.CardGiftcard,
+          contentDescription = "Daily Login Rewards",
+          tint = GoldAccent,
+          modifier = Modifier.size(24.dp),
+        )
+      }
+
+      Column(modifier = Modifier.weight(1f)) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Text(
+            text = "Daily Login Rewards",
+            style = MaterialTheme.typography.titleMedium,
+            color = ArenaTextPrimary,
+            fontWeight = FontWeight.Bold,
+          )
+          Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = if (ready) GoldAccent else ArenaSurfaceElevated,
+          ) {
+            Text(
+              text = if (ready) "Claim!" else "${stats.dailyLoginStreak}d Streak",
+              style = MaterialTheme.typography.labelSmall,
+              color = if (ready) Color(0xFF231900) else ArenaTextSecondary,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+          }
+        }
+        Text(
+          text = if (stats.isBackendEconomySynced) {
+            "Day $nextDay: ${dayPreview.summaryLabel()} (${stats.totalPowerUps} Power-Ups)"
+          } else {
+            "Sign in for consecutive Coins + Re-Roll, Shield & Lucky 6"
+          },
+          style = MaterialTheme.typography.bodySmall,
+          color = ArenaTextSecondary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+
+      Icon(
+        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+        contentDescription = null,
+        tint = if (ready) GoldAccent else ArenaTextSecondary,
       )
     }
   }
@@ -1537,7 +1853,7 @@ private fun DailyMissionsBannerCard(
 ) {
   val missions = stats.dailyProgressForAll()
   val completedCount = missions.count { it.isCompleted }
-  val readyCount = missions.count { it.canClaim } + if (stats.canClaimDailyGrandBonus) 1 else 0
+  val readyCount = stats.totalUnclaimedMissionAndAchievementCount
   Card(
     modifier = Modifier
       .fillMaxWidth()
@@ -1568,7 +1884,7 @@ private fun DailyMissionsBannerCard(
       ) {
         Icon(
           imageVector = Icons.Rounded.TaskAlt,
-          contentDescription = "Daily Quests",
+          contentDescription = "Daily Quests and Achievements",
           tint = GoldAccent,
           modifier = Modifier.size(24.dp),
         )
@@ -1580,7 +1896,7 @@ private fun DailyMissionsBannerCard(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           Text(
-            text = "Daily Quests",
+            text = "Quests & Achievements",
             style = MaterialTheme.typography.titleMedium,
             color = ArenaTextPrimary,
             fontWeight = FontWeight.Bold,
@@ -1599,7 +1915,7 @@ private fun DailyMissionsBannerCard(
           }
         }
         Text(
-          text = "Earn custom Token Skins, Profile Badges & Coins",
+          text = "Complete Daily Quests & Milestones for Coins, Skins & Badges",
           style = MaterialTheme.typography.bodySmall,
           color = ArenaTextSecondary,
           maxLines = 1,

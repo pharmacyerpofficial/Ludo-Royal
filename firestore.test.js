@@ -24,6 +24,14 @@ function todayDayKey() {
   return `${y}-${m}-${d}`;
 }
 
+function yesterdayDayKey() {
+  const yest = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const y = yest.getUTCFullYear();
+  const m = String(yest.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(yest.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 function validEntry(uid, overrides = {}) {
   const now = new Date(Date.now() - 2000);
   return {
@@ -56,7 +64,7 @@ function validRoom(roomCode, hostUid, overrides = {}) {
     maxPlayers: 4,
     hostColor: "RED",
     memberUids: [hostUid],
-    members: [{ uid: hostUid, name: "Alice", avatarId: 0, color: "RED" }],
+    members: [{ uid: hostUid, name: "Alice", avatarId: 0, color: "RED", tokenStyle: "token_chess_pawn" }],
     rules: {
       needSixToLeaveHome: true,
       needOneOrSixToLeaveHome: false,
@@ -129,6 +137,11 @@ function validUserProfile(uid, overrides = {}) {
     unlockedItems: [],
     unlockedBadges: [],
     dailyQuestStreak: 0,
+    dailyLoginStreak: 0,
+    lastLoginRewardDayKey: "",
+    powerUpRerolls: 0,
+    powerUpShields: 0,
+    powerUpLuckySixes: 0,
     lastLedgerTxId: "",
     createdAt: now,
     updatedAt: now,
@@ -298,8 +311,8 @@ test("OnlineRoom: create, public list, join, host config, start, event sync, and
     bobDb.collection("online_rooms").doc(roomCode).update({
       memberUids: [ALICE_UID, BOB_UID],
       members: [
-        { uid: ALICE_UID, name: "Alice", avatarId: 0, color: "RED" },
-        { uid: BOB_UID, name: "Bob", avatarId: 2, color: "GREEN" },
+        { uid: ALICE_UID, name: "Alice", avatarId: 0, color: "RED", tokenStyle: "token_chess_pawn" },
+        { uid: BOB_UID, name: "Bob", avatarId: 2, color: "GREEN", tokenStyle: "token_classic" },
       ],
       updatedAt: new Date(Date.now() - 1000),
     })
@@ -310,8 +323,8 @@ test("OnlineRoom: create, public list, join, host config, start, event sync, and
       status: "playing",
       publicListing: false,
       members: [
-        { uid: ALICE_UID, name: "Alice", avatarId: 0, color: "RED" },
-        { uid: BOB_UID, name: "Bob", avatarId: 2, color: "GREEN" },
+        { uid: ALICE_UID, name: "Alice", avatarId: 0, color: "RED", tokenStyle: "token_chess_pawn" },
+        { uid: BOB_UID, name: "Bob", avatarId: 2, color: "GREEN", tokenStyle: "token_classic" },
       ],
       seq: 0,
       updatedAt: new Date(Date.now() - 1000),
@@ -376,6 +389,42 @@ test("OnlineRoom: create, public list, join, host config, start, event sync, and
       updatedAt: new Date(Date.now() - 200),
     })
   );
+
+  // Spoofed room declaring non-member as winner must fail
+  const spoofRoom = "SPOOF9";
+  await assertSucceeds(aliceDb.collection("online_rooms").doc(spoofRoom).set(validRoom(spoofRoom, ALICE_UID)));
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(spoofRoom).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      members: [
+        { uid: ALICE_UID, name: "Alice", avatarId: 0, color: "RED" },
+        { uid: BOB_UID, name: "Bob", avatarId: 2, color: "GREEN" },
+      ],
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(spoofRoom).update({
+      status: "playing",
+      publicListing: false,
+      members: [
+        { uid: ALICE_UID, name: "Alice", avatarId: 0, color: "RED" },
+        { uid: BOB_UID, name: "Bob", avatarId: 2, color: "GREEN" },
+      ],
+      seq: 0,
+      updatedAt: new Date(Date.now() - 900),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("online_rooms").doc(spoofRoom).update({
+      status: "finished",
+      publicListing: false,
+      winnerUids: [CHARLIE_UID],
+      standingsUids: [CHARLIE_UID, ALICE_UID],
+      dayKey: todayDayKey(),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
 });
 
 test("Users profile & game data: sign-up starter state, non-economy updates, zero-trust coin lock & no delete", async () => {
@@ -410,6 +459,7 @@ test("Users profile & game data: sign-up starter state, non-economy updates, zer
       gamesPlayed: 2,
       gamesWon: 1,
       equippedDiceTheme: "dice_slate",
+      equippedBoardTheme: "board_royal_marble",
       updatedAt: new Date(Date.now() - 1000),
     })
   );
@@ -441,51 +491,72 @@ test("Users profile & game data: sign-up starter state, non-economy updates, zer
   );
 });
 
-test("Backend Coin Shop: atomic SHOP_PURCHASE succeeds, blocks tampered price, duplicate buy, & quest-only items", async () => {
+test("Backend Coin Shop: atomic SHOP_PURCHASE succeeds, blocks tampered price, duplicate buy, quest-only & rank-only items", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUserProfile(ALICE_UID)));
 
-  // Purchase dice_ruby (cost 140: 250 -> 110)
+  // Seed enough coins for shop verification (1500 coins)
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).update({ coins: 1500 });
+  });
+
+  // Purchase dice_bamboo_carved (cost 420: 1500 -> 1080)
+  const txBamboo = "shop_dice_bamboo_1";
+  const bBamboo = aliceDb.batch();
+  bBamboo.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(txBamboo),
+    validLedgerDoc(ALICE_UID, txBamboo, "SHOP_PURCHASE", -420, 1500, { unlockedItem: "dice_bamboo_carved" })
+  );
+  bBamboo.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 1080,
+    unlockedItems: ["dice_bamboo_carved"],
+    equippedDiceTheme: "dice_bamboo_carved",
+    lastLedgerTxId: txBamboo,
+    updatedAt: new Date(Date.now() - 550),
+  });
+  await assertSucceeds(bBamboo.commit());
+
+  // Purchase dice_ruby (cost 780: 1080 -> 300)
   const txId = "shop_dice_ruby_1";
   const batch1 = aliceDb.batch();
   batch1.set(
     aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(txId),
-    validLedgerDoc(ALICE_UID, txId, "SHOP_PURCHASE", -140, 250, { unlockedItem: "dice_ruby" })
+    validLedgerDoc(ALICE_UID, txId, "SHOP_PURCHASE", -780, 1080, { unlockedItem: "dice_ruby" })
   );
   batch1.update(aliceDb.collection("users").doc(ALICE_UID), {
-    coins: 110,
-    unlockedItems: ["dice_ruby"],
+    coins: 300,
+    unlockedItems: ["dice_bamboo_carved", "dice_ruby"],
     equippedDiceTheme: "dice_ruby",
     lastLedgerTxId: txId,
     updatedAt: new Date(Date.now() - 500),
   });
   await assertSucceeds(batch1.commit());
 
-  // Attempt spoofed price (dice_gold costs 150, try -10) -> must fail
+  // Attempt spoofed price (dice_gold costs 2900, try -10) -> must fail
   const badPriceTx = "shop_dice_gold_bad";
   const batchBadPrice = aliceDb.batch();
   batchBadPrice.set(
     aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(badPriceTx),
-    validLedgerDoc(ALICE_UID, badPriceTx, "SHOP_PURCHASE", -10, 110, { unlockedItem: "dice_gold" })
+    validLedgerDoc(ALICE_UID, badPriceTx, "SHOP_PURCHASE", -10, 300, { unlockedItem: "dice_gold" })
   );
   batchBadPrice.update(aliceDb.collection("users").doc(ALICE_UID), {
-    coins: 100,
-    unlockedItems: ["dice_ruby", "dice_gold"],
+    coins: 290,
+    unlockedItems: ["dice_bamboo_carved", "dice_ruby", "dice_gold"],
     lastLedgerTxId: badPriceTx,
     updatedAt: new Date(Date.now() - 400),
   });
   await assertFails(batchBadPrice.commit());
 
-  // Attempt buying dice_gold (150) with only 110 coins -> must fail
+  // Attempt buying dice_gold (2900) with only 300 coins -> must fail
   const brokeTx = "shop_dice_gold_broke";
   const batchBroke = aliceDb.batch();
   batchBroke.set(
     aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(brokeTx),
-    validLedgerDoc(ALICE_UID, brokeTx, "SHOP_PURCHASE", -150, 110, { unlockedItem: "dice_gold" })
+    validLedgerDoc(ALICE_UID, brokeTx, "SHOP_PURCHASE", -2900, 300, { unlockedItem: "dice_gold" })
   );
   batchBroke.update(aliceDb.collection("users").doc(ALICE_UID), {
-    coins: -40,
-    unlockedItems: ["dice_ruby", "dice_gold"],
+    coins: -2600,
+    unlockedItems: ["dice_bamboo_carved", "dice_ruby", "dice_gold"],
     lastLedgerTxId: brokeTx,
     updatedAt: new Date(Date.now() - 400),
   });
@@ -496,15 +567,30 @@ test("Backend Coin Shop: atomic SHOP_PURCHASE succeeds, blocks tampered price, d
   const batchQuestOnly = aliceDb.batch();
   batchQuestOnly.set(
     aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(questOnlyTx),
-    validLedgerDoc(ALICE_UID, questOnlyTx, "SHOP_PURCHASE", -50, 110, { unlockedItem: "token_celestial_lotus" })
+    validLedgerDoc(ALICE_UID, questOnlyTx, "SHOP_PURCHASE", -50, 300, { unlockedItem: "token_celestial_lotus" })
   );
   batchQuestOnly.update(aliceDb.collection("users").doc(ALICE_UID), {
-    coins: 60,
-    unlockedItems: ["dice_ruby", "token_celestial_lotus"],
+    coins: 250,
+    unlockedItems: ["dice_bamboo_carved", "dice_ruby", "token_celestial_lotus"],
     lastLedgerTxId: questOnlyTx,
     updatedAt: new Date(Date.now() - 400),
   });
   await assertFails(batchQuestOnly.commit());
+
+  // Attempt buying rank-exclusive skin dice_plasma_volt via SHOP_PURCHASE -> must fail
+  const rankOnlyTx = "shop_dice_plasma_volt_1";
+  const batchRankOnly = aliceDb.batch();
+  batchRankOnly.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(rankOnlyTx),
+    validLedgerDoc(ALICE_UID, rankOnlyTx, "SHOP_PURCHASE", -100, 300, { unlockedItem: "dice_plasma_volt" })
+  );
+  batchRankOnly.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 200,
+    unlockedItems: ["dice_bamboo_carved", "dice_ruby", "dice_plasma_volt"],
+    lastLedgerTxId: rankOnlyTx,
+    updatedAt: new Date(Date.now() - 350),
+  });
+  await assertFails(batchRankOnly.commit());
 });
 
 test("Random Match Coin Payouts vs Friends Exclusion (100/40/10 + First Opening +15 + First Home +25)", async () => {
@@ -1002,4 +1088,594 @@ test("Private room: hidden from public list query, direct code lookup allowed wh
       updatedAt: new Date(Date.now() - 500),
     })
   );
+});
+
+test("Daily Login Rewards: UTC streak progression, Day 7 Jackpot, duplicate/backdate rejection, & Power-Up -1 consume", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+
+  const today = todayDayKey();
+  const yesterday = yesterdayDayKey();
+
+  // 1. Fresh user claims Day 1 (+25 Coins, +1 Re-Roll)
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUserProfile(ALICE_UID)));
+
+  // Reject non-zero initial power-ups / login streak on profile create
+  await assertFails(
+    davidCreateTest(testEnv.authenticatedContext(DAVID_UID).firestore())
+  );
+
+  // Reject future / forged dayKey login_2099-01-01
+  const futureBatch = aliceDb.batch();
+  futureBatch.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("login_2099-01-01"),
+    validLedgerDoc(ALICE_UID, "login_2099-01-01", "DAILY_LOGIN_REWARD", 200, 250, {
+      questId: "login_day_7",
+      dayKey: "2099-01-01",
+    })
+  );
+  futureBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 450,
+    dailyLoginStreak: 7,
+    lastLoginRewardDayKey: "2099-01-01",
+    powerUpRerolls: 2,
+    powerUpShields: 2,
+    powerUpLuckySixes: 2,
+    lastLedgerTxId: "login_2099-01-01",
+    updatedAt: new Date(Date.now() - 500),
+  });
+  await assertFails(futureBatch.commit());
+
+  // Valid Day 1 claim
+  const day1Tx = `login_${today}`;
+  const day1Batch = aliceDb.batch();
+  day1Batch.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(day1Tx),
+    validLedgerDoc(ALICE_UID, day1Tx, "DAILY_LOGIN_REWARD", 25, 250, {
+      questId: "login_day_1",
+      dayKey: today,
+    })
+  );
+  day1Batch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 275,
+    dailyLoginStreak: 1,
+    lastLoginRewardDayKey: today,
+    powerUpRerolls: 1,
+    powerUpShields: 0,
+    powerUpLuckySixes: 0,
+    lastLedgerTxId: day1Tx,
+    updatedAt: new Date(Date.now() - 400),
+  });
+  await assertSucceeds(day1Batch.commit());
+
+  // Duplicate same-day claim MUST fail
+  const dupDay1 = aliceDb.batch();
+  dupDay1.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(day1Tx),
+    validLedgerDoc(ALICE_UID, day1Tx, "DAILY_LOGIN_REWARD", 25, 275, {
+      questId: "login_day_1",
+      dayKey: today,
+    })
+  );
+  dupDay1.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 300,
+    dailyLoginStreak: 2,
+    lastLoginRewardDayKey: today,
+    powerUpRerolls: 2,
+    powerUpShields: 0,
+    powerUpLuckySixes: 0,
+    lastLedgerTxId: day1Tx,
+    updatedAt: new Date(Date.now() - 350),
+  });
+  await assertFails(dupDay1.commit());
+
+  // Direct client increment of power-ups or consuming empty Shield MUST fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      powerUpShields: 5,
+      updatedAt: new Date(Date.now() - 320),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      powerUpShields: -1,
+      updatedAt: new Date(Date.now() - 320),
+    })
+  );
+
+  // Consuming 1 Re-Roll (1 -> 0) succeeds, then consuming again (0 -> -1) fails
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      powerUpRerolls: 0,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      powerUpRerolls: -1,
+      updatedAt: new Date(Date.now() - 280),
+    })
+  );
+
+  // 2. Seed Bob on Day 6 claimed yesterday -> Today unlocks Day 7 Royal Jackpot (+200 Coins, +2 Re-Roll, +2 Shield, +2 Lucky 6)
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(BOB_UID).set(
+      validUserProfile(BOB_UID, {
+        coins: 400,
+        dailyLoginStreak: 6,
+        lastLoginRewardDayKey: yesterday,
+        powerUpRerolls: 1,
+        powerUpShields: 2,
+        powerUpLuckySixes: 0,
+      })
+    );
+  });
+
+  // Inflated coin/power-up jackpot claim MUST fail
+  const badJackpot = bobDb.batch();
+  badJackpot.set(
+    bobDb.collection("users").doc(BOB_UID).collection("coin_ledger").doc(day1Tx),
+    validLedgerDoc(BOB_UID, day1Tx, "DAILY_LOGIN_REWARD", 500, 400, {
+      questId: "login_day_7",
+      dayKey: today,
+    })
+  );
+  badJackpot.update(bobDb.collection("users").doc(BOB_UID), {
+    coins: 900,
+    dailyLoginStreak: 7,
+    lastLoginRewardDayKey: today,
+    powerUpRerolls: 3,
+    powerUpShields: 4,
+    powerUpLuckySixes: 2,
+    lastLedgerTxId: day1Tx,
+    updatedAt: new Date(Date.now() - 250),
+  });
+  await assertFails(badJackpot.commit());
+
+  // Legitimate Day 7 claim succeeds (400 -> 600 Coins, 1->3 Re-Rolls, 2->4 Shields, 0->2 Lucky 6)
+  const day7Batch = bobDb.batch();
+  day7Batch.set(
+    bobDb.collection("users").doc(BOB_UID).collection("coin_ledger").doc(day1Tx),
+    validLedgerDoc(BOB_UID, day1Tx, "DAILY_LOGIN_REWARD", 200, 400, {
+      questId: "login_day_7",
+      dayKey: today,
+    })
+  );
+  day7Batch.update(bobDb.collection("users").doc(BOB_UID), {
+    coins: 600,
+    dailyLoginStreak: 7,
+    lastLoginRewardDayKey: today,
+    powerUpRerolls: 3,
+    powerUpShields: 4,
+    powerUpLuckySixes: 2,
+    lastLedgerTxId: day1Tx,
+    updatedAt: new Date(Date.now() - 200),
+  });
+  await assertSucceeds(day7Batch.commit());
+
+  // 3. Seed Charlie with a stale streak (2025-01-01): attempting to continue streak fails; reset to Day 1 succeeds
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(CHARLIE_UID).set(
+      validUserProfile(CHARLIE_UID, {
+        coins: 300,
+        dailyLoginStreak: 5,
+        lastLoginRewardDayKey: "2025-01-01",
+      })
+    );
+  });
+  const forgedContinue = charlieDb.batch();
+  forgedContinue.set(
+    charlieDb.collection("users").doc(CHARLIE_UID).collection("coin_ledger").doc(day1Tx),
+    validLedgerDoc(CHARLIE_UID, day1Tx, "DAILY_LOGIN_REWARD", 125, 300, {
+      questId: "login_day_6",
+      dayKey: today,
+    })
+  );
+  forgedContinue.update(charlieDb.collection("users").doc(CHARLIE_UID), {
+    coins: 425,
+    dailyLoginStreak: 6,
+    lastLoginRewardDayKey: today,
+    powerUpRerolls: 2,
+    powerUpShields: 0,
+    powerUpLuckySixes: 1,
+    lastLedgerTxId: day1Tx,
+    updatedAt: new Date(Date.now() - 180),
+  });
+  await assertFails(forgedContinue.commit());
+
+  const validResetBatch = charlieDb.batch();
+  validResetBatch.set(
+    charlieDb.collection("users").doc(CHARLIE_UID).collection("coin_ledger").doc(day1Tx),
+    validLedgerDoc(CHARLIE_UID, day1Tx, "DAILY_LOGIN_REWARD", 25, 300, {
+      questId: "login_day_1",
+      dayKey: today,
+    })
+  );
+  validResetBatch.update(charlieDb.collection("users").doc(CHARLIE_UID), {
+    coins: 325,
+    dailyLoginStreak: 1,
+    lastLoginRewardDayKey: today,
+    powerUpRerolls: 1,
+    powerUpShields: 0,
+    powerUpLuckySixes: 0,
+    lastLedgerTxId: day1Tx,
+    updatedAt: new Date(Date.now() - 150),
+  });
+  await assertSucceeds(validResetBatch.commit());
+});
+
+async function davidCreateTest(davidDb) {
+  return davidDb.collection("users").doc(DAVID_UID).set(
+    validUserProfile(DAVID_UID, { powerUpLuckySixes: 99 })
+  );
+}
+
+test("Customization Studio Shop: tiered 650-3500 prices (board_crimson, board_cyber_magenta, token_royal_crown, token_obsidian_gold) enforce server prices", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).set(
+      validUserProfile(ALICE_UID, { coins: 9000 })
+    );
+  });
+
+  // Buy & equip board_crimson (650: 9000 -> 8350)
+  const b1 = aliceDb.batch();
+  b1.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("shop_board_crimson_1"),
+    validLedgerDoc(ALICE_UID, "shop_board_crimson_1", "SHOP_PURCHASE", -650, 9000, { unlockedItem: "board_crimson" })
+  );
+  b1.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 8350,
+    unlockedItems: ["board_crimson"],
+    equippedBoardTheme: "board_crimson",
+    lastLedgerTxId: "shop_board_crimson_1",
+    updatedAt: new Date(Date.now() - 400),
+  });
+  await assertSucceeds(b1.commit());
+
+  // Buy & equip board_cyber_magenta (1350: 8350 -> 7000)
+  const bCyber = aliceDb.batch();
+  bCyber.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("shop_board_cyber_1"),
+    validLedgerDoc(ALICE_UID, "shop_board_cyber_1", "SHOP_PURCHASE", -1350, 8350, { unlockedItem: "board_cyber_magenta" })
+  );
+  bCyber.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 7000,
+    unlockedItems: ["board_crimson", "board_cyber_magenta"],
+    equippedBoardTheme: "board_cyber_magenta",
+    lastLedgerTxId: "shop_board_cyber_1",
+    updatedAt: new Date(Date.now() - 350),
+  });
+  await assertSucceeds(bCyber.commit());
+
+  // Buy & equip token_royal_crown (2500: 7000 -> 4500)
+  const b2 = aliceDb.batch();
+  b2.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("shop_token_royal_crown_1"),
+    validLedgerDoc(ALICE_UID, "shop_token_royal_crown_1", "SHOP_PURCHASE", -2500, 7000, { unlockedItem: "token_royal_crown" })
+  );
+  b2.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 4500,
+    unlockedItems: ["board_crimson", "board_cyber_magenta", "token_royal_crown"],
+    equippedTokenStyle: "token_royal_crown",
+    lastLedgerTxId: "shop_token_royal_crown_1",
+    updatedAt: new Date(Date.now() - 300),
+  });
+  await assertSucceeds(b2.commit());
+
+  // Buy & equip 35-win masterwork token_obsidian_gold (3500: 4500 -> 1000)
+  const bObsidian = aliceDb.batch();
+  bObsidian.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("shop_token_obsidian_gold_1"),
+    validLedgerDoc(ALICE_UID, "shop_token_obsidian_gold_1", "SHOP_PURCHASE", -3500, 4500, { unlockedItem: "token_obsidian_gold" })
+  );
+  bObsidian.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 1000,
+    unlockedItems: ["board_crimson", "board_cyber_magenta", "token_royal_crown", "token_obsidian_gold"],
+    equippedTokenStyle: "token_obsidian_gold",
+    lastLedgerTxId: "shop_token_obsidian_gold_1",
+    updatedAt: new Date(Date.now() - 200),
+  });
+  await assertSucceeds(bObsidian.commit());
+
+  // Tampered discount on board_ocean (950 required, try -50) fails
+  const bBad = aliceDb.batch();
+  bBad.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("shop_board_ocean_bad"),
+    validLedgerDoc(ALICE_UID, "shop_board_ocean_bad", "SHOP_PURCHASE", -50, 1000, { unlockedItem: "board_ocean" })
+  );
+  bBad.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 950,
+    unlockedItems: ["board_crimson", "board_cyber_magenta", "token_royal_crown", "token_obsidian_gold", "board_ocean"],
+    equippedBoardTheme: "board_ocean",
+    lastLedgerTxId: "shop_board_ocean_bad",
+    updatedAt: new Date(Date.now() - 100),
+  });
+  await assertFails(bBad.commit());
+
+  // Legacy pre-update user doc without dailyLoginStreak / powerUp* fields still syncs & claims Day 1 cleanly
+  const davidDb = testEnv.authenticatedContext(DAVID_UID).firestore();
+  const legacyProfile = validUserProfile(DAVID_UID, { coins: 250 });
+  delete legacyProfile.dailyLoginStreak;
+  delete legacyProfile.lastLoginRewardDayKey;
+  delete legacyProfile.powerUpRerolls;
+  delete legacyProfile.powerUpShields;
+  delete legacyProfile.powerUpLuckySixes;
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(DAVID_UID).set(legacyProfile);
+  });
+  await assertSucceeds(
+    davidDb.collection("users").doc(DAVID_UID).update({
+      displayName: "Legacy King",
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  const today = todayDayKey();
+  const legacyClaim = davidDb.batch();
+  legacyClaim.set(
+    davidDb.collection("users").doc(DAVID_UID).collection("coin_ledger").doc(`login_${today}`),
+    validLedgerDoc(DAVID_UID, `login_${today}`, "DAILY_LOGIN_REWARD", 25, 250, {
+      questId: "login_day_1",
+      dayKey: today,
+    })
+  );
+  legacyClaim.update(davidDb.collection("users").doc(DAVID_UID), {
+    coins: 275,
+    dailyLoginStreak: 1,
+    lastLoginRewardDayKey: today,
+    powerUpRerolls: 1,
+    powerUpShields: 0,
+    powerUpLuckySixes: 0,
+    lastLedgerTxId: `login_${today}`,
+    updatedAt: new Date(Date.now() - 50),
+  });
+  await assertSucceeds(legacyClaim.commit());
+});
+
+test("Career Achievements: ACHIEVEMENT_CLAIM verifies leaderboard/quest-streak/cosmetic targets and blocks tampering", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUserProfile(ALICE_UID)));
+
+  // Before any leaderboard record exists, claiming ach_first_victor must fail
+  const noStatsBatch = aliceDb.batch();
+  noStatsBatch.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("ach_ach_first_victor"),
+    validLedgerDoc(ALICE_UID, "ach_ach_first_victor", "ACHIEVEMENT_CLAIM", 75, 250, {
+      questId: "ach_first_victor",
+      unlockedBadge: "badge_first_victor",
+    })
+  );
+  noStatsBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 325,
+    unlockedBadges: ["badge_first_victor"],
+    lastLedgerTxId: "ach_ach_first_victor",
+    updatedAt: new Date(Date.now() - 300),
+  });
+  await assertFails(noStatsBatch.commit());
+
+  // Seed valid leaderboard stats: 2 wins, 5 games, 8 captures, 320 trophies (bound: 5*22 + 2*55 + 8*4 = 252? Wait: bump to 4 wins, 5 games, 10 captures -> max 370 trophies)
+  await assertSucceeds(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).set(
+      validEntry(ALICE_UID, {
+        trophies: 320,
+        leagueTitle: "Silver I",
+        leagueFamily: "SILVER",
+        wins: 4,
+        gamesPlayed: 5,
+        totalCaptures: 10,
+        bestStreak: 2,
+      })
+    )
+  );
+
+  // Claim ach_first_victor succeeds (+75 coins + badge_first_victor)
+  const claimFirst = aliceDb.batch();
+  claimFirst.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("ach_ach_first_victor"),
+    validLedgerDoc(ALICE_UID, "ach_ach_first_victor", "ACHIEVEMENT_CLAIM", 75, 250, {
+      questId: "ach_first_victor",
+      unlockedBadge: "badge_first_victor",
+    })
+  );
+  claimFirst.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 325,
+    unlockedBadges: ["badge_first_victor"],
+    lastLedgerTxId: "ach_ach_first_victor",
+    updatedAt: new Date(Date.now() - 250),
+  });
+  await assertSucceeds(claimFirst.commit());
+
+  // Duplicate ach_first_victor claim must fail
+  const dupFirst = aliceDb.batch();
+  dupFirst.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("ach_ach_first_victor"),
+    validLedgerDoc(ALICE_UID, "ach_ach_first_victor", "ACHIEVEMENT_CLAIM", 75, 325, {
+      questId: "ach_first_victor",
+    })
+  );
+  dupFirst.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 400,
+    lastLedgerTxId: "ach_ach_first_victor",
+    updatedAt: new Date(Date.now() - 200),
+  });
+  await assertFails(dupFirst.commit());
+
+  // Claiming ach_win_10 with only 4 wins must fail
+  const tooEarlyWin10 = aliceDb.batch();
+  tooEarlyWin10.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("ach_ach_win_10"),
+    validLedgerDoc(ALICE_UID, "ach_ach_win_10", "ACHIEVEMENT_CLAIM", 220, 325, {
+      questId: "ach_win_10",
+      unlockedBadge: "badge_decathlon_star",
+    })
+  );
+  tooEarlyWin10.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 545,
+    unlockedBadges: ["badge_first_victor", "badge_decathlon_star"],
+    lastLedgerTxId: "ach_ach_win_10",
+    updatedAt: new Date(Date.now() - 180),
+  });
+  await assertFails(tooEarlyWin10.commit());
+
+  // ach_quest_streak_3 requires dailyQuestStreak >= 3; seed streak=3 & 6 unlocked items
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).update({
+      dailyQuestStreak: 3,
+      unlockedItems: [
+        "board_emerald",
+        "board_crimson",
+        "dice_bamboo_carved",
+        "dice_ruby",
+        "token_chess_knight",
+        "token_royal_gem",
+      ],
+    });
+  });
+
+  // Claim ach_quest_streak_3 (+180 coins + badge_quest_devotee)
+  const claimStreak3 = aliceDb.batch();
+  claimStreak3.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("ach_ach_quest_streak_3"),
+    validLedgerDoc(ALICE_UID, "ach_ach_quest_streak_3", "ACHIEVEMENT_CLAIM", 180, 325, {
+      questId: "ach_quest_streak_3",
+      unlockedBadge: "badge_quest_devotee",
+    })
+  );
+  claimStreak3.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 505,
+    unlockedBadges: ["badge_first_victor", "badge_quest_devotee"],
+    lastLedgerTxId: "ach_ach_quest_streak_3",
+    updatedAt: new Date(Date.now() - 150),
+  });
+  await assertSucceeds(claimStreak3.commit());
+
+  // Claim ach_collector_6 (+300 coins + badge_royal_collector) succeeds with 6 owned items
+  const claimCollector = aliceDb.batch();
+  claimCollector.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("ach_ach_collector_6"),
+    validLedgerDoc(ALICE_UID, "ach_ach_collector_6", "ACHIEVEMENT_CLAIM", 300, 505, {
+      questId: "ach_collector_6",
+      unlockedBadge: "badge_royal_collector",
+    })
+  );
+  claimCollector.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 805,
+    unlockedBadges: ["badge_first_victor", "badge_quest_devotee", "badge_royal_collector"],
+    lastLedgerTxId: "ach_ach_collector_6",
+    updatedAt: new Date(Date.now() - 100),
+  });
+  await assertSucceeds(claimCollector.commit());
+});
+
+test("League Rank Rewards: RANK_REWARD_CLAIM verifies trophies/games, grants exclusive skin + coins + badge", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUserProfile(ALICE_UID)));
+
+  // Before reaching 300 trophies / 3 games, rank_silver_1 claim fails
+  await assertSucceeds(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).set(
+      validEntry(ALICE_UID, {
+        trophies: 120,
+        leagueTitle: "Bronze I",
+        leagueFamily: "BRONZE",
+        wins: 2,
+        gamesPlayed: 4,
+        totalCaptures: 8,
+        bestStreak: 2,
+      })
+    )
+  );
+  const earlySilver = aliceDb.batch();
+  earlySilver.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("rank_rank_silver_1"),
+    validLedgerDoc(ALICE_UID, "rank_rank_silver_1", "RANK_REWARD_CLAIM", 100, 250, {
+      questId: "rank_silver_1",
+      unlockedItem: "token_platinum_crest",
+      unlockedBadge: "badge_silver_vanguard",
+    })
+  );
+  earlySilver.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 350,
+    unlockedItems: ["token_platinum_crest"],
+    unlockedBadges: ["badge_silver_vanguard"],
+    lastLedgerTxId: "rank_rank_silver_1",
+    updatedAt: new Date(Date.now() - 300),
+  });
+  await assertFails(earlySilver.commit());
+
+  // Advance to Silver I (320 trophies, 5 games, 4 wins, 10 captures -> max allowed 370 trophies)
+  await assertSucceeds(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).update({
+      trophies: 320,
+      leagueTitle: "Silver I",
+      leagueFamily: "SILVER",
+      wins: 4,
+      gamesPlayed: 5,
+      totalCaptures: 10,
+      updatedAt: new Date(Date.now() - 250),
+    })
+  );
+
+  // Claim rank_silver_1 succeeds (+100 coins, token_platinum_crest, badge_silver_vanguard)
+  const claimSilver = aliceDb.batch();
+  claimSilver.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("rank_rank_silver_1"),
+    validLedgerDoc(ALICE_UID, "rank_rank_silver_1", "RANK_REWARD_CLAIM", 100, 250, {
+      questId: "rank_silver_1",
+      unlockedItem: "token_platinum_crest",
+      unlockedBadge: "badge_silver_vanguard",
+    })
+  );
+  claimSilver.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 350,
+    unlockedItems: ["token_platinum_crest"],
+    unlockedBadges: ["badge_silver_vanguard"],
+    lastLedgerTxId: "rank_rank_silver_1",
+    updatedAt: new Date(Date.now() - 200),
+  });
+  await assertSucceeds(claimSilver.commit());
+
+  // Player can now equip the rank-unlocked token_platinum_crest and badge_silver_vanguard
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      equippedTokenStyle: "token_platinum_crest",
+      equippedBadgeId: "badge_silver_vanguard",
+      updatedAt: new Date(Date.now() - 150),
+    })
+  );
+
+  // Duplicate rank_silver_1 claim fails
+  const dupSilver = aliceDb.batch();
+  dupSilver.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("rank_rank_silver_1"),
+    validLedgerDoc(ALICE_UID, "rank_rank_silver_1", "RANK_REWARD_CLAIM", 100, 350, {
+      questId: "rank_silver_1",
+    })
+  );
+  dupSilver.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 450,
+    lastLedgerTxId: "rank_rank_silver_1",
+    updatedAt: new Date(Date.now() - 100),
+  });
+  await assertFails(dupSilver.commit());
+
+  // Claiming Gold I (650 trophies required) at 320 trophies fails
+  const earlyGold = aliceDb.batch();
+  earlyGold.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("rank_rank_gold_1"),
+    validLedgerDoc(ALICE_UID, "rank_rank_gold_1", "RANK_REWARD_CLAIM", 180, 350, {
+      questId: "rank_gold_1",
+      unlockedItem: "board_imperial_jade",
+      unlockedBadge: "badge_gold_challenger",
+    })
+  );
+  earlyGold.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 530,
+    unlockedItems: ["token_platinum_crest", "board_imperial_jade"],
+    unlockedBadges: ["badge_silver_vanguard", "badge_gold_challenger"],
+    lastLedgerTxId: "rank_rank_gold_1",
+    updatedAt: new Date(Date.now() - 50),
+  });
+  await assertFails(earlyGold.commit());
 });

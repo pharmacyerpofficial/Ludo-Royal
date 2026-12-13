@@ -42,6 +42,11 @@ data class UserProfile(
   val unlockedItems: List<String> = emptyList(),
   val unlockedBadges: List<String> = emptyList(),
   val dailyQuestStreak: Int = 0,
+  val dailyLoginStreak: Int = 0,
+  val lastLoginRewardDayKey: String = "",
+  val powerUpRerolls: Int = 0,
+  val powerUpShields: Int = 0,
+  val powerUpLuckySixes: Int = 0,
   val lastLedgerTxId: String = "",
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -160,6 +165,11 @@ class UserProfileRepository(
             "unlockedItems" to emptyList<String>(),
             "unlockedBadges" to emptyList<String>(),
             "dailyQuestStreak" to 0,
+            "dailyLoginStreak" to 0,
+            "lastLoginRewardDayKey" to "",
+            "powerUpRerolls" to 0,
+            "powerUpShields" to 0,
+            "powerUpLuckySixes" to 0,
             "lastLedgerTxId" to "",
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
@@ -182,6 +192,11 @@ class UserProfileRepository(
             unlockedItems = emptyList(),
             unlockedBadges = emptyList(),
             dailyQuestStreak = 0,
+            dailyLoginStreak = 0,
+            lastLoginRewardDayKey = "",
+            powerUpRerolls = 0,
+            powerUpShields = 0,
+            powerUpLuckySixes = 0,
             lastLedgerTxId = "",
           )
         } else {
@@ -246,6 +261,11 @@ class UserProfileRepository(
     val unlockedItems = (data["unlockedItems"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
     val unlockedBadges = (data["unlockedBadges"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
     val dailyQuestStreak = ((data["dailyQuestStreak"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+    val dailyLoginStreak = ((data["dailyLoginStreak"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+    val lastLoginRewardDayKey = (data["lastLoginRewardDayKey"] as? String).orEmpty()
+    val powerUpRerolls = ((data["powerUpRerolls"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+    val powerUpShields = ((data["powerUpShields"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+    val powerUpLuckySixes = ((data["powerUpLuckySixes"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
     val lastLedgerTxId = (data["lastLedgerTxId"] as? String).orEmpty()
 
     return UserProfile(
@@ -265,6 +285,11 @@ class UserProfileRepository(
       unlockedItems = unlockedItems,
       unlockedBadges = unlockedBadges,
       dailyQuestStreak = dailyQuestStreak,
+      dailyLoginStreak = dailyLoginStreak,
+      lastLoginRewardDayKey = lastLoginRewardDayKey,
+      powerUpRerolls = powerUpRerolls,
+      powerUpShields = powerUpShields,
+      powerUpLuckySixes = powerUpLuckySixes,
       lastLedgerTxId = lastLedgerTxId,
       createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
       updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
