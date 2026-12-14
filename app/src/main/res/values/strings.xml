@@ -54,7 +54,7 @@
     <string name="bluetooth_sync_active">Turn &amp; Music Sync Active</string>
     <string name="online_lobby_title">Online Multiplayer</string>
     <string name="online_live_badge">Live</string>
-    <string name="online_mode_subtitle">Random Match &amp; Coin Cup: 1st 100 • 2nd 40 • 3rd 10 Coins</string>
+    <string name="online_mode_subtitle">Random Match, Friends Rooms &amp; Coin Cups</string>
     <string name="online_sign_in_title">Sign in for Online Play</string>
     <string name="online_sign_in_subtitle">Sign in with Google for Random Match Coins (1st 100, 2nd 40, 3rd 10), Coin Tournaments, or Friends Rooms.</string>
     <string name="online_quick_match">Random Match</string>

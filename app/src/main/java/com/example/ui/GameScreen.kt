@@ -52,11 +52,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.ButtonDefaults
@@ -99,7 +96,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.LudoStats
-import com.example.data.PowerUpType
 import com.example.data.ShopCategory
 import com.example.game.LudoRules
 import com.example.game.PlayerColor
@@ -134,7 +130,6 @@ fun GameScreen(
   hasLastReplay: Boolean = false,
   onWatchReplay: () -> Unit = {},
   onSelectOrPurchaseBoardTheme: (String, Int, ShopCategory) -> Unit = { _, _, _ -> },
-  onUsePowerUp: (PowerUpType) -> Unit = {},
   onRollDice: () -> Unit,
   onSelectDie: (Int) -> Unit,
   onSkipMove: () -> Unit,
@@ -164,6 +159,7 @@ fun GameScreen(
   val activePlayer = gameState.currentPlayer
   val isHumanTurn = gameState.isLocalTurn
   val canRestartMatch = !gameState.isOnlineMatch && !gameState.isTournamentMatch &&
+    !gameState.isOnlineTournamentMatch && !gameState.isBluetoothTournamentMatch &&
     (!gameState.isBluetoothMatch || gameState.localSeatColor == gameState.players.firstOrNull()?.color)
   val canHumanRoll = gameState.phase == TurnPhase.WAITING_FOR_ROLL && isHumanTurn
   val canHumanChoose = gameState.phase == TurnPhase.CHOOSING_TOKEN && isHumanTurn
@@ -208,7 +204,6 @@ fun GameScreen(
               modifier = Modifier.fillMaxHeight(0.96f),
               boardThemeId = boardThemeId,
               tokenStyleId = tokenStyleId,
-              shieldedColors = gameState.shieldedColors,
             )
           }
 
@@ -256,6 +251,7 @@ fun GameScreen(
                       sixCelebrationId = gameState.sixCelebrationId,
                       diceThemeId = diceThemeId,
                       diceBoxOnStart = false,
+                      winChancePercent = gameState.winChancesByColor[p.color] ?: 0,
                       onRollDice = onRollDice,
                       onSelectDie = onSelectDie,
                       modifier = Modifier.weight(1f),
@@ -268,19 +264,15 @@ fun GameScreen(
               }
             }
 
-            PowerUpActionBar(
-              gameState = gameState,
-              stats = stats,
-              onUsePowerUp = onUsePowerUp,
-            )
-
-            DiceControlDock(
-              gameState = gameState,
-              displayDice = displayDice,
-              onRollDice = onRollDice,
-              onSelectDie = onSelectDie,
-              onSkipMove = onSkipMove,
-            )
+            if (canHumanChoose && (!gameState.config.rules.mustMoveIfAvailable || displayDice.size > 1)) {
+              FloatingTurnChoiceBar(
+                displayDice = displayDice,
+                selectedDieIndex = gameState.selectedDieIndex,
+                canSkip = !gameState.config.rules.mustMoveIfAvailable,
+                onSelectDie = onSelectDie,
+                onSkipMove = onSkipMove,
+              )
+            }
           }
         }
       } else {
@@ -345,7 +337,6 @@ fun GameScreen(
               modifier = Modifier.fillMaxWidth(),
               boardThemeId = boardThemeId,
               tokenStyleId = tokenStyleId,
-              shieldedColors = gameState.shieldedColors,
             )
           }
 
@@ -376,21 +367,15 @@ fun GameScreen(
             )
           }
 
-          Spacer(modifier = Modifier.height(6.dp))
-
-          PowerUpActionBar(
-            gameState = gameState,
-            stats = stats,
-            onUsePowerUp = onUsePowerUp,
-          )
-
-          DiceControlDock(
-            gameState = gameState,
-            displayDice = displayDice,
-            onRollDice = onRollDice,
-            onSelectDie = onSelectDie,
-            onSkipMove = onSkipMove,
-          )
+          if (canHumanChoose && (!gameState.config.rules.mustMoveIfAvailable || displayDice.size > 1)) {
+            FloatingTurnChoiceBar(
+              displayDice = displayDice,
+              selectedDieIndex = gameState.selectedDieIndex,
+              canSkip = !gameState.config.rules.mustMoveIfAvailable,
+              onSelectDie = onSelectDie,
+              onSkipMove = onSkipMove,
+            )
+          }
         }
       }
     }
@@ -435,8 +420,9 @@ fun GameScreen(
       PauseMenuOverlay(
         isMuted = isMuted,
         canRestart = canRestartMatch,
-        isTournamentMatch = gameState.isTournamentMatch || gameState.isOnlineTournamentMatch,
+        isTournamentMatch = gameState.isTournamentMatch || gameState.isOnlineTournamentMatch || gameState.isBluetoothTournamentMatch,
         isOnlineTournamentMatch = gameState.isOnlineTournamentMatch,
+        isBluetoothTournamentMatch = gameState.isBluetoothTournamentMatch,
         activeBoardThemeId = boardThemeId,
         onResume = onResume,
         onToggleMute = onToggleMute,
@@ -470,6 +456,7 @@ fun GameScreen(
         isQuickOnlineMatch = gameState.isQuickOnlineMatch,
         isTournamentMatch = gameState.isTournamentMatch,
         isOnlineTournamentMatch = gameState.isOnlineTournamentMatch,
+        isBluetoothTournamentMatch = gameState.isBluetoothTournamentMatch,
         hasReplay = hasLastReplay,
         promotionAnnouncement = gameState.lastPromotionAnnouncement,
         canRestart = canRestartMatch,
@@ -520,6 +507,8 @@ private fun GameTopBar(
       val modeLabel = when {
         gameState.isOnlineTournamentMatch && gameState.tournamentMatchLabel != null ->
           "Coin Cup • ${gameState.tournamentMatchLabel}"
+        gameState.isBluetoothTournamentMatch && gameState.tournamentMatchLabel != null ->
+          "BT Cup • ${gameState.tournamentMatchLabel}"
         gameState.isTournamentMatch && gameState.tournamentMatchLabel != null ->
           "Cup • ${gameState.tournamentMatchLabel}"
         gameState.isQuickOnlineMatch -> "Random Match"
@@ -531,10 +520,12 @@ private fun GameTopBar(
         else -> "${humanCount}P + ${botCount} Bot"
       }
       Text(
-        text = "$modeLabel  •  Turn ${gameState.turnCount}",
+        text = modeLabel,
         style = MaterialTheme.typography.labelLarge,
-        color = if (gameState.isQuickOnlineMatch || gameState.isTournamentMatch || gameState.isOnlineTournamentMatch) GoldAccent else ArenaTextPrimary,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        color = if (gameState.isQuickOnlineMatch || gameState.isTournamentMatch || gameState.isOnlineTournamentMatch || gameState.isBluetoothTournamentMatch) GoldAccent else ArenaTextPrimary,
+        modifier = Modifier
+          .padding(horizontal = 14.dp, vertical = 8.dp)
+          .testTag("game_mode_badge"),
       )
     }
 
@@ -613,6 +604,7 @@ private fun TopBottomHudRow(
         sixCelebrationId = gameState.sixCelebrationId,
         diceThemeId = diceThemeId,
         diceBoxOnStart = true,
+        winChancePercent = gameState.winChancesByColor[leftPlayer.color] ?: 0,
         onRollDice = onRollDice,
         onSelectDie = onSelectDie,
         modifier = Modifier.weight(1f),
@@ -639,6 +631,7 @@ private fun TopBottomHudRow(
         sixCelebrationId = gameState.sixCelebrationId,
         diceThemeId = diceThemeId,
         diceBoxOnStart = false,
+        winChancePercent = gameState.winChancesByColor[rightPlayer.color] ?: 0,
         onRollDice = onRollDice,
         onSelectDie = onSelectDie,
         modifier = Modifier.weight(1f),
@@ -687,6 +680,7 @@ private fun MultiPlayerHudRow(
           sixCelebrationId = gameState.sixCelebrationId,
           diceThemeId = diceThemeId,
           diceBoxOnStart = false,
+          winChancePercent = gameState.winChancesByColor[p.color] ?: 0,
           onRollDice = onRollDice,
           onSelectDie = onSelectDie,
           modifier = Modifier.weight(1f),
@@ -716,6 +710,7 @@ private fun PlayerHudCard(
   sixCelebrationId: Long,
   diceThemeId: String,
   diceBoxOnStart: Boolean,
+  winChancePercent: Int = 0,
   onRollDice: () -> Unit,
   onSelectDie: (Int) -> Unit,
   modifier: Modifier = Modifier,
@@ -816,10 +811,12 @@ private fun PlayerHudCard(
             }
           }
           Text(
-            text = "$teamTag$homeCount/${tokens.size} • KO $captures",
+            text = "$teamTag$homeCount/${tokens.size} • $winChancePercent%",
             style = MaterialTheme.typography.labelSmall,
-            color = ArenaTextSecondary,
+            color = GoldAccent,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
+            modifier = Modifier.testTag("player_win_chance_${player.color.name.lowercase()}"),
           )
         }
 
@@ -879,17 +876,40 @@ private fun PlayerHudCard(
             }
           }
           Spacer(modifier = Modifier.height(2.dp))
-          Text(
-            text = if (compact) {
-              "$teamTag$homeCount/${tokens.size} • KO $captures"
-            } else {
-              "$teamTag${player.color.displayName} • $homeCount/${tokens.size}"
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = if (isCurrentTurn) pal.highlight else ArenaTextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+          ) {
+            Text(
+              text = if (compact) {
+                "$teamTag$homeCount/${tokens.size}"
+              } else {
+                "$teamTag$homeCount/${tokens.size} Home"
+              },
+              style = MaterialTheme.typography.labelSmall,
+              color = if (isCurrentTurn) pal.highlight else ArenaTextSecondary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Surface(
+              shape = RoundedCornerShape(6.dp),
+              color = if (isCurrentTurn) GoldAccent.copy(alpha = 0.22f) else ArenaSurfaceElevated,
+              border = BorderStroke(
+                width = 1.dp,
+                color = if (isCurrentTurn) GoldAccent.copy(alpha = 0.75f) else ArenaOutline,
+              ),
+              modifier = Modifier.testTag("player_win_chance_${player.color.name.lowercase()}"),
+            ) {
+              Text(
+                text = "${winChancePercent}%",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isCurrentTurn) GoldAccent else ArenaTextPrimary,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+              )
+            }
+          }
           if (!compact) {
             Spacer(modifier = Modifier.height(4.dp))
             Row(
@@ -1004,11 +1024,11 @@ private fun PlayerDiceBox(
   val borderColor = when {
     isCurrentTurn && canHumanRoll && !isRolling -> GoldAccent
     isCurrentTurn -> pal.primary
-    else -> ArenaOutline.copy(alpha = 0.72f)
+    else -> ArenaOutline.copy(alpha = 0.85f)
   }
   val boxBg = when {
-    isCurrentTurn -> ArenaBackgroundDeep.copy(alpha = 0.94f)
-    else -> ArenaBackgroundDeep.copy(alpha = 0.65f)
+    isCurrentTurn -> ArenaSurfaceElevated.copy(alpha = 0.96f)
+    else -> ArenaSurface.copy(alpha = 0.85f)
   }
 
   Box(
@@ -1020,7 +1040,7 @@ private fun PlayerDiceBox(
         brush = if (isCurrentTurn) {
           Brush.radialGradient(
             colors = listOf(
-              pal.primary.copy(alpha = 0.24f),
+              pal.primary.copy(alpha = 0.34f),
               boxBg,
             ),
           )
@@ -1092,266 +1112,41 @@ private fun PlayerDiceBox(
 }
 
 @Composable
-private fun PowerUpActionBar(
-  gameState: LudoGameUiState,
-  stats: LudoStats,
-  onUsePowerUp: (PowerUpType) -> Unit,
-) {
-  val showBar = !gameState.isRemoteMatch &&
-    !gameState.isOnlineTournamentMatch &&
-    stats.isBackendEconomySynced &&
-    gameState.isLocalTurn &&
-    gameState.phase != TurnPhase.GAME_OVER
-  if (!showBar) return
-
-  val isShielded = gameState.currentTurnColor in gameState.shieldedColors
-  val canLuckySix = gameState.phase == TurnPhase.WAITING_FOR_ROLL && stats.powerUpLuckySixes > 0
-  val canReroll = gameState.phase == TurnPhase.CHOOSING_TOKEN &&
-    gameState.remainingDice.size == gameState.diceValues.size &&
-    stats.powerUpRerolls > 0
-  val canShield = (gameState.phase == TurnPhase.WAITING_FOR_ROLL || gameState.phase == TurnPhase.CHOOSING_TOKEN) &&
-    !isShielded &&
-    stats.powerUpShields > 0
-
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .padding(bottom = 4.dp)
-      .testTag("powerup_action_bar"),
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
-  ) {
-    val chips = listOf(
-      Triple(PowerUpType.REROLL, Icons.Rounded.Refresh to "powerup_reroll_btn", canReroll),
-      Triple(PowerUpType.SHIELD, Icons.Rounded.Shield to "powerup_shield_btn", canShield),
-      Triple(PowerUpType.LUCKY_SIX, Icons.Rounded.AutoAwesome to "powerup_lucky_six_btn", canLuckySix),
-    )
-    chips.forEach { (type, iconAndTag, enabled) ->
-      val (icon, tag) = iconAndTag
-      val count = stats.powerUpCount(type)
-      Surface(
-        modifier = Modifier
-          .weight(1f)
-          .heightIn(min = 48.dp)
-          .clip(RoundedCornerShape(14.dp))
-          .clickable(enabled = enabled, role = Role.Button) { onUsePowerUp(type) }
-          .testTag(tag),
-        shape = RoundedCornerShape(14.dp),
-        color = when {
-          type == PowerUpType.SHIELD && isShielded -> Color(0xFF0E3E5C)
-          enabled -> ArenaSurfaceElevated
-          else -> ArenaSurface.copy(alpha = 0.65f)
-        },
-        border = BorderStroke(
-          width = if (enabled || (type == PowerUpType.SHIELD && isShielded)) 1.4.dp else 1.dp,
-          color = when {
-            type == PowerUpType.SHIELD && isShielded -> Color(0xFF4FC3F7)
-            enabled -> GoldAccent
-            else -> ArenaOutline.copy(alpha = 0.7f)
-          },
-        ),
-      ) {
-        Row(
-          modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.Center,
-        ) {
-          Icon(
-            imageVector = icon,
-            contentDescription = type.title,
-            tint = when {
-              type == PowerUpType.SHIELD && isShielded -> Color(0xFF4FC3F7)
-              enabled -> GoldAccent
-              else -> ArenaTextSecondary
-            },
-            modifier = Modifier.size(16.dp),
-          )
-          Spacer(modifier = Modifier.width(4.dp))
-          Text(
-            text = if (type == PowerUpType.SHIELD && isShielded) {
-              "Active"
-            } else {
-              "${type.shortLabel} ($count)"
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = when {
-              type == PowerUpType.SHIELD && isShielded -> Color(0xFF4FC3F7)
-              enabled -> ArenaTextPrimary
-              else -> ArenaTextSecondary
-            },
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun DiceControlDock(
-  gameState: LudoGameUiState,
+private fun FloatingTurnChoiceBar(
   displayDice: List<Int>,
-  onRollDice: () -> Unit,
+  selectedDieIndex: Int,
+  canSkip: Boolean,
   onSelectDie: (Int) -> Unit,
   onSkipMove: () -> Unit,
 ) {
-  val activePlayer = gameState.currentPlayer
-  val pal = gameState.currentTurnColor.palette()
-  val isRolling = gameState.phase == TurnPhase.ROLLING
-  val isHumanTurn = gameState.isLocalTurn
-  val canHumanRoll = gameState.phase == TurnPhase.WAITING_FOR_ROLL && isHumanTurn && !isRolling
-  val canHumanChoose = gameState.phase == TurnPhase.CHOOSING_TOKEN && isHumanTurn
-  val canSkip = canHumanChoose && !gameState.config.rules.mustMoveIfAvailable
-  val timerSec = gameState.config.rules.turnTimerSeconds
-
-  val dockGlowTransition = rememberInfiniteTransition(label = "dockTurnGlow")
-  val rollButtonPulse by dockGlowTransition.animateFloat(
-    initialValue = 0.55f,
-    targetValue = 1f,
-    animationSpec = infiniteRepeatable(
-      animation = tween(durationMillis = 720, easing = FastOutSlowInEasing),
-      repeatMode = RepeatMode.Reverse,
-    ),
-    label = "rollButtonPulse",
-  )
-
-  val dockInteraction = remember { MutableInteractionSource() }
-  val dockPressed by dockInteraction.collectIsPressedAsState()
-  val dockPressScale by animateFloatAsState(
-    targetValue = if (dockPressed && canHumanRoll) 0.975f else 1f,
-    animationSpec = spring(stiffness = Spring.StiffnessHigh),
-    label = "dockPressScale",
-  )
-
   Surface(
     modifier = Modifier
       .fillMaxWidth()
-      .graphicsLayer {
-        scaleX = dockPressScale
-        scaleY = dockPressScale
-      }
-      .clip(RoundedCornerShape(20.dp))
-      .then(
-        if (canHumanRoll) {
-          Modifier.clickable(
-            interactionSource = dockInteraction,
-            indication = LocalIndication.current,
-            role = Role.Button,
-            onClick = onRollDice,
-          )
-        } else {
-          Modifier
-        },
-      ),
-    shape = RoundedCornerShape(20.dp),
-    color = ArenaSurface,
-    shadowElevation = 10.dp,
-    border = BorderStroke(
-      width = if (canHumanRoll || canHumanChoose) 2.dp else 1.5.dp,
-      color = when {
-        canHumanRoll -> pal.primary.copy(alpha = 0.65f + 0.35f * rollButtonPulse)
-        canHumanChoose -> pal.primary
-        else -> ArenaOutline
-      },
-    ),
+      .testTag("floating_turn_choice_bar"),
+    shape = RoundedCornerShape(16.dp),
+    color = ArenaSurfaceElevated,
+    border = BorderStroke(1.5.dp, GoldAccent.copy(alpha = 0.75f)),
+    shadowElevation = 6.dp,
   ) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 14.dp, vertical = 10.dp),
+        .padding(horizontal = 12.dp, vertical = 8.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      Column(
-        modifier = Modifier
-          .weight(1f)
-          .padding(end = 10.dp),
-      ) {
+      if (displayDice.size > 1) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Box(
-            modifier = Modifier
-              .size(13.dp)
-              .clip(CircleShape)
-              .background(pal.primary)
-              .border(1.5.dp, Color.White.copy(alpha = 0.9f), CircleShape),
-          )
           Text(
-            text = activePlayer?.name ?: gameState.currentTurnColor.displayName,
-            style = MaterialTheme.typography.titleMedium,
-            color = ArenaTextPrimary,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
+            text = "Die:",
+            style = MaterialTheme.typography.labelLarge,
+            color = ArenaTextSecondary,
           )
-          Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = pal.primary.copy(alpha = 0.22f),
-            border = BorderStroke(1.dp, pal.primary.copy(alpha = 0.7f)),
-          ) {
-            Text(
-              text = gameState.currentTurnColor.displayName,
-              style = MaterialTheme.typography.labelSmall,
-              color = pal.highlight,
-              fontWeight = FontWeight.SemiBold,
-              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-            )
-          }
-          if (timerSec > 0 && isHumanTurn && (canHumanRoll || canHumanChoose)) {
-            val urgent = gameState.turnTimerRemainingSec <= 5
-            Surface(
-              shape = RoundedCornerShape(8.dp),
-              color = if (urgent) RedPalette.primary.copy(alpha = 0.25f) else ArenaSurfaceElevated,
-              border = BorderStroke(1.dp, if (urgent) RedPalette.highlight else ArenaOutline),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Timer,
-                  contentDescription = "Turn timer",
-                  tint = if (urgent) RedPalette.highlight else GoldAccent,
-                  modifier = Modifier.size(12.dp),
-                )
-                Text(
-                  text = "${gameState.turnTimerRemainingSec}s",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = if (urgent) RedPalette.highlight else GoldAccent,
-                )
-              }
-            }
-          }
-        }
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        Text(
-          text = gameState.statusMessage,
-          style = MaterialTheme.typography.bodyMedium,
-          color = when {
-            canHumanRoll -> GoldAccent
-            isRolling -> pal.highlight
-            canHumanChoose -> GoldAccent
-            else -> ArenaTextSecondary
-          },
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        if (canHumanChoose && displayDice.size > 1) {
           displayDice.forEachIndexed { idx, value ->
-            val selected = idx == gameState.selectedDieIndex
+            val selected = idx == selectedDieIndex
             Surface(
               modifier = Modifier
                 .size(48.dp)
@@ -1359,7 +1154,7 @@ private fun DiceControlDock(
                 .clickable(role = Role.Button) { onSelectDie(idx) }
                 .testTag("die_choice_chip_$idx"),
               shape = RoundedCornerShape(12.dp),
-              color = if (selected) GoldAccent else ArenaSurfaceElevated,
+              color = if (selected) GoldAccent else ArenaSurface,
               border = BorderStroke(1.5.dp, if (selected) GoldAccent else ArenaOutline),
             ) {
               Box(contentAlignment = Alignment.Center) {
@@ -1373,93 +1168,28 @@ private fun DiceControlDock(
             }
           }
         }
+      } else {
+        Text(
+          text = "Select a highlighted token or skip",
+          style = MaterialTheme.typography.bodySmall,
+          color = ArenaTextSecondary,
+        )
+      }
 
-        when {
-          canHumanRoll -> {
-            Surface(
-              modifier = Modifier
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .clickable(
-                  enabled = !isRolling,
-                  role = Role.Button,
-                  onClick = onRollDice,
-                )
-                .testTag("roll_button"),
-              shape = RoundedCornerShape(14.dp),
-              color = pal.primary.copy(alpha = 0.28f + 0.14f * rollButtonPulse),
-              shadowElevation = 6.dp,
-              border = BorderStroke(1.5.dp, GoldAccent.copy(alpha = 0.65f + 0.35f * rollButtonPulse)),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Casino,
-                  contentDescription = "Tap to roll",
-                  tint = GoldAccent,
-                  modifier = Modifier.size(18.dp),
-                )
-                Text(
-                  text = "Tap to roll",
-                  style = MaterialTheme.typography.labelLarge,
-                  color = GoldAccent,
-                  fontWeight = FontWeight.Bold,
-                )
-              }
-            }
-          }
-
-          canSkip -> {
-            OutlinedButton(
-              onClick = onSkipMove,
-              modifier = Modifier
-                .heightIn(min = 48.dp)
-                .testTag("skip_move_button"),
-              shape = RoundedCornerShape(12.dp),
-              border = BorderStroke(1.dp, ArenaOutline),
-              colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = ArenaSurfaceElevated,
-                contentColor = ArenaTextPrimary,
-              ),
-            ) {
-              Text(text = "Skip Move", style = MaterialTheme.typography.labelMedium)
-            }
-          }
-
-          else -> {
-            Surface(
-              shape = RoundedCornerShape(12.dp),
-              color = ArenaSurfaceElevated,
-              border = BorderStroke(1.dp, pal.primary.copy(alpha = 0.45f)),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Casino,
-                  contentDescription = null,
-                  tint = pal.highlight,
-                  modifier = Modifier.size(16.dp),
-                )
-                Text(
-                  text = when {
-                    isRolling -> "Rolling…"
-                    activePlayer?.isAi == true -> "Bot Turn"
-                    !isHumanTurn -> "Waiting"
-                    else -> "Move Token"
-                  },
-                  style = MaterialTheme.typography.labelMedium,
-                  color = pal.highlight,
-                  fontWeight = FontWeight.SemiBold,
-                )
-              }
-            }
-          }
+      if (canSkip) {
+        OutlinedButton(
+          onClick = onSkipMove,
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("skip_move_button"),
+          shape = RoundedCornerShape(12.dp),
+          border = BorderStroke(1.dp, ArenaOutline),
+          colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = ArenaSurface,
+            contentColor = ArenaTextPrimary,
+          ),
+        ) {
+          Text(text = "Skip Move", style = MaterialTheme.typography.labelMedium)
         }
       }
     }
@@ -2264,6 +1994,31 @@ internal fun diceThemeColors(diceThemeId: String): DiceThemeColors {
       glowRim = Color(0xFFFFB300),
       materialStyle = DiceMaterialStyle.WOOD_GRAIN,
       grainColor = Color(0xFF220503),
+    )
+    "dice_jade_carved" -> DiceThemeColors(
+      baseFace = Color(0xFF1F6E4A),
+      lip = Color(0xFF0E3B26),
+      standardPip = Color(0xFFFFF5D6),
+      onePip = Color(0xFFFFCA28),
+      glowRim = Color(0xFF69F0AE),
+      materialStyle = DiceMaterialStyle.WOOD_GRAIN,
+      grainColor = Color(0xFF0B2E1E),
+    )
+    "dice_amethyst" -> DiceThemeColors(
+      baseFace = Color(0xFF6A2C91),
+      lip = Color(0xFF3E1459),
+      standardPip = Color(0xFFF3E5F5),
+      onePip = Color(0xFFFFCA28),
+      glowRim = Color(0xFFE0B0FF),
+      materialStyle = DiceMaterialStyle.METALLIC,
+    )
+    "dice_lava_ember" -> DiceThemeColors(
+      baseFace = Color(0xFF29110D),
+      lip = Color(0xFFB71C1C),
+      standardPip = Color(0xFFFF8A50),
+      onePip = Color(0xFFFFD54F),
+      glowRim = Color(0xFFFF5722),
+      materialStyle = DiceMaterialStyle.NEON_CIRCUIT,
     )
     else -> DiceThemeColors(
       baseFace = Color(0xFFFFFCF5),

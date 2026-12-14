@@ -197,13 +197,18 @@ class SoundEngine(context: Context? = null) {
   private fun vibrate(durationMs: Long, amplitude: Int) {
     if (!isVibrationEnabled) return
     val vib = vibrator ?: return
+    if (audioExecutor.isShutdown) return
     runCatching {
-      if (!vib.hasVibrator()) return
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        vib.vibrate(VibrationEffect.createOneShot(durationMs, amplitude.coerceIn(1, 255)))
-      } else {
-        @Suppress("DEPRECATION")
-        vib.vibrate(durationMs)
+      audioExecutor.execute {
+        runCatching {
+          if (!vib.hasVibrator()) return@execute
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vib.vibrate(VibrationEffect.createOneShot(durationMs, amplitude.coerceIn(1, 255)))
+          } else {
+            @Suppress("DEPRECATION")
+            vib.vibrate(durationMs)
+          }
+        }
       }
     }
   }
@@ -241,12 +246,16 @@ class SoundEngine(context: Context? = null) {
   }
 
   private fun playSfx(key: SfxKey, rate: Float = 1.0f) {
-    if (isMuted || released.get() || appContext == null) return
+    if (isMuted || released.get() || appContext == null || audioExecutor.isShutdown) return
     val pool = soundPool ?: return
     val sampleId = soundIds[key] ?: return
     if (!loadedSampleIds.contains(sampleId)) return
     runCatching {
-      pool.play(sampleId, 1f, 1f, 1, 0, rate)
+      audioExecutor.execute {
+        if (!isMuted && !released.get()) {
+          runCatching { pool.play(sampleId, 1f, 1f, 1, 0, rate) }
+        }
+      }
     }
   }
 

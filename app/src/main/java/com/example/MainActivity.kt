@@ -88,9 +88,13 @@ fun LudoRoyaleApp(
   val onlineTournamentState by viewModel.onlineTournamentState.collectAsStateWithLifecycle()
   val economyMessage by viewModel.economyMessage.collectAsStateWithLifecycle()
   val lastReplay by viewModel.lastReplay.collectAsStateWithLifecycle()
+  val topLeaderboardEntries by viewModel.topLeaderboardEntries.collectAsStateWithLifecycle()
   val tournamentSetup by viewModel.tournamentSetup.collectAsStateWithLifecycle()
   val tournamentState by viewModel.tournamentState.collectAsStateWithLifecycle()
   val isSimulatingTournamentMatch by viewModel.isSimulatingTournamentMatch.collectAsStateWithLifecycle()
+  val bluetoothTournamentSetup by viewModel.bluetoothTournamentSetup.collectAsStateWithLifecycle()
+  val bluetoothTournamentState by viewModel.bluetoothTournamentState.collectAsStateWithLifecycle()
+  val isSimulatingBluetoothTournamentMatch by viewModel.isSimulatingBluetoothTournamentMatch.collectAsStateWithLifecycle()
   val profileReturnScreen by viewModel.profileReturnScreen.collectAsStateWithLifecycle()
   val tokenReturnScreen by viewModel.tokenReturnScreen.collectAsStateWithLifecycle()
 
@@ -117,7 +121,6 @@ fun LudoRoyaleApp(
       signedInUser.uid,
       stats.profileName,
       stats.avatarId,
-      stats.coins,
       stats.gamesPlayed,
       stats.gamesWon,
       stats.totalCaptures,
@@ -126,9 +129,6 @@ fun LudoRoyaleApp(
       stats.equippedDiceTheme,
       stats.equippedTokenStyle,
       stats.equippedBadgeId,
-      stats.unlockedItems,
-      stats.unlockedBadges,
-      stats.dailyQuestStreak,
     ) {
       viewModel.syncSignedInUserProfile(
         uid = signedInUser.uid,
@@ -209,13 +209,9 @@ fun LudoRoyaleApp(
             onUpdateProfile = viewModel::updateProfile,
             onResetStats = viewModel::resetStats,
             currentUser = currentUser,
-            lastReplay = lastReplay,
-            activeTournament = tournamentState,
+            topLeaderboardEntries = topLeaderboardEntries,
             economyMessage = economyMessage,
             onClearEconomyMessage = viewModel::clearEconomyMessage,
-            onOpenTournament = viewModel::openTournament,
-            onOpenOnlineTournaments = { viewModel.openOnlineTournaments(currentUser?.uid) },
-            onOpenReplay = viewModel::openReplayViewer,
             onOpenProfileCustomization = {
               viewModel.openProfileCustomization(AppScreen.PLAY_HUB)
             },
@@ -293,6 +289,7 @@ fun LudoRoyaleApp(
             onOpenTokenCustomization = {
               viewModel.openTokenCustomization(AppScreen.OFFLINE_SETUP)
             },
+            onOpenTournament = viewModel::openTournament,
             onSelectOrPurchaseBoardTheme = viewModel::purchaseOrEquipShopItem,
             onStartGame = { viewModel.startMatch() },
           )
@@ -355,6 +352,15 @@ fun LudoRoyaleApp(
             onOpenProfileCustomization = {
               viewModel.openProfileCustomization(AppScreen.BLUETOOTH_LOBBY)
             },
+            btTourneySetup = bluetoothTournamentSetup,
+            btTourneyState = bluetoothTournamentState,
+            isSimulatingBtTourneyMatch = isSimulatingBluetoothTournamentMatch,
+            onSetBtTourneyParticipantCount = viewModel::setBluetoothTournamentParticipantCount,
+            onSetBtTourneyTokensPerPlayer = viewModel::setBluetoothTournamentTokensPerPlayer,
+            onStartBtTourney = viewModel::startBluetoothTournamentBracket,
+            onResetBtTourney = viewModel::resetBluetoothTournamentBracket,
+            onPlayBtTourneyMatch = viewModel::playBluetoothTournamentMatch,
+            onSimulateBtTourneyMatch = viewModel::simulateBluetoothTournamentMatch,
           )
         }
 
@@ -368,7 +374,7 @@ fun LudoRoyaleApp(
             onBack = viewModel::leaveOnlineLobby,
             onRefreshPublicRooms = viewModel::refreshOnlinePublicRooms,
             onRoomCodeInputChange = viewModel::updateOnlineRoomCodeInput,
-            onQuickMatch = viewModel::randomMatchOnline,
+            onFindRandomMatchWithPrefs = viewModel::startRandomMatchWithPrefs,
             onCreateRoom = viewModel::createOnlineRoom,
             onJoinRoomByCode = viewModel::joinOnlineRoomByCode,
             onUpdateHostRoomConfig = viewModel::updateOnlineRoomConfig,
@@ -418,7 +424,6 @@ fun LudoRoyaleApp(
             economyMessage = economyMessage,
             hasLastReplay = lastReplay != null,
             onSelectOrPurchaseBoardTheme = viewModel::purchaseOrEquipShopItem,
-            onUsePowerUp = viewModel::usePowerUp,
             onRollDice = viewModel::onDiceTapped,
             onSelectDie = viewModel::onSelectRemainingDie,
             onSkipMove = viewModel::onSkipMove,
@@ -429,6 +434,7 @@ fun LudoRoyaleApp(
             onExitToMenu = {
               when {
                 gameState.isOnlineTournamentMatch -> viewModel.returnToOnlineTournamentFromGame()
+                gameState.isBluetoothTournamentMatch -> viewModel.returnToBluetoothTournamentFromGame()
                 gameState.isTournamentMatch -> viewModel.returnToTournamentFromGame()
                 else -> viewModel.backToHome()
               }

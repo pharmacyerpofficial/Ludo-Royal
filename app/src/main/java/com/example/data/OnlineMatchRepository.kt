@@ -267,8 +267,12 @@ class OnlineMatchRepository(
         "tournament" -> false
         else -> publicRoom
       }
-      val maxPlayers = if (normalizedMode == "tournament") 2 else config.playerCount.coerceIn(2, 4)
-      val hostColor = config.seats.firstOrNull()?.color ?: PlayerColor.RED
+      val maxPlayers = config.playerCount.coerceIn(2, 4)
+      val hostColor = if (normalizedMode == "random") {
+        PlayerColor.CLASSIC_COLORS.random()
+      } else {
+        config.seats.firstOrNull()?.color ?: PlayerColor.RED
+      }
       val normalizedRules = config.rules.copy(
         tokensPerPlayer = config.rules.tokensPerPlayer.coerceIn(1, 4),
         diceCount = config.rules.diceCount.coerceIn(1, 2),
@@ -363,10 +367,17 @@ class OnlineMatchRepository(
     tourneyId: String,
     matchId: String,
     tokenStyle: String = "token_classic",
+    podSize: Int = 2,
+    rulesTemplate: LudoRules = LudoRules.classic(),
   ): Result<OnlineRoom> {
+    val safePod = podSize.coerceIn(2, 4)
     val config = MatchConfig(
-      playerCount = 2,
-      rules = LudoRules.classic().copy(tokensPerPlayer = tokensPerPlayer.coerceIn(1, 4)),
+      playerCount = safePod,
+      rules = rulesTemplate.copy(
+        tokensPerPlayer = tokensPerPlayer.coerceIn(1, 4),
+        teamMode = false,
+        winCondition = WinCondition.FIRST_TO_FINISH,
+      ),
     )
     return createRoom(
       playerName = playerName,
@@ -421,7 +432,12 @@ class OnlineMatchRepository(
         }
 
         val usedColors = room.members.map { it.color }.toSet()
-        val assignedColor = PlayerColor.ALL_COLORS.first { it !in usedColors }
+        val availableClassic = PlayerColor.CLASSIC_COLORS.filter { it !in usedColors }
+        val assignedColor = if (room.isQuickMatch && availableClassic.isNotEmpty()) {
+          availableClassic.random()
+        } else {
+          PlayerColor.ALL_COLORS.first { it !in usedColors }
+        }
         val newMember = OnlineMember(
           uid = uid,
           name = safeName,
@@ -471,18 +487,24 @@ class OnlineMatchRepository(
         .documents
         .mapNotNull(::parseRoomStatic)
 
+      val targetPlayers = fallbackConfig.playerCount.coerceIn(2, 4)
+      val targetTokens = fallbackConfig.rules.tokensPerPlayer.coerceIn(1, 4)
+
       var reusableWaitingRoom: OnlineRoom? = null
       for (room in existingMemberRooms) {
         val ageMs = if (room.updatedAtMs > 0L) nowMs - room.updatedAtMs else 0L
         when (room.status) {
           "waiting" -> {
-            if (ageMs > STALE_WAITING_ROOM_MS) {
+            val matchesPrefs = room.isQuickMatch &&
+              room.maxPlayers == targetPlayers &&
+              room.rules.tokensPerPlayer == targetTokens
+            if (ageMs > STALE_WAITING_ROOM_MS || !matchesPrefs) {
               if (room.hostUid == uid) {
                 finishOrCloseRoom(room.roomCode, "closed")
               } else {
                 leaveWaitingRoom(room.roomCode)
               }
-            } else if (room.isQuickMatch && reusableWaitingRoom == null) {
+            } else if (reusableWaitingRoom == null) {
               reusableWaitingRoom = room
             }
           }
@@ -502,7 +524,7 @@ class OnlineMatchRepository(
 
       val candidates = db.collection("online_rooms")
         .whereEqualTo("publicListing", true)
-        .limit(16)
+        .limit(24)
         .get()
         .await()
         .documents
@@ -513,6 +535,8 @@ class OnlineMatchRepository(
             room.isQuickMatch &&
             room.hostUid != uid &&
             uid !in room.memberUids &&
+            room.maxPlayers == targetPlayers &&
+            room.rules.tokensPerPlayer == targetTokens &&
             room.memberUids.size < room.maxPlayers &&
             ageMs <= STALE_WAITING_ROOM_MS
         }
@@ -522,11 +546,23 @@ class OnlineMatchRepository(
         if (joined.isSuccess) return joined
       }
 
+      val randomHostColor = PlayerColor.CLASSIC_COLORS.random()
+      val randomSeats = fallbackConfig.seats.mapIndexed { idx, seat ->
+        if (idx == 0) seat.copy(color = randomHostColor) else seat
+      }
+      val normalizedConfig = fallbackConfig.copy(
+        playerCount = targetPlayers,
+        seats = randomSeats,
+        rules = fallbackConfig.rules.copy(
+          tokensPerPlayer = targetTokens,
+          teamMode = false,
+        ),
+      )
       createRoom(
         playerName = playerName,
         avatarId = avatarId,
         publicRoom = true,
-        config = fallbackConfig,
+        config = normalizedConfig,
         matchMode = "random",
         tokenStyle = tokenStyle,
       )

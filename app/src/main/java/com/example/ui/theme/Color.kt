@@ -3,17 +3,17 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Color
 import com.example.game.PlayerColor
 
-// Tabletop Arena Surfaces
-val ArenaBackground = Color(0xFF1745A8)
-val ArenaBackgroundDeep = Color(0xFF19266B)
-val ArenaSurface = Color(0xEB151D44)
-val ArenaSurfaceElevated = Color(0xF21F2B5E)
-val ArenaOutline = Color(0xFF5366B3)
-val ArenaTextPrimary = Color(0xFFF9FAFF)
-val ArenaTextSecondary = Color(0xFFCED7F2)
+// Tabletop Arena Surfaces (vibrant playful Royal Sapphire & Indigo)
+val ArenaBackground = Color(0xFF1F54C7)
+val ArenaBackgroundDeep = Color(0xFF1A3A8F)
+val ArenaSurface = Color(0xF0223E8A)
+val ArenaSurfaceElevated = Color(0xF52D4FA8)
+val ArenaOutline = Color(0xFF698BE6)
+val ArenaTextPrimary = Color(0xFFFCFDFF)
+val ArenaTextSecondary = Color(0xFFDCE6FF)
 
 // Classic Board Palette
-val BoardFrameColor = Color(0xFF2D3566)
+val BoardFrameColor = Color(0xFF2D4799)
 val BoardPaper = Color(0xFFFFFDF7)
 val BoardGridLine = Color(0xFFD9D3C7)
 val BoardStarTint = Color(0xFFF0EDE4)
@@ -21,7 +21,7 @@ val BoardStarIcon = Color(0xFF7B7466)
 
 // Brand Accents
 val GoldAccent = Color(0xFFFFCA28)
-val GoldContainer = Color(0xFF47370A)
+val GoldContainer = Color(0xFF6B4E0E)
 val MintSuccess = Color(0xFF2EE59D)
 
 // Ludo Player Colors

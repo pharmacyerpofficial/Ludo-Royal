@@ -226,7 +226,7 @@ fun TournamentScreen(
                 )
                 Text(
                   text = if (activeTournament == null) {
-                    "Offline Practice Cup (Free • 0 Coins)"
+                    "Offline Practice Cup (Pass & Play / Bots)"
                   } else {
                     "${activeTournament.participantCount} Contenders • ${activeTournament.completedMatchCount}/${activeTournament.totalRealMatchCount} Matches"
                   },
@@ -257,27 +257,6 @@ fun TournamentScreen(
           }
 
           if (activeTournament == null) {
-            OutlinedButton(
-              onClick = onOpenOnlineCoinCup,
-              modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag("tournament_switch_online_cup_button"),
-              shape = RoundedCornerShape(14.dp),
-              border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
-              colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = ArenaSurface,
-                contentColor = GoldAccent,
-              ),
-            ) {
-              Icon(imageVector = Icons.Rounded.EmojiEvents, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(modifier = Modifier.width(8.dp))
-              Text(
-                text = "Want to stake & win Coins? Open Online Coin Cups",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-              )
-            }
             PlayerLoadoutBannerCard(
               stats = stats,
               displayNameOverride = setup.participants.firstOrNull()?.takeIf { !it.isBot }?.name,
@@ -1008,7 +987,7 @@ private fun BracketMatchNodeCard(
       .testTag("bracket_node_${node.matchId}"),
     shape = RoundedCornerShape(14.dp),
     colors = CardDefaults.cardColors(
-      containerColor = if (isUpNext) ArenaSurfaceElevated else Color(0xFF171B34),
+      containerColor = if (isUpNext) ArenaSurfaceElevated else ArenaSurface,
     ),
     border = BorderStroke(if (isUpNext) 1.8.dp else 1.dp, borderColor),
   ) {

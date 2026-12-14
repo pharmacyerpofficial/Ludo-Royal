@@ -116,7 +116,7 @@ fun OnlineLobbyScreen(
   onBack: () -> Unit,
   onRefreshPublicRooms: () -> Unit,
   onRoomCodeInputChange: (String) -> Unit,
-  onQuickMatch: () -> Unit,
+  onFindRandomMatchWithPrefs: (Int, Int) -> Unit,
   onCreateRoom: (Boolean) -> Unit,
   onJoinRoomByCode: (String) -> Unit,
   onUpdateHostRoomConfig: (publicRoom: Boolean, maxPlayers: Int, tokensPerPlayer: Int, hostColor: PlayerColor) -> Unit,
@@ -132,7 +132,7 @@ fun OnlineLobbyScreen(
   onSelectOnlineSubTab: (Boolean) -> Unit = {},
   onSelectTourney: (String?) -> Unit = {},
   onTourneyJoinCodeChange: (String) -> Unit = {},
-  onCreateTourney: (String, Int, Int, Int) -> Unit = { _, _, _, _ -> },
+  onCreateTourney: (String, Int, Int, Int, Int, Boolean, com.example.game.LudoRules) -> Unit = { _, _, _, _, _, _, _ -> },
   onJoinTourney: (String) -> Unit = {},
   onLeaveOrCancelTourney: (String) -> Unit = {},
   onClaimCancelledRefund: (String) -> Unit = {},
@@ -305,7 +305,7 @@ fun OnlineLobbyScreen(
                 onlineState = onlineState,
                 setupConfig = setupConfig,
                 onRoomCodeInputChange = onRoomCodeInputChange,
-                onQuickMatch = onQuickMatch,
+                onFindRandomMatchWithPrefs = onFindRandomMatchWithPrefs,
                 onCreateRoom = onCreateRoom,
                 onJoinRoomByCode = onJoinRoomByCode,
                 onUpdateHostRoomConfig = onUpdateHostRoomConfig,
@@ -466,8 +466,13 @@ private fun OnlineGoogleSignInGate(stats: LudoStats) {
         color = ArenaSurfaceElevated,
         border = BorderStroke(1.dp, ArenaOutline),
       ) {
+        val profileSummary = if (stats.isBackendEconomySynced) {
+          "Profile: ${stats.profileName} • ${stats.coins} Coins"
+        } else {
+          "Profile: ${stats.profileName}"
+        }
         Text(
-          text = "Profile: ${stats.profileName} • ${stats.coins} Coins",
+          text = profileSummary,
           style = MaterialTheme.typography.labelLarge,
           color = GoldAccent,
           modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -533,7 +538,7 @@ private fun AuthenticatedOnlineLobby(
   onlineState: OnlineUiState,
   setupConfig: MatchConfig,
   onRoomCodeInputChange: (String) -> Unit,
-  onQuickMatch: () -> Unit,
+  onFindRandomMatchWithPrefs: (Int, Int) -> Unit,
   onCreateRoom: (Boolean) -> Unit,
   onJoinRoomByCode: (String) -> Unit,
   onUpdateHostRoomConfig: (Boolean, Int, Int, PlayerColor) -> Unit,
@@ -585,10 +590,16 @@ private fun AuthenticatedOnlineLobby(
   }
 
   var publicRoomToggle by remember { mutableStateOf(true) }
+  var randomPrefPlayers by remember(setupConfig.playerCount) {
+    mutableStateOf(setupConfig.playerCount.coerceIn(2, 4))
+  }
+  var randomPrefTokens by remember(setupConfig.rules.tokensPerPlayer) {
+    mutableStateOf(setupConfig.rules.tokensPerPlayer.coerceIn(1, 4))
+  }
   val focusManager = LocalFocusManager.current
   val hostColor = setupConfig.seats.firstOrNull()?.color ?: PlayerColor.RED
 
-  // Quick Match Hero Card
+  // Random Matchmaking Card (Firebase-Hosted)
   Card(
     modifier = Modifier.fillMaxWidth(),
     shape = RoundedCornerShape(22.dp),
@@ -632,8 +643,69 @@ private fun AuthenticatedOnlineLobby(
         style = MaterialTheme.typography.bodySmall,
         color = ArenaTextSecondary,
       )
+
+      Text(text = "Match Size", style = MaterialTheme.typography.labelLarge, color = ArenaTextSecondary)
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(2, 3, 4).forEach { count ->
+          val selected = randomPrefPlayers == count
+          Surface(
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .clip(RoundedCornerShape(12.dp))
+              .clickable { randomPrefPlayers = count }
+              .testTag("random_pref_players_$count"),
+            shape = RoundedCornerShape(12.dp),
+            color = if (selected) GoldAccent else ArenaSurfaceElevated,
+            border = BorderStroke(1.dp, if (selected) GoldAccent else ArenaOutline),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Text(
+                text = "${count}P",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) Color(0xFF231900) else ArenaTextPrimary,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+          }
+        }
+      }
+
+      Text(text = "Tokens Per Player", style = MaterialTheme.typography.labelLarge, color = ArenaTextSecondary)
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(1, 2, 3, 4).forEach { tokens ->
+          val selected = randomPrefTokens == tokens
+          Surface(
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .clip(RoundedCornerShape(12.dp))
+              .clickable { randomPrefTokens = tokens }
+              .testTag("random_pref_tokens_$tokens"),
+            shape = RoundedCornerShape(12.dp),
+            color = if (selected) GoldAccent else ArenaSurfaceElevated,
+            border = BorderStroke(1.dp, if (selected) GoldAccent else ArenaOutline),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Text(
+                text = "$tokens",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) Color(0xFF231900) else ArenaTextPrimary,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+          }
+        }
+      }
+
+      Text(
+        text = "Colors assigned randomly on match start • Auto-connects via Firebase",
+        style = MaterialTheme.typography.labelSmall,
+        color = MintSuccess,
+      )
+
       Button(
-        onClick = onQuickMatch,
+        onClick = { onFindRandomMatchWithPrefs(randomPrefPlayers, randomPrefTokens) },
         enabled = !onlineState.isBusy,
         modifier = Modifier
           .fillMaxWidth()
@@ -864,109 +936,162 @@ private fun ActiveOnlineRoomContent(
   val context = LocalContext.current
   val isHost = room.hostUid == uid
 
-  // Room Code Banner
-  Card(
-    modifier = Modifier.fillMaxWidth(),
-    shape = RoundedCornerShape(22.dp),
-    colors = CardDefaults.cardColors(containerColor = ArenaSurface),
-    border = BorderStroke(1.5.dp, MintSuccess.copy(alpha = 0.7f)),
-  ) {
-    Column(
-      modifier = Modifier.padding(18.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Column {
-          Text(
-            text = "ROOM CODE",
-            style = MaterialTheme.typography.labelSmall,
-            color = ArenaTextSecondary,
-          )
-          Text(
-            text = room.roomCode,
-            style = MaterialTheme.typography.headlineMedium,
-            color = GoldAccent,
-            fontWeight = FontWeight.ExtraBold,
-          )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          IconButton(
-            onClick = {
-              val cm = context.getSystemService(ClipboardManager::class.java)
-              cm?.setPrimaryClip(ClipData.newPlainText("Room Code", room.roomCode))
-            },
-            modifier = Modifier.size(48.dp).testTag("online_copy_code_button"),
-            colors = IconButtonDefaults.iconButtonColors(
-              containerColor = ArenaSurfaceElevated,
-              contentColor = GoldAccent,
-            ),
-          ) {
-            Icon(imageVector = Icons.Rounded.ContentCopy, contentDescription = "Copy room code")
-          }
-          IconButton(
-            onClick = {
-              val share = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, "Join my Ludo Royale match! Room code: ${room.roomCode}")
-              }
-              context.startActivity(Intent.createChooser(share, "Invite Players"))
-            },
-            modifier = Modifier.size(48.dp).testTag("online_share_code_button"),
-            colors = IconButtonDefaults.iconButtonColors(
-              containerColor = ArenaSurfaceElevated,
-              contentColor = BluePalette.highlight,
-            ),
-          ) {
-            Icon(imageVector = Icons.Rounded.Share, contentDescription = "Share room code")
-          }
-        }
-      }
-      val modeBanner = when {
-        room.isTournamentMatch ->
-          "Coin Cup Duel • ${room.tournamentId} (${room.tournamentMatchId})  •  ${room.rules.tokensPerPlayer} Tokens"
-        room.isQuickMatch ->
-          "Random Matchmaking Active (Ranked & Coins)  •  ${room.members.size}/${room.maxPlayers} Matched  •  ${room.rules.tokensPerPlayer} Tokens"
-        else ->
-          "Friends Room (${if (room.publicRoom) "Public" else "Private"} • Unranked • 0 Coins)  •  ${room.maxPlayers}P  •  ${room.rules.tokensPerPlayer} Tokens"
-      }
-      Text(
-        text = modeBanner,
-        style = MaterialTheme.typography.labelMedium,
-        color = if (room.isCoinRankedMatch) GoldAccent else ArenaTextSecondary,
-      )
-    }
-  }
-
-  if (isHost && !room.isTournamentMatch) {
+  if (room.isQuickMatch) {
+    // Firebase-Hosted Random Matchmaking Radar (no manual room code / host settings / start button)
     Card(
-      modifier = Modifier.fillMaxWidth(),
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("random_matchmaking_radar"),
       shape = RoundedCornerShape(22.dp),
       colors = CardDefaults.cardColors(containerColor = ArenaSurface),
-      border = BorderStroke(1.dp, ArenaOutline),
+      border = BorderStroke(1.5.dp, GoldAccent.copy(alpha = 0.8f)),
     ) {
-      Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Column(
+        modifier = Modifier.padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Box(
+          modifier = Modifier
+            .size(64.dp)
+            .clip(CircleShape)
+            .background(GoldAccent.copy(alpha = 0.16f))
+            .border(2.dp, GoldAccent, CircleShape),
+          contentAlignment = Alignment.Center,
+        ) {
+          CircularProgressIndicator(
+            modifier = Modifier.size(46.dp),
+            color = GoldAccent,
+            strokeWidth = 3.dp,
+          )
+          Icon(
+            imageVector = Icons.Rounded.Public,
+            contentDescription = "Matchmaking radar",
+            tint = GoldAccent,
+            modifier = Modifier.size(22.dp),
+          )
+        }
         Text(
-          text = "Host Room Settings",
+          text = "Searching for compatible players…",
           style = MaterialTheme.typography.titleMedium,
           color = ArenaTextPrimary,
           fontWeight = FontWeight.Bold,
         )
-        OnlineRoomSetupControls(
-          publicRoom = room.publicRoom,
-          maxPlayers = room.maxPlayers,
-          minPlayers = maxOf(2, room.members.size),
-          tokensPerPlayer = room.rules.tokensPerPlayer,
-          hostColor = room.hostColor,
-          showVisibilityToggle = !room.isQuickMatch && !room.isTournamentMatch,
-          onPublicRoomChanged = { onUpdateHostRoomConfig(it, room.maxPlayers, room.rules.tokensPerPlayer, room.hostColor) },
-          onPlayerCountChanged = { onUpdateHostRoomConfig(room.publicRoom, it, room.rules.tokensPerPlayer, room.hostColor) },
-          onTokensChanged = { onUpdateHostRoomConfig(room.publicRoom, room.maxPlayers, it, room.hostColor) },
-          onHostColorChanged = { onUpdateHostRoomConfig(room.publicRoom, room.maxPlayers, room.rules.tokensPerPlayer, it) },
+        Text(
+          text = "${room.members.size}/${room.maxPlayers} Matched  •  ${room.rules.tokensPerPlayer} Tokens  •  Ranked & Coins",
+          style = MaterialTheme.typography.labelLarge,
+          color = GoldAccent,
         )
+        Text(
+          text = "Hosted automatically by Firebase. Colors are assigned randomly when players connect.",
+          style = MaterialTheme.typography.bodySmall,
+          color = ArenaTextSecondary,
+        )
+      }
+    }
+  } else {
+    // Room Code Banner (Friends / Tournament Rooms only)
+    Card(
+      modifier = Modifier.fillMaxWidth(),
+      shape = RoundedCornerShape(22.dp),
+      colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+      border = BorderStroke(1.5.dp, MintSuccess.copy(alpha = 0.7f)),
+    ) {
+      Column(
+        modifier = Modifier.padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column {
+            Text(
+              text = "ROOM CODE",
+              style = MaterialTheme.typography.labelSmall,
+              color = ArenaTextSecondary,
+            )
+            Text(
+              text = room.roomCode,
+              style = MaterialTheme.typography.headlineMedium,
+              color = GoldAccent,
+              fontWeight = FontWeight.ExtraBold,
+            )
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            IconButton(
+              onClick = {
+                val cm = context.getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("Room Code", room.roomCode))
+              },
+              modifier = Modifier.size(48.dp).testTag("online_copy_code_button"),
+              colors = IconButtonDefaults.iconButtonColors(
+                containerColor = ArenaSurfaceElevated,
+                contentColor = GoldAccent,
+              ),
+            ) {
+              Icon(imageVector = Icons.Rounded.ContentCopy, contentDescription = "Copy room code")
+            }
+            IconButton(
+              onClick = {
+                val share = Intent(Intent.ACTION_SEND).apply {
+                  type = "text/plain"
+                  putExtra(Intent.EXTRA_TEXT, "Join my Ludo Royale match! Room code: ${room.roomCode}")
+                }
+                context.startActivity(Intent.createChooser(share, "Invite Players"))
+              },
+              modifier = Modifier.size(48.dp).testTag("online_share_code_button"),
+              colors = IconButtonDefaults.iconButtonColors(
+                containerColor = ArenaSurfaceElevated,
+                contentColor = BluePalette.highlight,
+              ),
+            ) {
+              Icon(imageVector = Icons.Rounded.Share, contentDescription = "Share room code")
+            }
+          }
+        }
+        val modeBanner = when {
+          room.isTournamentMatch ->
+            "Coin Cup Duel • ${room.tournamentId} (${room.tournamentMatchId})  •  ${room.rules.tokensPerPlayer} Tokens"
+          else ->
+            "Friends Room (${if (room.publicRoom) "Public" else "Private"} • Unranked • 0 Coins)  •  ${room.maxPlayers}P  •  ${room.rules.tokensPerPlayer} Tokens"
+        }
+        Text(
+          text = modeBanner,
+          style = MaterialTheme.typography.labelMedium,
+          color = if (room.isCoinRankedMatch) GoldAccent else ArenaTextSecondary,
+        )
+      }
+    }
+
+    if (isHost && !room.isTournamentMatch) {
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+        border = BorderStroke(1.dp, ArenaOutline),
+      ) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          Text(
+            text = "Host Room Settings",
+            style = MaterialTheme.typography.titleMedium,
+            color = ArenaTextPrimary,
+            fontWeight = FontWeight.Bold,
+          )
+          OnlineRoomSetupControls(
+            publicRoom = room.publicRoom,
+            maxPlayers = room.maxPlayers,
+            minPlayers = maxOf(2, room.members.size),
+            tokensPerPlayer = room.rules.tokensPerPlayer,
+            hostColor = room.hostColor,
+            showVisibilityToggle = !room.isTournamentMatch,
+            onPublicRoomChanged = { onUpdateHostRoomConfig(it, room.maxPlayers, room.rules.tokensPerPlayer, room.hostColor) },
+            onPlayerCountChanged = { onUpdateHostRoomConfig(room.publicRoom, it, room.rules.tokensPerPlayer, room.hostColor) },
+            onTokensChanged = { onUpdateHostRoomConfig(room.publicRoom, room.maxPlayers, it, room.hostColor) },
+            onHostColorChanged = { onUpdateHostRoomConfig(room.publicRoom, room.maxPlayers, room.rules.tokensPerPlayer, it) },
+          )
+        }
       }
     }
   }
@@ -980,16 +1105,19 @@ private fun ActiveOnlineRoomContent(
   ) {
     Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
       Text(
-        text = "Players in Lobby (${room.members.size}/${room.maxPlayers})",
+        text = if (room.isQuickMatch) {
+          "Matched Players (${room.members.size}/${room.maxPlayers})"
+        } else {
+          "Players in Lobby (${room.members.size}/${room.maxPlayers})"
+        },
         style = MaterialTheme.typography.titleMedium,
         color = ArenaTextPrimary,
         fontWeight = FontWeight.Bold,
       )
       room.members.forEachIndexed { idx, member ->
-        OnlineMemberRow(member = member, isHostSeat = idx == 0, isSelf = member.uid == uid)
+        OnlineMemberRow(member = member, isHostSeat = !room.isQuickMatch && idx == 0, isSelf = member.uid == uid)
       }
       if (room.members.size < room.maxPlayers) {
-        val botsCount = room.maxPlayers - room.members.size
         Row(
           modifier = Modifier.padding(top = 4.dp),
           verticalAlignment = Alignment.CenterVertically,
@@ -997,13 +1125,12 @@ private fun ActiveOnlineRoomContent(
         ) {
           Icon(imageVector = Icons.Rounded.HourglassTop, contentDescription = null, tint = ArenaTextSecondary, modifier = Modifier.size(16.dp))
           Text(
-            text = if (room.members.size < 2) {
-              if (room.isQuickMatch) {
-                "Auto-matching opponents online… Wait for 1+ player or cancel anytime."
-              } else {
-                "Waiting for at least 1 more player to join…"
-              }
+            text = if (room.isQuickMatch) {
+              "Waiting for ${room.maxPlayers - room.members.size} more player(s)… Match starts automatically once paired."
+            } else if (room.members.size < 2) {
+              "Waiting for at least 1 more player to join…"
             } else {
+              val botsCount = room.maxPlayers - room.members.size
               "$botsCount open seat${if (botsCount == 1) "" else "s"} will be filled by Bots when started."
             },
             style = MaterialTheme.typography.bodySmall,
@@ -1014,44 +1141,46 @@ private fun ActiveOnlineRoomContent(
     }
   }
 
-  if (isHost) {
-    Button(
-      onClick = onStartMatch,
-      enabled = !isBusy && room.members.size >= 2,
-      modifier = Modifier
-        .fillMaxWidth()
-        .height(56.dp)
-        .testTag("online_start_match_button"),
-      shape = RoundedCornerShape(18.dp),
-      colors = ButtonDefaults.buttonColors(
-        containerColor = GoldAccent,
-        contentColor = Color(0xFF231900),
-        disabledContainerColor = ArenaSurfaceElevated,
-        disabledContentColor = ArenaTextSecondary,
-      ),
-    ) {
-      Icon(imageVector = Icons.Rounded.PlayArrow, contentDescription = null)
-      Spacer(modifier = Modifier.width(8.dp))
-      Text(stringResource(R.string.online_start_match), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-    }
-  } else {
-    Surface(
-      modifier = Modifier.fillMaxWidth(),
-      shape = RoundedCornerShape(16.dp),
-      color = ArenaSurfaceElevated,
-      border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.5f)),
-    ) {
-      Row(
-        modifier = Modifier.padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+  if (!room.isQuickMatch) {
+    if (isHost) {
+      Button(
+        onClick = onStartMatch,
+        enabled = !isBusy && room.members.size >= 2,
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(56.dp)
+          .testTag("online_start_match_button"),
+        shape = RoundedCornerShape(18.dp),
+        colors = ButtonDefaults.buttonColors(
+          containerColor = GoldAccent,
+          contentColor = Color(0xFF231900),
+          disabledContainerColor = ArenaSurfaceElevated,
+          disabledContentColor = ArenaTextSecondary,
+        ),
       ) {
-        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = GoldAccent, strokeWidth = 2.dp)
-        Text(
-          text = "Waiting for ${room.hostName} to press Start Online Match…",
-          style = MaterialTheme.typography.bodyMedium,
-          color = GoldAccent,
-        )
+        Icon(imageVector = Icons.Rounded.PlayArrow, contentDescription = null)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(stringResource(R.string.online_start_match), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+      }
+    } else {
+      Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = ArenaSurfaceElevated,
+        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.5f)),
+      ) {
+        Row(
+          modifier = Modifier.padding(16.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          CircularProgressIndicator(modifier = Modifier.size(18.dp), color = GoldAccent, strokeWidth = 2.dp)
+          Text(
+            text = "Waiting for ${room.hostName} to press Start Online Match…",
+            style = MaterialTheme.typography.bodyMedium,
+            color = GoldAccent,
+          )
+        }
       }
     }
   }
@@ -1070,8 +1199,7 @@ private fun ActiveOnlineRoomContent(
     ),
   ) {
     val leaveLabel = when {
-      room.isQuickMatch && isHost -> "Cancel Matchmaking"
-      room.isQuickMatch -> "Leave Matchmaking"
+      room.isQuickMatch -> "Cancel Search"
       isHost -> stringResource(R.string.online_close_room)
       else -> stringResource(R.string.online_leave_room)
     }

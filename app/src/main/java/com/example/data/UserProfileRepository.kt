@@ -44,9 +44,6 @@ data class UserProfile(
   val dailyQuestStreak: Int = 0,
   val dailyLoginStreak: Int = 0,
   val lastLoginRewardDayKey: String = "",
-  val powerUpRerolls: Int = 0,
-  val powerUpShields: Int = 0,
-  val powerUpLuckySixes: Int = 0,
   val lastLedgerTxId: String = "",
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -167,9 +164,6 @@ class UserProfileRepository(
             "dailyQuestStreak" to 0,
             "dailyLoginStreak" to 0,
             "lastLoginRewardDayKey" to "",
-            "powerUpRerolls" to 0,
-            "powerUpShields" to 0,
-            "powerUpLuckySixes" to 0,
             "lastLedgerTxId" to "",
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
@@ -194,9 +188,6 @@ class UserProfileRepository(
             dailyQuestStreak = 0,
             dailyLoginStreak = 0,
             lastLoginRewardDayKey = "",
-            powerUpRerolls = 0,
-            powerUpShields = 0,
-            powerUpLuckySixes = 0,
             lastLedgerTxId = "",
           )
         } else {
@@ -216,13 +207,34 @@ class UserProfileRepository(
             ?: ""
 
           val useCloudMeta = stats.gamesPlayed == 0 && cloud.gamesPlayed > 0
+          val targetName = if (useCloudMeta && cloud.displayName.isNotBlank()) cloud.displayName.take(24) else effectiveName
+          val targetAvatar = if (useCloudMeta) cloud.avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID) else clampedAvatar
+          val targetPlayed = maxOf(safeGamesPlayed, cloud.gamesPlayed).coerceIn(0, 1_000_000)
+          val targetWon = maxOf(safeGamesWon, cloud.gamesWon).coerceIn(0, 1_000_000)
+          val targetCaptures = maxOf(safeCaptures, cloud.totalCaptures).coerceIn(0, 1_000_000)
+          val targetSixes = maxOf(safeSixes, cloud.totalSixes).coerceIn(0, 1_000_000)
+
+          val alreadyInSync = targetName == cloud.displayName &&
+            targetAvatar == cloud.avatarId &&
+            targetPlayed == cloud.gamesPlayed &&
+            targetWon == cloud.gamesWon &&
+            targetCaptures == cloud.totalCaptures &&
+            targetSixes == cloud.totalSixes &&
+            safeBoard == cloud.equippedBoardTheme &&
+            safeDice == cloud.equippedDiceTheme &&
+            safeToken == cloud.equippedTokenStyle &&
+            safeBadge == cloud.equippedBadgeId
+          if (alreadyInSync) {
+            return@runTransaction cloud
+          }
+
           val updatePayload = mapOf(
-            "displayName" to if (useCloudMeta && cloud.displayName.isNotBlank()) cloud.displayName.take(24) else effectiveName,
-            "avatarId" to if (useCloudMeta) cloud.avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID) else clampedAvatar,
-            "gamesPlayed" to maxOf(safeGamesPlayed, cloud.gamesPlayed).coerceIn(0, 1_000_000),
-            "gamesWon" to maxOf(safeGamesWon, cloud.gamesWon).coerceIn(0, 1_000_000),
-            "totalCaptures" to maxOf(safeCaptures, cloud.totalCaptures).coerceIn(0, 1_000_000),
-            "totalSixes" to maxOf(safeSixes, cloud.totalSixes).coerceIn(0, 1_000_000),
+            "displayName" to targetName,
+            "avatarId" to targetAvatar,
+            "gamesPlayed" to targetPlayed,
+            "gamesWon" to targetWon,
+            "totalCaptures" to targetCaptures,
+            "totalSixes" to targetSixes,
             "equippedBoardTheme" to safeBoard,
             "equippedDiceTheme" to safeDice,
             "equippedTokenStyle" to safeToken,
@@ -263,9 +275,6 @@ class UserProfileRepository(
     val dailyQuestStreak = ((data["dailyQuestStreak"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
     val dailyLoginStreak = ((data["dailyLoginStreak"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
     val lastLoginRewardDayKey = (data["lastLoginRewardDayKey"] as? String).orEmpty()
-    val powerUpRerolls = ((data["powerUpRerolls"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
-    val powerUpShields = ((data["powerUpShields"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
-    val powerUpLuckySixes = ((data["powerUpLuckySixes"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
     val lastLedgerTxId = (data["lastLedgerTxId"] as? String).orEmpty()
 
     return UserProfile(
@@ -287,9 +296,6 @@ class UserProfileRepository(
       dailyQuestStreak = dailyQuestStreak,
       dailyLoginStreak = dailyLoginStreak,
       lastLoginRewardDayKey = lastLoginRewardDayKey,
-      powerUpRerolls = powerUpRerolls,
-      powerUpShields = powerUpShields,
-      powerUpLuckySixes = powerUpLuckySixes,
       lastLedgerTxId = lastLedgerTxId,
       createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
       updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),

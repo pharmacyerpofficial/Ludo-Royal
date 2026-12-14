@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -104,6 +105,7 @@ fun OfflineSetupScreen(
   onSeatColorSelected: (Int, PlayerColor) -> Unit,
   onSelectClassicPreset: () -> Unit,
   onOpenCustomRules: () -> Unit,
+  onOpenTournament: () -> Unit = {},
   onOpenProfileCustomization: () -> Unit = {},
   onOpenTokenCustomization: (() -> Unit)? = null,
   onSelectOrPurchaseBoardTheme: ((String, Int, com.example.data.ShopCategory) -> Unit)? = null,
@@ -227,6 +229,32 @@ fun OfflineSetupScreen(
             onClick = onOpenProfileCustomization,
             modifier = Modifier.testTag("offline_customize_profile_button"),
           )
+
+          OutlinedButton(
+            onClick = onOpenTournament,
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(52.dp)
+              .testTag("offline_local_tournament_button"),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.5.dp, GoldAccent.copy(alpha = 0.8f)),
+            colors = ButtonDefaults.outlinedButtonColors(
+              containerColor = ArenaSurface,
+              contentColor = GoldAccent,
+            ),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.EmojiEvents,
+              contentDescription = "Local Tournament",
+              modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text = "Open Local Tournament (4P–8P Bracket)",
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+            )
+          }
 
           if (onOpenTokenCustomization != null || onSelectOrPurchaseBoardTheme != null) {
             Row(

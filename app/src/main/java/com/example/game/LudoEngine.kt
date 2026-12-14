@@ -160,7 +160,6 @@ object LudoEngine {
     diceValue: Int,
     rules: LudoRules = LudoRules(),
     players: List<PlayerConfig> = emptyList(),
-    shieldedColors: Set<PlayerColor> = emptySet(),
   ): List<Int> {
     val baseLegal = tokens[color].orEmpty()
       .filter { canTokenMoveBase(tokens, players, it, diceValue, rules) }
@@ -171,7 +170,7 @@ object LudoEngine {
     }
 
     val capturingMoves = baseLegal.filter { id ->
-      val (_, outcome) = applyMove(tokens, color, id, diceValue, rules, players, shieldedColors = shieldedColors)
+      val (_, outcome) = applyMove(tokens, color, id, diceValue, rules, players)
       outcome.capturedTokens.isNotEmpty()
     }
     return capturingMoves.ifEmpty { baseLegal }
@@ -183,7 +182,6 @@ object LudoEngine {
     diceValue: Int,
     rules: LudoRules,
     players: List<PlayerConfig> = emptyList(),
-    shieldedColors: Set<PlayerColor> = emptySet(),
   ): Boolean {
     if (rules.captureMode != CaptureMode.FORCED) return false
     if (rules.needSixToCapture && diceValue != 6) return false
@@ -191,7 +189,7 @@ object LudoEngine {
       .filter { canTokenMoveBase(tokens, players, it, diceValue, rules) }
       .map { it.id }
     return baseLegal.any { id ->
-      applyMove(tokens, color, id, diceValue, rules, players, shieldedColors = shieldedColors).second.capturedTokens.isNotEmpty()
+      applyMove(tokens, color, id, diceValue, rules, players).second.capturedTokens.isNotEmpty()
     }
   }
 
@@ -218,7 +216,6 @@ object LudoEngine {
     players: List<PlayerConfig> = emptyList(),
     finishedOrder: List<PlayerColor> = emptyList(),
     goalPromotion: ChessPromotion? = null,
-    shieldedColors: Set<PlayerColor> = emptySet(),
   ): Pair<Map<PlayerColor, List<TokenState>>, MoveOutcome> {
     val moverList = tokens[moverColor] ?: error("Unknown player $moverColor")
     val token = moverList.firstOrNull { it.id == tokenId } ?: error("Unknown token $tokenId")
@@ -259,7 +256,6 @@ object LudoEngine {
     if (canCaptureThisMove && landedTrackIdx != null && !landedOnSafe) {
       for ((otherColor, list) in updatedTokens) {
         if (isTeammate(players, moverColor, otherColor, rules)) continue
-        if (otherColor in shieldedColors) continue
         for (i in list.indices) {
           val opp = list[i]
           if (opp.mainTrackIndex() == landedTrackIdx) {
@@ -414,5 +410,72 @@ object LudoEngine {
         finishedOrder = if (finIdx >= 0) finIdx + 1 else 0,
       )
     }
+  }
+
+  fun estimateWinChances(
+    players: List<PlayerConfig>,
+    tokens: Map<PlayerColor, List<TokenState>>,
+    rules: LudoRules,
+    winningColors: List<PlayerColor> = emptyList(),
+  ): Map<PlayerColor, Int> {
+    if (players.isEmpty()) return emptyMap()
+    if (winningColors.isNotEmpty()) {
+      val share = 100 / winningColors.size
+      val rem = 100 - share * winningColors.size
+      return players.associate { p ->
+        val idx = winningColors.indexOf(p.color)
+        val pct = if (idx >= 0) share + if (idx == 0) rem else 0 else 0
+        p.color to pct
+      }
+    }
+
+    val rawScores = players.associate { p ->
+      val list = tokens[p.color].orEmpty()
+      val baseScore = if (list.isEmpty()) {
+        4.0
+      } else {
+        list.sumOf { tok ->
+          when {
+            tok.isFinished -> 16.0 + tok.layout.goalProgress * 1.45
+            tok.isOnHomeStretch -> 13.0 + tok.progress * 1.18
+            tok.isOnMainTrack -> 10.0 + tok.progress * 0.96
+            else -> 4.5
+          }
+        } / list.size.toDouble()
+      }
+      p.color to baseScore
+    }
+
+    val adjusted = players.associate { p ->
+      val own = rawScores[p.color] ?: 4.5
+      val combined = if (rules.teamMode && LudoRules.isTeamModeSupported(players.size)) {
+        val mate = players.firstOrNull { it.color != p.color && it.teamId == p.teamId }
+        val mateScore = mate?.let { rawScores[it.color] } ?: own
+        own * 0.7 + mateScore * 0.3
+      } else {
+        own
+      }
+      p.color to Math.pow(combined.coerceAtLeast(1.0), 1.35)
+    }
+
+    val totalWeight = adjusted.values.sum().coerceAtLeast(1e-6)
+    val floors = mutableMapOf<PlayerColor, Int>()
+    val remainders = mutableListOf<Pair<PlayerColor, Double>>()
+    var sumFloors = 0
+    for (p in players) {
+      val exact = (adjusted[p.color] ?: 0.0) * 100.0 / totalWeight
+      val fl = exact.toInt()
+      floors[p.color] = fl
+      sumFloors += fl
+      remainders += p.color to (exact - fl)
+    }
+    var leftover = (100 - sumFloors).coerceAtLeast(0)
+    remainders.sortedByDescending { it.second }.forEach { (color, _) ->
+      if (leftover > 0) {
+        floors[color] = (floors[color] ?: 0) + 1
+        leftover--
+      }
+    }
+    return floors
   }
 }

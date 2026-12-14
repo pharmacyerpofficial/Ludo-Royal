@@ -2,9 +2,12 @@ package com.example
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AchievementsCatalog
 import com.example.data.CoinEconomyCatalog
@@ -22,7 +25,6 @@ import com.example.data.OnlineRoom
 import com.example.data.OnlineTournament
 import com.example.data.OnlineTournamentEngine
 import com.example.data.OnlineTournamentParticipant
-import com.example.data.PowerUpType
 import com.example.data.ProfileBadge
 import com.example.data.ReplayEventType
 import com.example.data.ReplayFrame
@@ -504,7 +506,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `daily login catalog UTC streak progression and 7 day power-up rewards match server spec`() {
+  fun `daily login catalog UTC streak progression and 7 day coin rewards match server spec`() {
     val today = LocalDate.of(2026, 12, 12)
     val yesterday = today.minusDays(1).toString()
 
@@ -518,31 +520,21 @@ class ExampleRobolectricTest {
 
     val day1 = DailyLoginCatalog.rewardForStreakDay(1)
     assertEquals(25, day1.coins)
-    assertEquals(1, day1.rerolls)
-    assertEquals(0, day1.shields)
 
     val day7 = DailyLoginCatalog.rewardForStreakDay(7)
     assertEquals(200, day7.coins)
-    assertEquals(2, day7.rerolls)
-    assertEquals(2, day7.shields)
-    assertEquals(2, day7.luckySixes)
 
     val day8 = DailyLoginCatalog.rewardForStreakDay(8)
     assertEquals(1, day8.cycleDay)
     assertEquals(25, day8.coins)
 
-    // LudoStats power-up inventory & new studio cosmetics pricing checks
+    // LudoStats daily login eligibility & new studio cosmetics pricing checks
     val syncedStats = LudoStats(
       isBackendEconomySynced = true,
       dailyLoginStreak = 6,
       lastLoginRewardDayKey = yesterday,
-      powerUpRerolls = 1,
-      powerUpShields = 2,
-      powerUpLuckySixes = 1,
     )
     assertTrue(syncedStats.canClaimDailyLoginReward)
-    assertEquals(4, syncedStats.totalPowerUps)
-    assertEquals(2, syncedStats.powerUpCount(PowerUpType.SHIELD))
     assertEquals(650, CoinEconomyCatalog.costOf("board_crimson"))
     assertEquals(950, CoinEconomyCatalog.costOf("board_ocean"))
     assertEquals(2500, CoinEconomyCatalog.costOf("token_royal_crown"))
@@ -615,62 +607,67 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `safe shield power-up protects pawns from capture while unshielded pawns are captured`() {
-    val tokens = mapOf(
-      PlayerColor.RED to listOf(TokenState(id = 0, color = PlayerColor.RED, progress = 11)),
-      PlayerColor.GREEN to listOf(TokenState(id = 0, color = PlayerColor.GREEN, progress = 2)),
-    )
+  fun `classic ludo safe star square protects pawns while non-safe squares capture opponent back to yard`() {
     val players = listOf(
       PlayerConfig(seatIndex = 0, color = PlayerColor.RED, name = "Red", isAi = false),
       PlayerConfig(seatIndex = 1, color = PlayerColor.GREEN, name = "Green", isAi = false),
     )
     val rules = LudoRules.classic()
 
-    // With Green shielded, Red landing on track 15 triggers 0 captures
-    val (tokensWithShield, shieldedOutcome) = LudoEngine.applyMove(
-      tokens = tokens,
-      moverColor = PlayerColor.RED,
-      tokenId = 0,
-      diceValue = 4,
-      rules = rules,
-      players = players,
-      shieldedColors = setOf(PlayerColor.GREEN),
+    // On a safe star square (Red progress 8 == Green progress 47? Track index 8 is safe star; Red progress 8 is track 8, Green progress 47 is (13+47)%52 = 8):
+    // Red landing on track 8 triggers 0 captures because track 8 is a safe star
+    val safeTokens = mapOf(
+      PlayerColor.RED to listOf(TokenState(id = 0, color = PlayerColor.RED, progress = 4)),
+      PlayerColor.GREEN to listOf(TokenState(id = 0, color = PlayerColor.GREEN, progress = 47)),
     )
-    assertTrue(shieldedOutcome.capturedTokens.isEmpty())
-    assertEquals(2, tokensWithShield[PlayerColor.GREEN]?.first()?.progress)
-
-    // Without Shield, Red captures Green back to yard (-1)
-    val (tokensNoShield, normalOutcome) = LudoEngine.applyMove(
-      tokens = tokens,
+    val (tokensOnStar, starOutcome) = LudoEngine.applyMove(
+      tokens = safeTokens,
       moverColor = PlayerColor.RED,
       tokenId = 0,
       diceValue = 4,
       rules = rules,
       players = players,
-      shieldedColors = emptySet(),
+    )
+    assertTrue(starOutcome.capturedTokens.isEmpty())
+    assertEquals(47, tokensOnStar[PlayerColor.GREEN]?.first()?.progress)
+
+    // On a normal non-safe square (Red 11 + 4 = 15, Green progress 2 is track (13+2)%52 = 15), Red captures Green back to yard (-1)
+    val captureTokens = mapOf(
+      PlayerColor.RED to listOf(TokenState(id = 0, color = PlayerColor.RED, progress = 11)),
+      PlayerColor.GREEN to listOf(TokenState(id = 0, color = PlayerColor.GREEN, progress = 2)),
+    )
+    val (tokensAfterCapture, normalOutcome) = LudoEngine.applyMove(
+      tokens = captureTokens,
+      moverColor = PlayerColor.RED,
+      tokenId = 0,
+      diceValue = 4,
+      rules = rules,
+      players = players,
     )
     assertEquals(listOf(PlayerColor.GREEN to 0), normalOutcome.capturedTokens)
-    assertEquals(-1, tokensNoShield[PlayerColor.GREEN]?.first()?.progress)
+    assertEquals(-1, tokensAfterCapture[PlayerColor.GREEN]?.first()?.progress)
   }
 
   @Test
-  fun `token board dice studio screen and daily quests achievements dialog navigate cleanly from play hub`() {
+  fun `play hub hides unsigned coins shows top 3 hero and opens theme studio and quests from shop`() {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("welcome_play_button").performClick()
     composeTestRule.waitForIdle()
 
-    // Daily login banner opens the 7-day rewards modal
-    composeTestRule.onNodeWithTag("daily_login_banner_card").performScrollTo().performClick()
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("claim_daily_login_button").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("close_daily_login_button").performClick()
-    composeTestRule.waitForIdle()
-    org.robolectric.shadows.ShadowLooper.idleMainLooper(400, java.util.concurrent.TimeUnit.MILLISECONDS)
-    composeTestRule.mainClock.advanceTimeBy(400L)
-    composeTestRule.waitForIdle()
+    // Unsigned / offline session hides Coins pill on Play Hub
+    composeTestRule.onNodeWithTag("hub_coins_pill").assertDoesNotExist()
 
-    // Daily missions & achievements banner opens 2-tab dialog
-    composeTestRule.onNodeWithTag("daily_missions_banner_card").performScrollTo().performClick()
+    // Play Hub displays Top 3 Ranked Players hero card and the 3 streamlined mode cards
+    composeTestRule.onNodeWithTag("play_top_players_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("menu_offline_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("menu_online_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("menu_bluetooth_button").performScrollTo().assertIsDisplayed()
+
+    // Navigate to Shop tab -> Daily Quests & Achievements + Theme Studio
+    composeTestRule.onNodeWithTag("nav_shop").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("shop_coins_balance").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("shop_daily_missions_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("tab_daily_quests").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("tab_career_achievements").performScrollTo().performClick()
@@ -682,8 +679,8 @@ class ExampleRobolectricTest {
     composeTestRule.mainClock.advanceTimeBy(400L)
     composeTestRule.waitForIdle()
 
-    // Theme Studio card opens 3-tab Studio with live 3D dice preview & Wood filter
-    composeTestRule.onNodeWithTag("play_token_board_studio_card").performScrollTo().performClick()
+    // Open 3-tab Theme Customizer Studio from Shop
+    composeTestRule.onNodeWithTag("shop_open_studio_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("studio_dice_preview").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("tab_token_pieces").performScrollTo().assertIsDisplayed()
@@ -750,8 +747,15 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("welcome_play_button").performClick()
     composeTestRule.waitForIdle()
 
-    // Open dedicated Board Theme Menu from Play Hub
-    composeTestRule.onNodeWithTag("play_board_theme_menu_button").performScrollTo().performClick()
+    // Also verify Shop tab switches smoothly and renders lazy Shop list
+    composeTestRule.onNodeWithTag("nav_shop").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("shop_open_studio_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("nav_play").performClick()
+    composeTestRule.waitForIdle()
+
+    // Open dedicated Board Theme Menu from Play Hub header
+    composeTestRule.onNodeWithTag("hub_board_themes_button").performClick()
     composeTestRule.mainClock.advanceTimeBy(250L)
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("board_theme_selector_dialog", useUnmergedTree = true).assertIsDisplayed()
@@ -767,9 +771,114 @@ class ExampleRobolectricTest {
 
     composeTestRule.onNodeWithTag("tab_board_themes").performScrollTo().performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("studio_signature_board_board_royal_marble").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("studio_filter_marble").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("studio_lazy_list").performScrollToNode(hasTestTag("studio_signature_boards_row"))
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("board_custom_option_board_royal_marble").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("studio_signature_board_board_royal_marble").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("studio_lazy_list").performScrollToNode(hasTestTag("studio_filter_marble"))
+    composeTestRule.onNodeWithTag("studio_filter_marble").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("studio_lazy_list").performScrollToNode(hasTestTag("board_custom_option_board_royal_marble"))
+    composeTestRule.onNodeWithTag("board_custom_option_board_royal_marble").assertIsDisplayed()
+  }
+
+  @Test
+  fun `online tournament engine supports up to 100 players 4p pods and 2 coins per player host fee`() {
+    assertEquals(200, CoinEconomyCatalog.calculateTournamentHostFee(100))
+    assertEquals(20, CoinEconomyCatalog.calculateTournamentHostFee(10))
+
+    val hundredPlayers = (1..100).map { idx ->
+      OnlineTournamentParticipant(uid = "p_$idx", name = "Player $idx", avatarId = idx % 8, seed = idx)
+    }
+    val matches100 = OnlineTournamentEngine.generateInitialMatches(
+      participants = hundredPlayers,
+      bracketSize = 100,
+      podSize = 4,
+    )
+    // 100 players / 4 per pod = 25 Round 1 pods -> 25 advancers -> 7 Round 2 pods -> 2 Round 3 pods -> 1 Final
+    val round1Matches = matches100.filter { it.roundIndex == 0 }
+    assertEquals(25, round1Matches.size)
+    assertEquals(4, round1Matches.first().effectivePlayers.size)
+
+    val tourney100 = OnlineTournament(
+      tourneyId = "CUP100",
+      bracketSize = 100,
+      podSize = 4,
+      simultaneousMatches = true,
+      hostFeeCoins = CoinEconomyCatalog.calculateTournamentHostFee(100),
+      entryFee = 100,
+      participants = hundredPlayers,
+      participantUids = hundredPlayers.map { it.uid },
+      matches = matches100,
+    )
+    // In simultaneous mode, all 25 Round 1 pods can run at once
+    assertTrue(tourney100.isMatchPlayableNow(round1Matches[0]))
+    assertTrue(tourney100.isMatchPlayableNow(round1Matches[24]))
+
+    // In sequential mode, only the earliest pending match is playable
+    val seqTourney = tourney100.copy(simultaneousMatches = false)
+    assertTrue(seqTourney.isMatchPlayableNow(round1Matches[0]))
+    assertFalse(seqTourney.isMatchPlayableNow(round1Matches[1]))
+  }
+
+  @Test
+  fun `win chance estimator outputs valid percentages reflecting board progress`() {
+    val players = listOf(
+      PlayerConfig(seatIndex = 0, color = PlayerColor.RED, name = "Leader", isAi = false),
+      PlayerConfig(seatIndex = 1, color = PlayerColor.GREEN, name = "Trailer", isAi = false),
+    )
+    val tokens = mapOf(
+      PlayerColor.RED to listOf(
+        TokenState(id = 0, color = PlayerColor.RED, progress = 50),
+        TokenState(id = 1, color = PlayerColor.RED, progress = 40),
+      ),
+      PlayerColor.GREEN to listOf(
+        TokenState(id = 0, color = PlayerColor.GREEN, progress = -1),
+        TokenState(id = 1, color = PlayerColor.GREEN, progress = -1),
+      ),
+    )
+    val chances = LudoEngine.estimateWinChances(players, tokens, LudoRules.classic())
+    val redPct = chances[PlayerColor.RED] ?: 0
+    val greenPct = chances[PlayerColor.GREEN] ?: 0
+    assertEquals(100, redPct + greenPct)
+    assertTrue(redPct > greenPct)
+  }
+
+  @Test
+  fun `offline setup opens local tournament and game screen hides turn counter and bottom tap to roll`() {
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("welcome_play_button").performClick()
+    composeTestRule.waitForIdle()
+
+    // Enter Offline Setup -> check Local Tournament card -> launch match
+    composeTestRule.onNodeWithTag("menu_offline_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("offline_local_tournament_button").performScrollTo().assertIsDisplayed()
+
+    // Start offline match
+    composeTestRule.onNodeWithTag("start_game_button").performClick()
+    composeTestRule.waitForIdle()
+
+    // Top bar omits Turn counter and bottom Tap to Roll dock is gone
+    composeTestRule.onNodeWithTag("game_mode_badge").assertIsDisplayed()
+    composeTestRule.onNode(hasText("Turn ", substring = true)).assertDoesNotExist()
+    composeTestRule.onNodeWithTag("roll_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("player_win_chance_red", useUnmergedTree = true).assertIsDisplayed()
+
+    // Open Pause Overlay -> verify 4 primary actions + Settings popup with Mute / Board Theme / Rules
+    composeTestRule.onNodeWithTag("pause_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("pause_overlay").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("resume_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("restart_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pause_settings_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("exit_menu_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pause_mute_button").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("pause_settings_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("pause_settings_dialog", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pause_mute_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pause_board_themes_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pause_rules_button").assertIsDisplayed()
   }
 }

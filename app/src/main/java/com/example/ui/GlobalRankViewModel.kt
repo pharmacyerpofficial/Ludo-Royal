@@ -17,7 +17,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+
+enum class LeaderboardSortMode(val label: String) {
+  TOP_SCORE("Top Score"),
+  WINS("Wins"),
+  WIN_RATE("Win Rate %"),
+}
 
 sealed interface RankSyncStatus {
   data object Idle : RankSyncStatus
@@ -31,28 +38,60 @@ class GlobalRankViewModel(
   private val currentUserId: String,
 ) : ViewModel() {
 
-  val leaderboardState: StateFlow<UiState<List<LeaderboardEntry>>> =
-    repository.observeGlobalLeaderboard()
-      .map<List<LeaderboardEntry>, UiState<List<LeaderboardEntry>>> { UiState.Success(it) }
-      .catch { error ->
-        val firestoreError = generateSequence(error) { it.cause }
-          .filterIsInstance<FirebaseFirestoreException>()
-          .firstOrNull()
-        if (firestoreError == null && error is CancellationException) throw error
-        val rootError = firestoreError ?: error
-        if (BuildConfig.DEBUG) {
-          Log.w(TAG, "Error observing global leaderboard", rootError)
-        }
-        emit(UiState.Error(rootError.message ?: "Failed to load global rank"))
+  private val _sortMode = MutableStateFlow(LeaderboardSortMode.TOP_SCORE)
+  val sortMode: StateFlow<LeaderboardSortMode> = _sortMode.asStateFlow()
+
+  private val rawEntriesFlow = repository.observeGlobalLeaderboard(limit = 60L)
+    .map<List<LeaderboardEntry>, UiState<List<LeaderboardEntry>>> { UiState.Success(it) }
+    .catch { error ->
+      val firestoreError = generateSequence(error) { it.cause }
+        .filterIsInstance<FirebaseFirestoreException>()
+        .firstOrNull()
+      if (firestoreError == null && error is CancellationException) throw error
+      val rootError = firestoreError ?: error
+      if (BuildConfig.DEBUG) {
+        Log.w(TAG, "Error observing global leaderboard", rootError)
       }
-      .stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-        initialValue = UiState.Loading,
-      )
+      emit(UiState.Error(rootError.message ?: "Failed to load global rank"))
+    }
+
+  val leaderboardState: StateFlow<UiState<List<LeaderboardEntry>>> =
+    combine(rawEntriesFlow, _sortMode) { state, mode ->
+      when (state) {
+        is UiState.Success -> {
+          val sorted = when (mode) {
+            LeaderboardSortMode.TOP_SCORE -> state.data.sortedWith(
+              compareByDescending<LeaderboardEntry> { it.trophies }
+                .thenByDescending { it.wins }
+                .thenByDescending { it.winRatePercent },
+            )
+            LeaderboardSortMode.WINS -> state.data.sortedWith(
+              compareByDescending<LeaderboardEntry> { it.wins }
+                .thenByDescending { it.winRatePercent }
+                .thenByDescending { it.trophies },
+            )
+            LeaderboardSortMode.WIN_RATE -> state.data.sortedWith(
+              compareByDescending<LeaderboardEntry> { if (it.gamesPlayed > 0) it.winRatePercent else -1 }
+                .thenByDescending { it.wins }
+                .thenByDescending { it.trophies },
+            )
+          }
+          UiState.Success(sorted)
+        }
+        else -> state
+      }
+    }.stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+      initialValue = UiState.Loading,
+    )
 
   private val _syncStatus = MutableStateFlow<RankSyncStatus>(RankSyncStatus.Idle)
   val syncStatus: StateFlow<RankSyncStatus> = _syncStatus.asStateFlow()
+
+  fun setSortMode(mode: LeaderboardSortMode) {
+    _sortMode.value = mode
+  }
 
   fun syncStats(stats: LudoStats, googleFallbackName: String? = null) {
     viewModelScope.launch {

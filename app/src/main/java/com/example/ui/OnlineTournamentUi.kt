@@ -78,6 +78,16 @@ import com.example.ui.theme.MintSuccess
 import com.example.ui.theme.RedPalette
 import com.example.ui.theme.palette
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import com.example.game.LudoRules
+import kotlin.math.roundToInt
+
 @Composable
 fun OnlineTournamentTabContent(
   uid: String,
@@ -85,7 +95,15 @@ fun OnlineTournamentTabContent(
   tourneyState: OnlineTournamentUiState,
   onSelectTourney: (String?) -> Unit,
   onJoinCodeChange: (String) -> Unit,
-  onCreateTourney: (title: String, bracketSize: Int, entryFee: Int, tokensPerPlayer: Int) -> Unit,
+  onCreateTourney: (
+    title: String,
+    bracketSize: Int,
+    entryFee: Int,
+    tokensPerPlayer: Int,
+    podSize: Int,
+    simultaneousMatches: Boolean,
+    rulesTemplate: LudoRules,
+  ) -> Unit,
   onJoinTourney: (String) -> Unit,
   onLeaveOrCancelTourney: (String) -> Unit,
   onClaimCancelledRefund: (String) -> Unit,
@@ -215,6 +233,7 @@ fun OnlineTournamentTabContent(
   )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OnlineTournamentHubList(
   uid: String,
@@ -222,19 +241,34 @@ private fun OnlineTournamentHubList(
   tourneyState: OnlineTournamentUiState,
   onSelectTourney: (String?) -> Unit,
   onJoinCodeChange: (String) -> Unit,
-  onCreateTourney: (title: String, bracketSize: Int, entryFee: Int, tokensPerPlayer: Int) -> Unit,
+  onCreateTourney: (
+    title: String,
+    bracketSize: Int,
+    entryFee: Int,
+    tokensPerPlayer: Int,
+    podSize: Int,
+    simultaneousMatches: Boolean,
+    rulesTemplate: LudoRules,
+  ) -> Unit,
   onJoinTourney: (String) -> Unit,
 ) {
   var titleDraft by remember { mutableStateOf("Royal Coin Cup") }
-  var bracketSize by remember { mutableIntStateOf(4) }
+  var bracketSize by remember { mutableIntStateOf(8) }
+  var podSize by remember { mutableIntStateOf(4) }
+  var simultaneousMatches by remember { mutableStateOf(true) }
   var entryFee by remember { mutableIntStateOf(CoinEconomyCatalog.TOURNAMENT_ENTRY_FEES[1]) }
   var tokensPerPlayer by remember { mutableIntStateOf(4) }
+  var showRulesEditor by remember { mutableStateOf(false) }
+  var rulesDraft by remember { mutableStateOf(LudoRules.classic()) }
   val focusManager = LocalFocusManager.current
 
   val totalPot = CoinEconomyCatalog.calculateTournamentPot(entryFee, bracketSize)
+  val hostFee = CoinEconomyCatalog.calculateTournamentHostFee(bracketSize)
+  val totalHostStake = entryFee + hostFee
   val champPrize = CoinEconomyCatalog.calculateChampionPrize(entryFee, bracketSize)
   val runnerPrize = CoinEconomyCatalog.calculateRunnerUpPrize(entryFee, bracketSize)
-  val canAffordCreate = stats.coins >= entryFee
+  val canAffordCreate = stats.coins >= totalHostStake
+  val estimatedPodsRound1 = ((bracketSize + podSize - 1) / podSize).coerceAtLeast(1)
 
   // Create Online Coin Cup Card
   Card(
@@ -302,22 +336,95 @@ private fun OnlineTournamentHubList(
           .testTag("tourney_create_title_input"),
       )
 
-      Text(text = "Bracket Size", style = MaterialTheme.typography.labelLarge, color = ArenaTextSecondary)
-      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(4 to "4P Knockout", 8 to "8P Championship").forEach { (size, label) ->
+      // Total Players (4..100)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(text = "Total Players (4–100)", style = MaterialTheme.typography.labelLarge, color = ArenaTextSecondary)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          IconButton(
+            onClick = {
+              if (bracketSize > CoinEconomyCatalog.MIN_TOURNAMENT_PLAYERS) bracketSize--
+            },
+            enabled = bracketSize > CoinEconomyCatalog.MIN_TOURNAMENT_PLAYERS,
+            modifier = Modifier.size(36.dp).testTag("tourney_players_minus"),
+            colors = IconButtonDefaults.iconButtonColors(containerColor = ArenaSurfaceElevated, contentColor = ArenaTextPrimary),
+          ) {
+            Icon(imageVector = Icons.Rounded.Remove, contentDescription = "Decrease players", modifier = Modifier.size(16.dp))
+          }
+          Text(
+            text = "$bracketSize Players",
+            style = MaterialTheme.typography.titleSmall,
+            color = GoldAccent,
+            fontWeight = FontWeight.Bold,
+          )
+          IconButton(
+            onClick = {
+              if (bracketSize < CoinEconomyCatalog.MAX_TOURNAMENT_PLAYERS) bracketSize++
+            },
+            enabled = bracketSize < CoinEconomyCatalog.MAX_TOURNAMENT_PLAYERS,
+            modifier = Modifier.size(36.dp).testTag("tourney_players_plus"),
+            colors = IconButtonDefaults.iconButtonColors(containerColor = ArenaSurfaceElevated, contentColor = ArenaTextPrimary),
+          ) {
+            Icon(imageVector = Icons.Rounded.Add, contentDescription = "Increase players", modifier = Modifier.size(16.dp))
+          }
+        }
+      }
+      Slider(
+        value = bracketSize.toFloat(),
+        onValueChange = { bracketSize = it.roundToInt().coerceIn(CoinEconomyCatalog.MIN_TOURNAMENT_PLAYERS, CoinEconomyCatalog.MAX_TOURNAMENT_PLAYERS) },
+        valueRange = CoinEconomyCatalog.MIN_TOURNAMENT_PLAYERS.toFloat()..CoinEconomyCatalog.MAX_TOURNAMENT_PLAYERS.toFloat(),
+        colors = SliderDefaults.colors(thumbColor = GoldAccent, activeTrackColor = GoldAccent),
+        modifier = Modifier.testTag("tourney_players_slider"),
+      )
+      FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        listOf(4, 8, 16, 32, 64, 100).forEach { size ->
           val selected = bracketSize == size
+          Surface(
+            modifier = Modifier
+              .heightIn(min = 40.dp)
+              .clip(RoundedCornerShape(10.dp))
+              .clickable { bracketSize = size }
+              .testTag("tourney_size_$size"),
+            shape = RoundedCornerShape(10.dp),
+            color = if (selected) GoldAccent else ArenaSurfaceElevated,
+            border = BorderStroke(1.dp, if (selected) GoldAccent else ArenaOutline),
+          ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+              Text(
+                text = "${size}P",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) Color(0xFF231900) else ArenaTextPrimary,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+          }
+        }
+      }
+
+      // Pod Size (2P / 3P / 4P per match, 1st advances)
+      Text(text = "Players Per Match (1st Advances)", style = MaterialTheme.typography.labelLarge, color = ArenaTextSecondary)
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(2 to "2P Duel", 3 to "3P Pod", 4 to "4P Pod").forEach { (pod, label) ->
+          val selected = podSize == pod
           Surface(
             modifier = Modifier
               .weight(1f)
               .heightIn(min = 48.dp)
               .clip(RoundedCornerShape(12.dp))
-              .clickable { bracketSize = size }
-              .testTag("tourney_size_$size"),
+              .clickable { podSize = pod }
+              .testTag("tourney_pod_$pod"),
             shape = RoundedCornerShape(12.dp),
             color = if (selected) GoldAccent else ArenaSurfaceElevated,
             border = BorderStroke(1.dp, if (selected) GoldAccent else ArenaOutline),
           ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
               Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
@@ -329,11 +436,45 @@ private fun OnlineTournamentHubList(
         }
       }
 
+      // Schedule Mode
+      Text(
+        text = "Match Schedule ($estimatedPodsRound1 Round-1 Pod${if (estimatedPodsRound1 == 1) "" else "s"})",
+        style = MaterialTheme.typography.labelLarge,
+        color = ArenaTextSecondary,
+      )
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(true to "All Pods At Once", false to "One Match At A Time").forEach { (simMode, label) ->
+          val selected = simultaneousMatches == simMode
+          Surface(
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .clip(RoundedCornerShape(12.dp))
+              .clickable { simultaneousMatches = simMode }
+              .testTag(if (simMode) "tourney_schedule_simultaneous" else "tourney_schedule_sequential"),
+            shape = RoundedCornerShape(12.dp),
+            color = if (selected) BluePalette.primary else ArenaSurfaceElevated,
+            border = BorderStroke(1.dp, if (selected) BluePalette.highlight else ArenaOutline),
+          ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+              Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) Color.White else ArenaTextPrimary,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+      }
+
       Text(text = "Entry Stake (Coins)", style = MaterialTheme.typography.labelLarge, color = ArenaTextSecondary)
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         CoinEconomyCatalog.TOURNAMENT_ENTRY_FEES.forEach { fee ->
           val selected = entryFee == fee
-          val affordable = stats.coins >= fee
+          val affordable = stats.coins >= (fee + hostFee)
           Surface(
             modifier = Modifier
               .weight(1f)
@@ -361,7 +502,7 @@ private fun OnlineTournamentHubList(
         }
       }
 
-      Text(text = "Tokens per Duel", style = MaterialTheme.typography.labelLarge, color = ArenaTextSecondary)
+      Text(text = "Tokens per Match", style = MaterialTheme.typography.labelLarge, color = ArenaTextSecondary)
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(1 to "1 Blitz", 2 to "2 Fast", 4 to "4 Classic").forEach { (tokens, label) ->
           val selected = tokensPerPlayer == tokens
@@ -370,7 +511,10 @@ private fun OnlineTournamentHubList(
               .weight(1f)
               .heightIn(min = 48.dp)
               .clip(RoundedCornerShape(12.dp))
-              .clickable { tokensPerPlayer = tokens }
+              .clickable {
+                tokensPerPlayer = tokens
+                rulesDraft = rulesDraft.copy(tokensPerPlayer = tokens)
+              }
               .testTag("tourney_tokens_$tokens"),
             shape = RoundedCornerShape(12.dp),
             color = if (selected) GoldAccent else ArenaSurfaceElevated,
@@ -388,38 +532,97 @@ private fun OnlineTournamentHubList(
         }
       }
 
+      // Host Custom Rules Toggle & Editor
+      OutlinedButton(
+        onClick = { showRulesEditor = !showRulesEditor },
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 48.dp)
+          .testTag("tourney_customize_rules_toggle"),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+        colors = ButtonDefaults.outlinedButtonColors(
+          containerColor = ArenaSurfaceElevated,
+          contentColor = GoldAccent,
+        ),
+      ) {
+        Icon(imageVector = Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = if (showRulesEditor) {
+            "Hide Cup Rules (${if (rulesDraft.isClassicPreset) "Classic" else "Custom"})"
+          } else {
+            "Host Rules: ${if (rulesDraft.isClassicPreset) "Classic Preset" else "Custom Rules"} — Tap to Edit"
+          },
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+
+      if (showRulesEditor) {
+        RulesSetupSection(
+          rules = rulesDraft,
+          playerCount = podSize,
+          onRulesChanged = { transform ->
+            val next = transform(rulesDraft)
+            rulesDraft = next
+            tokensPerPlayer = next.tokensPerPlayer.coerceIn(1, 4)
+          },
+        )
+      }
+
+      // Host Fee & Prize Breakdown
       Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         color = ArenaSurfaceElevated,
         border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.4f)),
       ) {
-        Row(
+        Column(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
           Text(
-            text = "1st: +$champPrize Coins",
+            text = "Host Stake: $entryFee Entry + $hostFee Host Fee (2 × $bracketSize) = $totalHostStake Coins",
             style = MaterialTheme.typography.labelMedium,
-            color = GoldAccent,
-            fontWeight = FontWeight.Bold,
+            color = ArenaTextPrimary,
+            fontWeight = FontWeight.SemiBold,
           )
-          Text(
-            text = "2nd: +$runnerPrize Coins",
-            style = MaterialTheme.typography.labelMedium,
-            color = MintSuccess,
-            fontWeight = FontWeight.Bold,
-          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = "1st: +$champPrize Coins",
+              style = MaterialTheme.typography.labelMedium,
+              color = GoldAccent,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = "2nd: +$runnerPrize Coins",
+              style = MaterialTheme.typography.labelMedium,
+              color = MintSuccess,
+              fontWeight = FontWeight.Bold,
+            )
+          }
         }
       }
 
       Button(
         onClick = {
           focusManager.clearFocus()
-          onCreateTourney(titleDraft.trim().ifEmpty { "Coin Cup" }, bracketSize, entryFee, tokensPerPlayer)
+          onCreateTourney(
+            titleDraft.trim().ifEmpty { "Coin Cup" },
+            bracketSize,
+            entryFee,
+            tokensPerPlayer,
+            podSize,
+            simultaneousMatches,
+            rulesDraft.copy(tokensPerPlayer = tokensPerPlayer),
+          )
         },
         enabled = !tourneyState.isBusy && canAffordCreate,
         modifier = Modifier
@@ -441,9 +644,9 @@ private fun OnlineTournamentHubList(
           Spacer(modifier = Modifier.width(8.dp))
           Text(
             text = if (canAffordCreate) {
-              "Stake $entryFee Coins & Create Cup"
+              "Stake $totalHostStake Coins & Create Cup"
             } else {
-              "Need $entryFee Coins to Enter"
+              "Need $totalHostStake Coins ($entryFee + $hostFee Fee)"
             },
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
@@ -796,8 +999,10 @@ private fun OnlineTournamentDetailView(
         color = ArenaTextPrimary,
         fontWeight = FontWeight.Bold,
       )
+      val scheduleDesc = if (tourney.simultaneousMatches) "Simultaneous Pods" else "Sequential (1 at a time)"
+      val rulesDesc = if (tourney.rules.isClassicPreset) "Classic Rules" else "Custom Rules"
       Text(
-        text = "${tourney.bracketSize}P Knockout • Entry ${tourney.entryFee} Coins • ${tourney.tokensPerPlayer} Tokens • Status: ${tourney.status.uppercase()}",
+        text = "${tourney.bracketSize} Players • ${tourney.podSize}P/Pod • $scheduleDesc • Entry ${tourney.entryFee} + Host ${tourney.hostFeeCoins} Coins • ${tourney.tokensPerPlayer} Tokens • $rulesDesc",
         style = MaterialTheme.typography.bodySmall,
         color = ArenaTextSecondary,
       )
@@ -862,14 +1067,18 @@ private fun OnlineTournamentDetailView(
           "waiting" -> {
             val openSeats = (tourney.bracketSize - tourney.participants.size).coerceAtLeast(0)
             if (openSeats > 0) {
-              "Schedule: Starts live once $openSeats more player${if (openSeats == 1) "" else "s"} enter & host locks bracket • 100% entry fee refund on leave or cancel."
+              "Schedule: Starts live once $openSeats more player${if (openSeats == 1) "" else "s"} enter & host locks bracket • Entry & Host Fees refund 100% on cancel."
             } else {
-              "Schedule: All ${tourney.bracketSize} seats filled — ready for ${tourney.hostName} to lock & start Round 1."
+              "Schedule: All ${tourney.bracketSize} seats filled — ready for ${tourney.hostName} to lock & start Phase 1 (${tourney.podSize}P Pods, $scheduleDesc)."
             }
           }
           "playing" -> {
-            val stages = if (tourney.bracketSize == 8) "Quarterfinals -> Semifinals -> Grand Final" else "Semifinals -> Grand Final"
-            "Schedule: Live Knockout ($stages) • Winner takes ${tourney.championPrizeCoins}, Runner-Up takes ${tourney.runnerUpPrizeCoins} Coins."
+            val modeDetail = if (tourney.simultaneousMatches) {
+              "All pods in each phase run simultaneously — 1st place in each pod advances."
+            } else {
+              "Matches play sequentially one at a time — active match: ${tourney.activeSequentialMatchId ?: "Complete"}."
+            }
+            "Schedule: $modeDetail Champion wins ${tourney.championPrizeCoins}, Runner-Up wins ${tourney.runnerUpPrizeCoins} Coins."
           }
           "cancelled" -> "Schedule: Cup cancelled before bracket lock — 100% entry fee refunded atomically."
           else -> "Completed Cup • Champion & Runner-Up verified prizes unlocked for claim."
@@ -1133,6 +1342,7 @@ private fun OnlineTournamentDetailView(
               OnlineTournamentMatchCard(
                 uid = uid,
                 match = match,
+                isPlayableNow = tourney.isMatchPlayableNow(match),
                 isBusy = isBusy,
                 onPlay = { onPlayMatch(match.matchId) },
                 onSync = { onSyncMatch(match.matchId) },
@@ -1152,17 +1362,25 @@ private fun OnlineTournamentDetailView(
 private fun OnlineTournamentMatchCard(
   uid: String,
   match: OnlineTournamentMatch,
+  isPlayableNow: Boolean,
   isBusy: Boolean,
   onPlay: () -> Unit,
   onSync: () -> Unit,
 ) {
-  val isParticipant = uid == match.player1Uid || uid == match.player2Uid
-  val p1Label = match.player1Name.ifBlank { "TBD" }
-  val p2Label = match.player2Name.ifBlank { "TBD" }
-  val winnerLabel = when (match.winnerUid) {
-    match.player1Uid -> "$p1Label Wins"
-    match.player2Uid -> "$p2Label Wins"
+  val roster = match.effectivePlayers
+  val isParticipant = match.containsUid(uid)
+  val winnerName = roster.firstOrNull { it.uid == match.winnerUid }?.name
+  val winnerLabel = when {
+    match.isBye && winnerName != null -> "$winnerName (BYE)"
+    winnerName != null -> "$winnerName Wins"
     else -> null
+  }
+  val lineupText = if (roster.isEmpty()) {
+    "Waiting for ${match.expectedPlayers} contenders…"
+  } else {
+    val filled = roster.joinToString("  vs  ") { p -> if (p.uid == uid) "${p.name} (You)" else p.name }
+    val tbdCount = (match.expectedPlayers - roster.size).coerceAtLeast(0)
+    if (tbdCount > 0) "$filled  + $tbdCount TBD" else filled
   }
 
   Surface(
@@ -1171,7 +1389,7 @@ private fun OnlineTournamentMatchCard(
       .testTag("tourney_match_card_${match.matchId}"),
     shape = RoundedCornerShape(14.dp),
     color = ArenaSurfaceElevated,
-    border = BorderStroke(1.dp, if (isParticipant && match.isReadyToPlay) GoldAccent else ArenaOutline),
+    border = BorderStroke(1.dp, if (isParticipant && isPlayableNow) GoldAccent else ArenaOutline),
   ) {
     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Row(
@@ -1197,11 +1415,17 @@ private fun OnlineTournamentMatchCard(
             style = MaterialTheme.typography.labelSmall,
             color = GoldAccent,
           )
+        } else if (match.isReadyToPlay && !isPlayableNow) {
+          Text(
+            text = "Queued (Sequential)",
+            style = MaterialTheme.typography.labelSmall,
+            color = ArenaTextSecondary,
+          )
         }
       }
 
       Text(
-        text = "$p1Label  vs  $p2Label",
+        text = lineupText,
         style = MaterialTheme.typography.titleSmall,
         color = ArenaTextPrimary,
         fontWeight = FontWeight.Bold,
@@ -1211,18 +1435,27 @@ private fun OnlineTournamentMatchCard(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           Button(
             onClick = onPlay,
-            enabled = !isBusy,
+            enabled = !isBusy && isPlayableNow,
             modifier = Modifier
               .weight(1f)
               .heightIn(min = 48.dp)
               .testTag("tourney_play_match_${match.matchId}"),
             shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color(0xFF231900)),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = GoldAccent,
+              contentColor = Color(0xFF231900),
+              disabledContainerColor = ArenaSurface,
+              disabledContentColor = ArenaTextSecondary,
+            ),
           ) {
             Icon(imageVector = Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(4.dp))
             Text(
-              text = if (match.roomCode.isBlank()) "Enter Duel" else "Open Room",
+              text = when {
+                !isPlayableNow -> "Waiting Turn in Queue"
+                match.roomCode.isBlank() -> "Enter Pod Match"
+                else -> "Open Room"
+              },
               style = MaterialTheme.typography.labelLarge,
               fontWeight = FontWeight.Bold,
             )

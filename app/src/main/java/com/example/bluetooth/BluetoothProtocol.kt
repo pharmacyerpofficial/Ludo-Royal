@@ -29,6 +29,7 @@ sealed interface BluetoothMessage {
   data class StartMatch(
     val config: MatchConfig,
     val assignedColor: PlayerColor,
+    val tournamentMatchLabel: String? = null,
   ) : BluetoothMessage
 
   data object ActionRoll : BluetoothMessage
@@ -136,6 +137,9 @@ object BluetoothProtocol {
         json.put("type", "START_MATCH")
         json.put("config", encodeConfig(msg.config))
         json.put("assignedColor", msg.assignedColor.name)
+        if (!msg.tournamentMatchLabel.isNullOrBlank()) {
+          json.put("tournamentMatchLabel", msg.tournamentMatchLabel)
+        }
       }
       BluetoothMessage.ActionRoll -> {
         json.put("type", "ACTION_ROLL")
@@ -268,6 +272,7 @@ object BluetoothProtocol {
         "START_MATCH" -> BluetoothMessage.StartMatch(
           config = decodeConfig(json.getJSONObject("config")),
           assignedColor = parseColor(json.optString("assignedColor")) ?: PlayerColor.GREEN,
+          tournamentMatchLabel = json.optString("tournamentMatchLabel").takeIf { it.isNotBlank() },
         )
         "ACTION_ROLL" -> BluetoothMessage.ActionRoll
         "ROLL_RESULT" -> {

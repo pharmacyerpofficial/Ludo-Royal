@@ -2,8 +2,11 @@ package com.example.data
 
 import android.content.Context
 import com.example.R
+import com.example.game.CaptureMode
+import com.example.game.CapturePenalty
 import com.example.game.LudoRules
-import com.example.game.PlayerColor
+import com.example.game.ThreeSixesPenalty
+import com.example.game.WinCondition
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -42,7 +45,7 @@ class OnlineTournamentRepository(
     emitAll(
       db.collection(path)
         .whereEqualTo("publicListing", true)
-        .limit(25)
+        .limit(30)
         .snapshots()
         .map { snapshot ->
           snapshot.documents.mapNotNull(::parseTournament)
@@ -68,7 +71,7 @@ class OnlineTournamentRepository(
     emitAll(
       db.collection(path)
         .whereArrayContains("participantUids", uid)
-        .limit(15)
+        .limit(20)
         .snapshots()
         .map { snapshot ->
           snapshot.documents.mapNotNull(::parseTournament)
@@ -122,11 +125,25 @@ class OnlineTournamentRepository(
     tokensPerPlayer: Int,
     playerName: String,
     avatarId: Int,
+    podSize: Int = 2,
+    simultaneousMatches: Boolean = true,
+    rulesTemplate: LudoRules = LudoRules.classic(),
   ): Result<OnlineTournament> {
-    val size = if (bracketSize >= 8) 8 else 4
+    val size = bracketSize.coerceIn(
+      CoinEconomyCatalog.MIN_TOURNAMENT_PLAYERS,
+      CoinEconomyCatalog.MAX_TOURNAMENT_PLAYERS,
+    )
+    val safePod = podSize.coerceIn(2, 4)
     val fee = if (entryFee in CoinEconomyCatalog.TOURNAMENT_ENTRY_FEES) entryFee else 100
-    val tokens = if (tokensPerPlayer in setOf(1, 2, 4)) tokensPerPlayer else 4
-    val cleanTitle = title.trim().ifBlank { "$fee Coin Cup" }.take(36)
+    val hostFee = CoinEconomyCatalog.calculateTournamentHostFee(size)
+    val tokens = tokensPerPlayer.coerceIn(1, 4)
+    val normalizedRules = rulesTemplate.copy(
+      tokensPerPlayer = tokens,
+      diceCount = rulesTemplate.diceCount.coerceIn(1, 2),
+      teamMode = false,
+      winCondition = WinCondition.FIRST_TO_FINISH,
+    )
+    val cleanTitle = title.trim().ifBlank { "$fee Coin Cup ($size)" }.take(36)
     val cleanName = playerName.trim().ifBlank { "Player" }.take(24)
     val safeAvatar = avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID)
 
@@ -141,14 +158,15 @@ class OnlineTournamentRepository(
       }
 
       val userRef = db.collection("users").document(uid)
-      val txId = "tourney_in_${tourneyId}_$uid"
-      val ledgerRef = userRef.collection("coin_ledger").document(txId)
+      val entryTxId = "tourney_in_${tourneyId}_$uid"
+      val entryLedgerRef = userRef.collection("coin_ledger").document(entryTxId)
       val hostParticipant = OnlineTournamentParticipant(
         uid = uid,
         name = cleanName,
         avatarId = safeAvatar,
         seed = 1,
       )
+      val totalNeeded = fee + hostFee
 
       db.runTransaction { tx ->
         val userSnap = tx.get(userRef)
@@ -156,18 +174,20 @@ class OnlineTournamentRepository(
           throw IllegalStateException("Syncing player profile... retry in a moment.")
         }
         val currentCoins = ((userSnap.get("coins") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
-        if (currentCoins < fee) {
-          throw IllegalStateException("Insufficient Coins: need $fee Coins to host this tournament.")
+        if (currentCoins < totalNeeded) {
+          throw IllegalStateException(
+            "Insufficient Coins: need $totalNeeded Coins ($fee Entry + $hostFee Host Fee for $size players).",
+          )
         }
-        val afterCoins = currentCoins - fee
+        val afterCoins = currentCoins - totalNeeded
 
         tx.set(
-          ledgerRef,
+          entryLedgerRef,
           mapOf(
-            "txId" to txId,
+            "txId" to entryTxId,
             "userId" to uid,
             "type" to "TOURNAMENT_ENTRY",
-            "delta" to -fee,
+            "delta" to -totalNeeded,
             "balanceBefore" to currentCoins,
             "balanceAfter" to afterCoins,
             "unlockedItem" to "",
@@ -184,7 +204,7 @@ class OnlineTournamentRepository(
           userRef,
           mapOf(
             "coins" to afterCoins,
-            "lastLedgerTxId" to txId,
+            "lastLedgerTxId" to entryTxId,
             "updatedAt" to FieldValue.serverTimestamp(),
           ),
         )
@@ -197,8 +217,12 @@ class OnlineTournamentRepository(
             "hostName" to cleanName,
             "status" to "waiting",
             "bracketSize" to size,
+            "podSize" to safePod,
+            "simultaneousMatches" to simultaneousMatches,
+            "hostFeeCoins" to hostFee,
             "entryFee" to fee,
             "tokensPerPlayer" to tokens,
+            "rules" to encodeRules(normalizedRules),
             "publicListing" to true,
             "participantUids" to listOf(uid),
             "participants" to listOf(encodeParticipant(hostParticipant)),
@@ -221,8 +245,12 @@ class OnlineTournamentRepository(
           hostName = cleanName,
           status = "waiting",
           bracketSize = size,
+          podSize = safePod,
+          simultaneousMatches = simultaneousMatches,
+          hostFeeCoins = hostFee,
           entryFee = fee,
           tokensPerPlayer = tokens,
+          rules = normalizedRules,
           publicListing = true,
           participantUids = listOf(uid),
           participants = listOf(hostParticipant),
@@ -412,7 +440,6 @@ class OnlineTournamentRepository(
         0
       }.await()
 
-      // If host cancelled above, claim host's atomic refund right away.
       val postSnap = tourneyRef.get().await()
       val postTourney = parseTournament(postSnap)
       if (postTourney?.status == "cancelled" && uid in postTourney.participantUids) {
@@ -438,15 +465,19 @@ class OnlineTournamentRepository(
       val refLedgerRef = userRef.collection("coin_ledger").document(refTxId)
 
       val refunded = db.runTransaction { tx ->
-        if (tx.get(refLedgerRef).exists()) return@runTransaction 0
         val tourneySnap = tx.get(tourneyRef)
         val tourney = parseTournament(tourneySnap) ?: return@runTransaction 0
         if (tourney.status != "cancelled" || uid !in tourney.participantUids) {
           return@runTransaction 0
         }
+        if (tx.get(refLedgerRef).exists()) return@runTransaction 0
+
+        val refundAmount = tourney.entryFee + (if (tourney.hostUid == uid) tourney.hostFeeCoins else 0)
+        if (refundAmount <= 0) return@runTransaction 0
+
         val userSnap = tx.get(userRef)
         val currentCoins = ((userSnap.get("coins") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
-        val afterCoins = currentCoins + tourney.entryFee
+        val afterCoins = currentCoins + refundAmount
 
         tx.set(
           refLedgerRef,
@@ -454,7 +485,7 @@ class OnlineTournamentRepository(
             "txId" to refTxId,
             "userId" to uid,
             "type" to "TOURNAMENT_REFUND",
-            "delta" to tourney.entryFee,
+            "delta" to refundAmount,
             "balanceBefore" to currentCoins,
             "balanceAfter" to afterCoins,
             "unlockedItem" to "",
@@ -475,7 +506,7 @@ class OnlineTournamentRepository(
             "updatedAt" to FieldValue.serverTimestamp(),
           ),
         )
-        tourney.entryFee
+        refundAmount
       }.await()
 
       Result.success(refunded)
@@ -503,6 +534,7 @@ class OnlineTournamentRepository(
         val matches = OnlineTournamentEngine.generateInitialMatches(
           participants = tourney.participants,
           bracketSize = tourney.bracketSize,
+          podSize = tourney.podSize,
         )
         tx.update(
           tourneyRef,
@@ -536,11 +568,14 @@ class OnlineTournamentRepository(
     val uid = requireUserId()
     val match = tourney.matches.firstOrNull { it.matchId == matchId }
       ?: return Result.failure(IllegalArgumentException("Bracket match $matchId not found."))
-    if (uid != match.player1Uid && uid != match.player2Uid) {
-      return Result.failure(IllegalStateException("You are not assigned to this bracket match."))
+    if (!match.containsUid(uid)) {
+      return Result.failure(IllegalStateException("You are not assigned to this pod match."))
     }
     if (match.winnerUid.isNotBlank()) {
-      return Result.failure(IllegalStateException("This bracket duel has already finished."))
+      return Result.failure(IllegalStateException("This match has already finished."))
+    }
+    if (!tourney.isMatchPlayableNow(match)) {
+      return Result.failure(IllegalStateException("Host set Sequential Mode — wait for the active pod match to finish."))
     }
 
     var staleClosedCode = ""
@@ -553,35 +588,34 @@ class OnlineTournamentRepository(
         "waiting", "playing" -> return onlineRepo.joinRoom(match.roomCode, playerName, avatarId, tokenStyle)
         "finished" -> {
           syncMatchResultFromRoom(tourney.tourneyId, matchId)
-          return Result.failure(IllegalStateException("Duel finished — bracket updated."))
+          return Result.failure(IllegalStateException("Match finished — bracket updated."))
         }
         "closed" -> staleClosedCode = match.roomCode
         else -> if (existingSnap?.exists() != true) staleClosedCode = match.roomCode
       }
     }
 
-    val duelRules = LudoRules.classic().copy(tokensPerPlayer = tourney.tokensPerPlayer)
     val roomCodeCandidate = if (staleClosedCode.isBlank()) {
       "TM${tourney.tourneyId.take(7)}$matchId".uppercase().take(16)
     } else {
       "TM${tourney.tourneyId.take(5)}$matchId${Random.nextInt(10, 99)}".uppercase().take(16)
     }
 
-    // Attempt creation; if opponent created the fresh room simultaneously, join instead.
     val createRes = onlineRepo.createTournamentDuelRoom(
       roomCode = roomCodeCandidate,
       playerName = playerName,
       avatarId = avatarId,
-      tokensPerPlayer = duelRules.tokensPerPlayer,
+      tokensPerPlayer = tourney.tokensPerPlayer,
       tourneyId = tourney.tourneyId,
       matchId = matchId,
       tokenStyle = tokenStyle,
+      podSize = match.expectedPlayers.coerceIn(2, 4),
+      rulesTemplate = tourney.rules,
     )
     val room = createRes.getOrElse {
       return onlineRepo.joinRoom(roomCodeCandidate, playerName, avatarId, tokenStyle)
     }
 
-    // Bind roomCode on the tournament match document if empty or replacing a closed room.
     val tourneyRef = db.collection("online_tournaments").document(tourney.tourneyId)
     db.runTransaction { tx ->
       val snap = tx.get(tourneyRef)
@@ -625,6 +659,7 @@ class OnlineTournamentRepository(
         return Result.success(tourney)
       }
       val winnerUid = room.winnerUids.first()
+      val runnerUpOverride = room.standingsUids.getOrNull(1).orEmpty()
 
       val updated = db.runTransaction { tx ->
         val latestSnap = tx.get(tourneyRef)
@@ -632,7 +667,12 @@ class OnlineTournamentRepository(
         val latestMatch = latest.matches.firstOrNull { it.matchId == matchId } ?: return@runTransaction latest
         if (latestMatch.winnerUid.isNotBlank()) return@runTransaction latest
 
-        val advance = OnlineTournamentEngine.advanceMatchWinner(latest.matches, matchId, winnerUid)
+        val advance = OnlineTournamentEngine.advanceMatchWinner(
+          matches = latest.matches,
+          matchId = matchId,
+          winnerUid = winnerUid,
+          runnerUpUidOverride = runnerUpOverride,
+        )
         tx.update(
           tourneyRef,
           mapOf(
@@ -749,11 +789,24 @@ class OnlineTournamentRepository(
 
     val matches = (data["matches"] as? List<*>)?.mapNotNull { entry ->
       val m = entry as? Map<*, *> ?: return@mapNotNull null
+      val podPlayers = (m["players"] as? List<*>)?.mapNotNull { pEntry ->
+        val pm = pEntry as? Map<*, *> ?: return@mapNotNull null
+        val pUid = (pm["uid"] as? String) ?: return@mapNotNull null
+        OnlineTournamentParticipant(
+          uid = pUid,
+          name = (pm["name"] as? String) ?: "Player",
+          avatarId = ((pm["avatarId"] as? Number)?.toInt() ?: 0).coerceIn(0, LudoStats.MAX_AVATAR_ID),
+          seed = ((pm["seed"] as? Number)?.toInt() ?: 1).coerceAtLeast(1),
+        )
+      }.orEmpty()
       OnlineTournamentMatch(
         matchId = (m["matchId"] as? String) ?: return@mapNotNull null,
         roundIndex = ((m["roundIndex"] as? Number)?.toInt() ?: 0),
         roundLabel = (m["roundLabel"] as? String) ?: "Round",
         slotIndex = ((m["slotIndex"] as? Number)?.toInt() ?: 0),
+        expectedPlayers = ((m["expectedPlayers"] as? Number)?.toInt() ?: 2).coerceIn(1, 4),
+        isBye = (m["isBye"] as? Boolean) ?: false,
+        players = podPlayers,
         player1Uid = (m["player1Uid"] as? String).orEmpty(),
         player1Name = (m["player1Name"] as? String).orEmpty(),
         player1AvatarId = ((m["player1AvatarId"] as? Number)?.toInt() ?: 0).coerceIn(0, LudoStats.MAX_AVATAR_ID),
@@ -767,15 +820,23 @@ class OnlineTournamentRepository(
       )
     }.orEmpty()
 
+    val bracketSize = ((data["bracketSize"] as? Number)?.toInt() ?: 4)
+    val tokensPerPlayer = ((data["tokensPerPlayer"] as? Number)?.toInt() ?: 4).coerceIn(1, 4)
+    val rules = decodeRules(data["rules"] as? Map<*, *>, tokensPerPlayer)
+
     return OnlineTournament(
       tourneyId = tourneyId,
       title = (data["title"] as? String) ?: "Coin Cup",
       hostUid = hostUid,
       hostName = (data["hostName"] as? String) ?: "Host",
       status = (data["status"] as? String) ?: "waiting",
-      bracketSize = ((data["bracketSize"] as? Number)?.toInt() ?: 4),
+      bracketSize = bracketSize,
+      podSize = ((data["podSize"] as? Number)?.toInt() ?: 2).coerceIn(2, 4),
+      simultaneousMatches = (data["simultaneousMatches"] as? Boolean) ?: true,
+      hostFeeCoins = ((data["hostFeeCoins"] as? Number)?.toInt() ?: (bracketSize * 2)),
       entryFee = ((data["entryFee"] as? Number)?.toInt() ?: 100),
-      tokensPerPlayer = ((data["tokensPerPlayer"] as? Number)?.toInt() ?: 4),
+      tokensPerPlayer = tokensPerPlayer,
+      rules = rules,
       publicListing = (data["publicListing"] as? Boolean) ?: false,
       participantUids = (data["participantUids"] as? List<*>)?.mapNotNull { it as? String }.orEmpty(),
       participants = participants,
@@ -799,17 +860,74 @@ class OnlineTournamentRepository(
     "roundIndex" to m.roundIndex,
     "roundLabel" to m.roundLabel,
     "slotIndex" to m.slotIndex,
-    "player1Uid" to m.player1Uid,
-    "player1Name" to m.player1Name,
-    "player1AvatarId" to m.player1AvatarId,
-    "player2Uid" to m.player2Uid,
-    "player2Name" to m.player2Name,
-    "player2AvatarId" to m.player2AvatarId,
+    "expectedPlayers" to m.expectedPlayers.coerceIn(1, 4),
+    "isBye" to m.isBye,
+    "players" to m.effectivePlayers.map(::encodeParticipant),
+    "player1Uid" to (m.effectivePlayers.getOrNull(0)?.uid ?: m.player1Uid),
+    "player1Name" to (m.effectivePlayers.getOrNull(0)?.name ?: m.player1Name),
+    "player1AvatarId" to (m.effectivePlayers.getOrNull(0)?.avatarId ?: m.player1AvatarId),
+    "player2Uid" to (m.effectivePlayers.getOrNull(1)?.uid ?: m.player2Uid),
+    "player2Name" to (m.effectivePlayers.getOrNull(1)?.name ?: m.player2Name),
+    "player2AvatarId" to (m.effectivePlayers.getOrNull(1)?.avatarId ?: m.player2AvatarId),
     "winnerUid" to m.winnerUid,
     "roomCode" to m.roomCode,
     "nextMatchId" to m.nextMatchId,
     "nextSlot" to m.nextSlot,
   )
+
+  private fun encodeRules(r: LudoRules): Map<String, Any> = mapOf(
+    "needSixToLeaveHome" to r.needSixToLeaveHome,
+    "needOneOrSixToLeaveHome" to r.needOneOrSixToLeaveHome,
+    "tokensPerPlayer" to r.tokensPerPlayer.coerceIn(1, 4),
+    "captureMode" to r.captureMode.name,
+    "needSixToCapture" to r.needSixToCapture,
+    "capturePenalty" to r.capturePenalty.name,
+    "safeStarSquares" to r.safeStarSquares,
+    "extraTurnOnSix" to r.extraTurnOnSix,
+    "extraTurnOnCapture" to r.extraTurnOnCapture,
+    "extraTurnOnCenter" to r.extraTurnOnCenter,
+    "threeSixesPenalty" to r.threeSixesPenalty.name,
+    "diceCount" to r.diceCount.coerceIn(1, 2),
+    "blockingEnabled" to r.blockingEnabled,
+    "exactRollToCenter" to r.exactRollToCenter,
+    "mustMoveIfAvailable" to r.mustMoveIfAvailable,
+    "stackedTokensMoveTogether" to r.stackedTokensMoveTogether,
+    "winCondition" to WinCondition.FIRST_TO_FINISH.name,
+    "teamMode" to false,
+    "turnTimerSeconds" to r.turnTimerSeconds,
+  )
+
+  private fun decodeRules(raw: Map<*, *>?, fallbackTokens: Int): LudoRules {
+    val classic = LudoRules.classic().copy(tokensPerPlayer = fallbackTokens.coerceIn(1, 4))
+    if (raw == null) return classic
+    return LudoRules(
+      needSixToLeaveHome = (raw["needSixToLeaveHome"] as? Boolean) ?: classic.needSixToLeaveHome,
+      needOneOrSixToLeaveHome = (raw["needOneOrSixToLeaveHome"] as? Boolean) ?: classic.needOneOrSixToLeaveHome,
+      tokensPerPlayer = ((raw["tokensPerPlayer"] as? Number)?.toInt() ?: classic.tokensPerPlayer).coerceIn(1, 4),
+      captureMode = (raw["captureMode"] as? String)
+        ?.let { n -> enumValues<CaptureMode>().firstOrNull { it.name == n } }
+        ?: classic.captureMode,
+      needSixToCapture = (raw["needSixToCapture"] as? Boolean) ?: classic.needSixToCapture,
+      capturePenalty = (raw["capturePenalty"] as? String)
+        ?.let { n -> enumValues<CapturePenalty>().firstOrNull { it.name == n } }
+        ?: classic.capturePenalty,
+      safeStarSquares = (raw["safeStarSquares"] as? Boolean) ?: classic.safeStarSquares,
+      extraTurnOnSix = (raw["extraTurnOnSix"] as? Boolean) ?: classic.extraTurnOnSix,
+      extraTurnOnCapture = (raw["extraTurnOnCapture"] as? Boolean) ?: classic.extraTurnOnCapture,
+      extraTurnOnCenter = (raw["extraTurnOnCenter"] as? Boolean) ?: classic.extraTurnOnCenter,
+      threeSixesPenalty = (raw["threeSixesPenalty"] as? String)
+        ?.let { n -> enumValues<ThreeSixesPenalty>().firstOrNull { it.name == n } }
+        ?: classic.threeSixesPenalty,
+      diceCount = ((raw["diceCount"] as? Number)?.toInt() ?: classic.diceCount).coerceIn(1, 2),
+      blockingEnabled = (raw["blockingEnabled"] as? Boolean) ?: classic.blockingEnabled,
+      exactRollToCenter = (raw["exactRollToCenter"] as? Boolean) ?: classic.exactRollToCenter,
+      mustMoveIfAvailable = (raw["mustMoveIfAvailable"] as? Boolean) ?: classic.mustMoveIfAvailable,
+      stackedTokensMoveTogether = (raw["stackedTokensMoveTogether"] as? Boolean) ?: classic.stackedTokensMoveTogether,
+      winCondition = WinCondition.FIRST_TO_FINISH,
+      teamMode = false,
+      turnTimerSeconds = ((raw["turnTimerSeconds"] as? Number)?.toInt() ?: classic.turnTimerSeconds).coerceAtLeast(0),
+    )
+  }
 
   companion object {
     private val ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"

@@ -1,14 +1,15 @@
 package com.example.ui.theme
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -289,10 +290,10 @@ private fun backdropPaletteForTheme(boardThemeId: String): BackdropPalette = whe
 
   "board_conqueror_palace" -> BackdropPalette(
     gradientColors = listOf(
-      Color(0xFF3A125C),
-      Color(0xFF250B42),
-      Color(0xFF180A33),
-      Color(0xFF421463),
+      Color(0xFF4C1C7A),
+      Color(0xFF33145E),
+      Color(0xFF231048),
+      Color(0xFF542080),
     ),
     topLeftGlow = Color(0xFFFFE066),
     topRightGlow = Color(0xFFD8B4FE),
@@ -308,18 +309,102 @@ private fun backdropPaletteForTheme(boardThemeId: String): BackdropPalette = whe
     ),
   )
 
+  "board_sunset_amber" -> BackdropPalette(
+    gradientColors = listOf(
+      Color(0xFF9C351B),
+      Color(0xFF732234),
+      Color(0xFF4E1E4A),
+      Color(0xFFAD4716),
+    ),
+    topLeftGlow = Color(0xFFFF8F00),
+    topRightGlow = Color(0xFFFFD54F),
+    bottomLeftGlow = Color(0xFFFF5252),
+    bottomRightGlow = Color(0xFFFFAB40),
+    gridTint = Color(0xFFFFE0B2),
+    starTint = Color(0xFFFFCA28),
+    confettiColors = listOf(
+      Color(0xFFFFAB40),
+      Color(0xFFFFD54F),
+      Color(0xFFFF7043),
+      Color(0xFFFF80AB),
+    ),
+  )
+
+  "board_arctic_frost" -> BackdropPalette(
+    gradientColors = listOf(
+      Color(0xFF155E8C),
+      Color(0xFF1D74A8),
+      Color(0xFF13487A),
+      Color(0xFF1E7E9C),
+    ),
+    topLeftGlow = Color(0xFF7DD3FC),
+    topRightGlow = Color(0xFFE0F7FA),
+    bottomLeftGlow = Color(0xFF38BDF8),
+    bottomRightGlow = Color(0xFF2EE59D),
+    gridTint = Color(0xFFBAE6FD),
+    starTint = Color(0xFFE0F7FA),
+    confettiColors = listOf(
+      Color(0xFF7DD3FC),
+      Color(0xFFE0F7FA),
+      Color(0xFF38BDF8),
+      Color(0xFF6EE7B7),
+    ),
+  )
+
+  "board_cherry_blossom" -> BackdropPalette(
+    gradientColors = listOf(
+      Color(0xFF8C2455),
+      Color(0xFF6B246D),
+      Color(0xFF3E2975),
+      Color(0xFF9E315D),
+    ),
+    topLeftGlow = Color(0xFFFF80AB),
+    topRightGlow = Color(0xFFFFC1E3),
+    bottomLeftGlow = Color(0xFFF472B6),
+    bottomRightGlow = Color(0xFFFFD54F),
+    gridTint = Color(0xFFFFD6E8),
+    starTint = Color(0xFFFFB2DD),
+    confettiColors = listOf(
+      Color(0xFFFF80AB),
+      Color(0xFFFFD6E8),
+      Color(0xFFF472B6),
+      Color(0xFFFFE066),
+    ),
+  )
+
+  "board_galaxy_nebula" -> BackdropPalette(
+    gradientColors = listOf(
+      Color(0xFF2D2378),
+      Color(0xFF4E238A),
+      Color(0xFF184D8C),
+      Color(0xFF37207A),
+    ),
+    topLeftGlow = Color(0xFFA78BFA),
+    topRightGlow = Color(0xFF38BDF8),
+    bottomLeftGlow = Color(0xFFE879F9),
+    bottomRightGlow = Color(0xFFFFCA28),
+    gridTint = Color(0xFFC4B5FD),
+    starTint = Color(0xFFFFE066),
+    confettiColors = listOf(
+      Color(0xFFA78BFA),
+      Color(0xFF38BDF8),
+      Color(0xFFE879F9),
+      Color(0xFFFFD54F),
+    ),
+  )
+
   else -> BackdropPalette(
     gradientColors = listOf(
-      Color(0xFF1745A8),
-      Color(0xFF0D6B8E),
-      Color(0xFF46238B),
-      Color(0xFF0E6A58),
+      Color(0xFF1F57CC),
+      Color(0xFF127EA6),
+      Color(0xFF4F2CA3),
+      Color(0xFF137D6B),
     ),
-    topLeftGlow = Color(0xFFE53935),
-    topRightGlow = Color(0xFF00C875),
-    bottomLeftGlow = Color(0xFF1E88E5),
-    bottomRightGlow = Color(0xFFFFB300),
-    gridTint = Color(0xFFB7D6FF),
+    topLeftGlow = Color(0xFFFF5252),
+    topRightGlow = Color(0xFF2EE59D),
+    bottomLeftGlow = Color(0xFF38BDF8),
+    bottomRightGlow = Color(0xFFFFCA28),
+    gridTint = Color(0xFFC9E0FF),
     starTint = Color(0xFFFFCA28),
     confettiColors = listOf(
       Color(0xFFFF5A52),
@@ -349,155 +434,150 @@ fun LudoColorfulBackground(
         ),
       ),
   ) {
-    Canvas(modifier = Modifier.fillMaxSize()) {
-      val w = size.width
-      val h = size.height
-      if (w <= 0f || h <= 0f) return@Canvas
+    Spacer(
+      modifier = Modifier
+        .fillMaxSize()
+        .drawWithCache {
+          val w = size.width
+          val h = size.height
+          if (w <= 0f || h <= 0f) {
+            onDrawBehind { }
+          } else {
+            val tlCenter = Offset(w * 0.06f, h * 0.08f)
+            val tlRadius = w * 0.62f
+            val tlBrush = Brush.radialGradient(
+              colors = listOf(palette.topLeftGlow.copy(alpha = 0.42f), Color.Transparent),
+              center = tlCenter,
+              radius = tlRadius,
+            )
 
-      // 1. Vibrant 4-House Ludo Corner Radial Blooms
-      drawCircle(
-        brush = Brush.radialGradient(
-          colors = listOf(palette.topLeftGlow.copy(alpha = 0.42f), Color.Transparent),
-          center = Offset(w * 0.06f, h * 0.08f),
-          radius = w * 0.62f,
-        ),
-        radius = w * 0.62f,
-        center = Offset(w * 0.06f, h * 0.08f),
-      )
-      drawCircle(
-        brush = Brush.radialGradient(
-          colors = listOf(palette.topRightGlow.copy(alpha = 0.36f), Color.Transparent),
-          center = Offset(w * 0.94f, h * 0.12f),
-          radius = w * 0.58f,
-        ),
-        radius = w * 0.58f,
-        center = Offset(w * 0.94f, h * 0.12f),
-      )
-      drawCircle(
-        brush = Brush.radialGradient(
-          colors = listOf(palette.bottomLeftGlow.copy(alpha = 0.36f), Color.Transparent),
-          center = Offset(w * 0.08f, h * 0.90f),
-          radius = w * 0.60f,
-        ),
-        radius = w * 0.60f,
-        center = Offset(w * 0.08f, h * 0.90f),
-      )
-      drawCircle(
-        brush = Brush.radialGradient(
-          colors = listOf(palette.bottomRightGlow.copy(alpha = 0.36f), Color.Transparent),
-          center = Offset(w * 0.92f, h * 0.88f),
-          radius = w * 0.60f,
-        ),
-        radius = w * 0.60f,
-        center = Offset(w * 0.92f, h * 0.88f),
-      )
+            val trCenter = Offset(w * 0.94f, h * 0.12f)
+            val trRadius = w * 0.58f
+            val trBrush = Brush.radialGradient(
+              colors = listOf(palette.topRightGlow.copy(alpha = 0.36f), Color.Transparent),
+              center = trCenter,
+              radius = trRadius,
+            )
 
-      // 2. Subtle Ludo Tabletop Diamond Checkered Weave
-      val cell = 64.dp.toPx()
-      val diagStroke = 1.dp.toPx()
-      var offsetX = -h
-      while (offsetX < w + h) {
-        drawLine(
-          color = palette.gridTint.copy(alpha = 0.07f),
-          start = Offset(offsetX, 0f),
-          end = Offset(offsetX + h, h),
-          strokeWidth = diagStroke,
-        )
-        drawLine(
-          color = palette.gridTint.copy(alpha = 0.06f),
-          start = Offset(offsetX + h, 0f),
-          end = Offset(offsetX, h),
-          strokeWidth = diagStroke,
-        )
-        offsetX += cell
-      }
+            val blCenter = Offset(w * 0.08f, h * 0.90f)
+            val blRadius = w * 0.60f
+            val blBrush = Brush.radialGradient(
+              colors = listOf(palette.bottomLeftGlow.copy(alpha = 0.36f), Color.Transparent),
+              center = blCenter,
+              radius = blRadius,
+            )
 
-      // 3. Corner Mini Ludo Home-Yard Motifs (4 Pawn Sockets per Quadrant)
-      val yardSize = 96.dp.toPx()
-      drawCornerLudoYard(
-        topLeft = Offset(-24.dp.toPx(), 48.dp.toPx()),
-        yardSize = yardSize,
-        houseColor = palette.topLeftGlow,
-        rotationDeg = -14f,
-      )
-      drawCornerLudoYard(
-        topLeft = Offset(w - yardSize + 22.dp.toPx(), 78.dp.toPx()),
-        yardSize = yardSize,
-        houseColor = palette.topRightGlow,
-        rotationDeg = 16f,
-      )
-      drawCornerLudoYard(
-        topLeft = Offset(-20.dp.toPx(), h - yardSize - 68.dp.toPx()),
-        yardSize = yardSize,
-        houseColor = palette.bottomLeftGlow,
-        rotationDeg = 12f,
-      )
-      drawCornerLudoYard(
-        topLeft = Offset(w - yardSize + 18.dp.toPx(), h - yardSize - 44.dp.toPx()),
-        yardSize = yardSize,
-        houseColor = palette.bottomRightGlow,
-        rotationDeg = -12f,
-      )
+            val brCenter = Offset(w * 0.92f, h * 0.88f)
+            val brRadius = w * 0.60f
+            val brBrush = Brush.radialGradient(
+              colors = listOf(palette.bottomRightGlow.copy(alpha = 0.36f), Color.Transparent),
+              center = brCenter,
+              radius = brRadius,
+            )
 
-      // 4. Ludo Safe-Star & Color Tile Accents around the periphery
-      val starPositions = listOf(
-        Offset(w * 0.16f, h * 0.24f) to 11.dp.toPx(),
-        Offset(w * 0.86f, h * 0.34f) to 13.dp.toPx(),
-        Offset(w * 0.12f, h * 0.56f) to 12.dp.toPx(),
-        Offset(w * 0.88f, h * 0.65f) to 11.dp.toPx(),
-        Offset(w * 0.50f, h * 0.14f) to 9.dp.toPx(),
-        Offset(w * 0.48f, h * 0.86f) to 10.dp.toPx(),
-      )
-      starPositions.forEachIndexed { idx, (pos, radius) ->
-        val starColor = if (idx % 2 == 0) palette.starTint else palette.confettiColors[idx % palette.confettiColors.size]
-        drawFivePointStar(
-          center = pos,
-          outerRadius = radius,
-          innerRadius = radius * 0.45f,
-          color = starColor.copy(alpha = 0.24f),
-        )
-      }
+            val topScrimBrush = Brush.verticalGradient(
+              colors = listOf(Color(0x4A091234), Color.Transparent),
+              startY = 0f,
+              endY = (h * 0.22f).coerceAtLeast(140.dp.toPx()),
+            )
 
-      // 5. Crisp geometric color tiles along outer margin
-      val tileSpecs = listOf(
-        Triple(Offset(w * 0.78f, h * 0.07f), 14.dp.toPx(), 18f),
-        Triple(Offset(w * 0.24f, h * 0.11f), 11.dp.toPx(), -22f),
-        Triple(Offset(w * 0.08f, h * 0.39f), 13.dp.toPx(), 25f),
-        Triple(Offset(w * 0.91f, h * 0.49f), 14.dp.toPx(), -18f),
-        Triple(Offset(w * 0.22f, h * 0.79f), 12.dp.toPx(), 15f),
-        Triple(Offset(w * 0.76f, h * 0.81f), 13.dp.toPx(), -24f),
-      )
-      tileSpecs.forEachIndexed { idx, (center, tileSize, angle) ->
-        val col = palette.confettiColors[idx % palette.confettiColors.size]
-        rotate(degrees = angle, pivot = center) {
-          drawRoundRect(
-            color = col.copy(alpha = 0.22f),
-            topLeft = Offset(center.x - tileSize / 2f, center.y - tileSize / 2f),
-            size = Size(tileSize, tileSize),
-            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-          )
-          drawRoundRect(
-            color = Color.White.copy(alpha = 0.18f),
-            topLeft = Offset(center.x - tileSize / 2f, center.y - tileSize / 2f),
-            size = Size(tileSize, tileSize),
-            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-            style = Stroke(width = 1.dp.toPx()),
-          )
-        }
-      }
+            val cell = 64.dp.toPx()
+            val diagStroke = 1.dp.toPx()
+            val yardSize = 96.dp.toPx()
+            val tileCorner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+            val tileStroke = Stroke(width = 1.dp.toPx())
+            val starSpecs = listOf(
+              Offset(w * 0.16f, h * 0.24f) to 11.dp.toPx(),
+              Offset(w * 0.86f, h * 0.34f) to 13.dp.toPx(),
+              Offset(w * 0.12f, h * 0.56f) to 12.dp.toPx(),
+              Offset(w * 0.88f, h * 0.65f) to 11.dp.toPx(),
+              Offset(w * 0.50f, h * 0.14f) to 9.dp.toPx(),
+              Offset(w * 0.48f, h * 0.86f) to 10.dp.toPx(),
+            ).mapIndexed { idx, (pos, radius) ->
+              val starColor = (if (idx % 2 == 0) palette.starTint else palette.confettiColors[idx % palette.confettiColors.size])
+                .copy(alpha = 0.24f)
+              buildFivePointStarPath(center = pos, outerRadius = radius, innerRadius = radius * 0.45f) to starColor
+            }
 
-      // 6. Soft top scrim for guaranteed header text & button contrast
-      drawRect(
-        brush = Brush.verticalGradient(
-          colors = listOf(
-            Color(0x4A091234),
-            Color.Transparent,
-          ),
-          startY = 0f,
-          endY = (h * 0.22f).coerceAtLeast(140.dp.toPx()),
-        ),
-      )
-    }
+            val tileSpecs = listOf(
+              Triple(Offset(w * 0.78f, h * 0.07f), 14.dp.toPx(), 18f),
+              Triple(Offset(w * 0.24f, h * 0.11f), 11.dp.toPx(), -22f),
+              Triple(Offset(w * 0.08f, h * 0.39f), 13.dp.toPx(), 25f),
+              Triple(Offset(w * 0.91f, h * 0.49f), 14.dp.toPx(), -18f),
+              Triple(Offset(w * 0.22f, h * 0.79f), 12.dp.toPx(), 15f),
+              Triple(Offset(w * 0.76f, h * 0.81f), 13.dp.toPx(), -24f),
+            )
+
+            val yardSpecs = listOf(
+              Triple(Offset(-24.dp.toPx(), 48.dp.toPx()), palette.topLeftGlow, -14f),
+              Triple(Offset(w - yardSize + 22.dp.toPx(), 78.dp.toPx()), palette.topRightGlow, 16f),
+              Triple(Offset(-20.dp.toPx(), h - yardSize - 68.dp.toPx()), palette.bottomLeftGlow, 12f),
+              Triple(Offset(w - yardSize + 18.dp.toPx(), h - yardSize - 44.dp.toPx()), palette.bottomRightGlow, -12f),
+            )
+
+            val gridPrimary = palette.gridTint.copy(alpha = 0.07f)
+            val gridSecondary = palette.gridTint.copy(alpha = 0.06f)
+
+            onDrawBehind {
+              drawCircle(brush = tlBrush, radius = tlRadius, center = tlCenter)
+              drawCircle(brush = trBrush, radius = trRadius, center = trCenter)
+              drawCircle(brush = blBrush, radius = blRadius, center = blCenter)
+              drawCircle(brush = brBrush, radius = brRadius, center = brCenter)
+
+              var offsetX = -h
+              while (offsetX < w + h) {
+                drawLine(
+                  color = gridPrimary,
+                  start = Offset(offsetX, 0f),
+                  end = Offset(offsetX + h, h),
+                  strokeWidth = diagStroke,
+                )
+                drawLine(
+                  color = gridSecondary,
+                  start = Offset(offsetX + h, 0f),
+                  end = Offset(offsetX, h),
+                  strokeWidth = diagStroke,
+                )
+                offsetX += cell
+              }
+
+              yardSpecs.forEach { (topLeft, houseColor, deg) ->
+                drawCornerLudoYard(
+                  topLeft = topLeft,
+                  yardSize = yardSize,
+                  houseColor = houseColor,
+                  rotationDeg = deg,
+                )
+              }
+
+              starSpecs.forEach { (starPath, starColor) ->
+                drawPath(path = starPath, color = starColor)
+              }
+
+              tileSpecs.forEachIndexed { idx, (center, tileSize, angle) ->
+                val col = palette.confettiColors[idx % palette.confettiColors.size]
+                rotate(degrees = angle, pivot = center) {
+                  drawRoundRect(
+                    color = col.copy(alpha = 0.22f),
+                    topLeft = Offset(center.x - tileSize / 2f, center.y - tileSize / 2f),
+                    size = Size(tileSize, tileSize),
+                    cornerRadius = tileCorner,
+                  )
+                  drawRoundRect(
+                    color = Color.White.copy(alpha = 0.18f),
+                    topLeft = Offset(center.x - tileSize / 2f, center.y - tileSize / 2f),
+                    size = Size(tileSize, tileSize),
+                    cornerRadius = tileCorner,
+                    style = tileStroke,
+                  )
+                }
+              }
+
+              drawRect(brush = topScrimBrush)
+            }
+          }
+        },
+    )
 
     Box(
       modifier = Modifier
@@ -553,12 +633,11 @@ private fun DrawScope.drawCornerLudoYard(
   }
 }
 
-private fun DrawScope.drawFivePointStar(
+private fun buildFivePointStarPath(
   center: Offset,
   outerRadius: Float,
   innerRadius: Float,
-  color: Color,
-) {
+): Path {
   val path = Path()
   val step = PI / 5.0
   var angle = -PI / 2.0
@@ -570,5 +649,5 @@ private fun DrawScope.drawFivePointStar(
     angle += step
   }
   path.close()
-  drawPath(path = path, color = color)
+  return path
 }

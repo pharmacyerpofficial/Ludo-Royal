@@ -106,6 +106,9 @@ data class LeaderboardEntry(
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
+  val winRatePercent: Int
+    get() = if (gamesPlayed > 0) ((wins * 100f) / gamesPlayed).toInt().coerceIn(0, 100) else 0
+
   fun resolvedLeagueFamily(): LeagueFamily {
     return enumValues<LeagueFamily>().firstOrNull { it.name == leagueFamily } ?: LeagueFamily.BRONZE
   }
@@ -177,11 +180,13 @@ class LeaderboardRepository(
       }.ifBlank { "Player 1" }.take(24)
 
       val clampedAvatar = stats.avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID)
-      val clampedTrophies = league.trophies.coerceIn(0, 1_000_000)
       val clampedWins = stats.quickOnlineWins.coerceIn(0, 1_000_000)
-      val clampedGames = stats.quickOnlinePlayed.coerceIn(0, 1_000_000)
+      val clampedGames = maxOf(stats.quickOnlinePlayed.coerceIn(0, 1_000_000), clampedWins)
       val clampedCaptures = stats.quickOnlineCaptures.coerceIn(0, 1_000_000)
-      val clampedStreak = stats.quickOnlineBestStreak.coerceIn(0, 1_000_000)
+      val clampedStreak = stats.quickOnlineBestStreak.coerceIn(0, clampedWins)
+      val maxAllowedTrophies = (clampedGames * 22L + clampedWins * 55L + clampedCaptures * 4L)
+        .coerceAtMost(1_000_000L).toInt()
+      val clampedTrophies = league.trophies.coerceIn(0, maxAllowedTrophies)
       val leagueTitle = league.currentTier.title.ifBlank { "Bronze III" }.take(32)
       val leagueFamily = league.currentTier.family.name
 
@@ -204,6 +209,27 @@ class LeaderboardRepository(
           )
           tx.set(docRef, createPayload)
         } else {
+          val existingName = existing.getString("displayName") ?: ""
+          val existingAvatar = (existing.get("avatarId") as? Number)?.toInt() ?: -1
+          val existingTrophies = (existing.get("trophies") as? Number)?.toInt() ?: -1
+          val existingTitle = existing.getString("leagueTitle") ?: ""
+          val existingFamily = existing.getString("leagueFamily") ?: ""
+          val existingWins = (existing.get("wins") as? Number)?.toInt() ?: -1
+          val existingGames = (existing.get("gamesPlayed") as? Number)?.toInt() ?: -1
+          val existingCaptures = (existing.get("totalCaptures") as? Number)?.toInt() ?: -1
+          val existingStreak = (existing.get("bestStreak") as? Number)?.toInt() ?: -1
+          if (existingName == effectiveName &&
+            existingAvatar == clampedAvatar &&
+            existingTrophies == clampedTrophies &&
+            existingTitle == leagueTitle &&
+            existingFamily == leagueFamily &&
+            existingWins == clampedWins &&
+            existingGames == clampedGames &&
+            existingCaptures == clampedCaptures &&
+            existingStreak == clampedStreak
+          ) {
+            return@runTransaction
+          }
           val updatePayload = mapOf(
             "displayName" to effectiveName,
             "avatarId" to clampedAvatar,

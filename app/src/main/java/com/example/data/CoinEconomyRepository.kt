@@ -62,13 +62,16 @@ class CoinEconomyRepository(
 
         val alreadyOwned = itemId in CoinEconomyCatalog.STARTER_FREE_ITEMS || itemId in unlocked
         if (alreadyOwned) {
-          tx.update(
-            userRef,
-            mapOf(
-              equipField to itemId,
-              "updatedAt" to FieldValue.serverTimestamp(),
-            ),
-          )
+          val currentlyEquipped = snap.getString(equipField) ?: ""
+          if (currentlyEquipped != itemId) {
+            tx.update(
+              userRef,
+              mapOf(
+                equipField to itemId,
+                "updatedAt" to FieldValue.serverTimestamp(),
+              ),
+            )
+          }
           return@runTransaction ShopPurchaseOutcome(
             itemId = itemId,
             unlockedNow = false,
@@ -578,13 +581,6 @@ class CoinEconomyRepository(
 
         val currentCoins = ((userSnap.get("coins") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
         val afterCoins = currentCoins + reward.coins
-        val curRerolls = ((userSnap.get("powerUpRerolls") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
-        val curShields = ((userSnap.get("powerUpShields") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
-        val curLuckySixes = ((userSnap.get("powerUpLuckySixes") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
-
-        val afterRerolls = curRerolls + reward.rerolls
-        val afterShields = curShields + reward.shields
-        val afterLuckySixes = curLuckySixes + reward.luckySixes
 
         tx.set(
           ledgerRef,
@@ -611,9 +607,6 @@ class CoinEconomyRepository(
             "coins" to afterCoins,
             "dailyLoginStreak" to nextStreak,
             "lastLoginRewardDayKey" to utcDayKey,
-            "powerUpRerolls" to afterRerolls,
-            "powerUpShields" to afterShields,
-            "powerUpLuckySixes" to afterLuckySixes,
             "lastLedgerTxId" to txId,
             "updatedAt" to FieldValue.serverTimestamp(),
           ),
@@ -625,9 +618,6 @@ class CoinEconomyRepository(
           dayKey = utcDayKey,
           reward = reward,
           newCoinBalance = afterCoins,
-          newRerolls = afterRerolls,
-          newShields = afterShields,
-          newLuckySixes = afterLuckySixes,
         )
       }.await()
 
@@ -636,39 +626,6 @@ class CoinEconomyRepository(
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.WRITE, ledgerPath)
-      Result.failure(e)
-    }
-  }
-
-  suspend fun consumePowerUp(type: PowerUpType): Result<Int> {
-    val userPath = "users/${auth.currentUser?.uid ?: "guest"}"
-    return try {
-      val uid = requireUserId()
-      val userRef = db.collection("users").document(uid)
-      val remaining = db.runTransaction { tx ->
-        val snap = tx.get(userRef)
-        if (!snap.exists()) {
-          throw IllegalStateException("Player profile is syncing; please retry.")
-        }
-        val currentCount = ((snap.get(type.firestoreField) as? Number)?.toInt() ?: 0).coerceAtLeast(0)
-        if (currentCount < 1) {
-          throw IllegalStateException("No ${type.title} left. Claim Daily Login rewards to earn more!")
-        }
-        val afterCount = currentCount - 1
-        tx.update(
-          userRef,
-          mapOf(
-            type.firestoreField to afterCount,
-            "updatedAt" to FieldValue.serverTimestamp(),
-          ),
-        )
-        afterCount
-      }.await()
-      Result.success(remaining)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.WRITE, userPath)
       Result.failure(e)
     }
   }

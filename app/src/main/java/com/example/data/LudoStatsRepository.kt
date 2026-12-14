@@ -58,12 +58,9 @@ data class LudoStats(
   val dailyQuestStreak: Int = 0,
   val lastQuestClaimDayKey: String = "",
   val dailyGrandBonusClaimed: Boolean = false,
-  // Backend-synced consecutive daily login rewards & power-ups (0 when signed out)
+  // Backend-synced consecutive daily login rewards (0 when signed out)
   val dailyLoginStreak: Int = 0,
   val lastLoginRewardDayKey: String = "",
-  val powerUpRerolls: Int = 0,
-  val powerUpShields: Int = 0,
-  val powerUpLuckySixes: Int = 0,
   val unlockedBadges: Set<String> = emptySet(),
   val equippedBadgeId: String = "",
   val claimedAchievementIds: Set<String> = emptySet(),
@@ -139,15 +136,6 @@ data class LudoStats(
 
   val nextDailyLoginCycleDay: Int
     get() = ((nextDailyLoginStreakDay - 1) % DailyLoginCatalog.SEVEN_DAY_REWARDS.size) + 1
-
-  val totalPowerUps: Int
-    get() = powerUpRerolls + powerUpShields + powerUpLuckySixes
-
-  fun powerUpCount(type: PowerUpType): Int = when (type) {
-    PowerUpType.REROLL -> powerUpRerolls
-    PowerUpType.SHIELD -> powerUpShields
-    PowerUpType.LUCKY_SIX -> powerUpLuckySixes
-  }
 
   val equippedBadge: ProfileBadge?
     get() = ProfileBadge.fromId(equippedBadgeId)?.takeIf { it.id in unlockedBadges }

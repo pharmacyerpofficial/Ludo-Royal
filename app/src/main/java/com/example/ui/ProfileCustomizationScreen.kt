@@ -260,28 +260,31 @@ fun ProfileCustomizationScreen(
               }
             }
 
-            Surface(
-              shape = RoundedCornerShape(14.dp),
-              color = ArenaSurfaceElevated,
-              border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            if (stats.isBackendEconomySynced) {
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = ArenaSurfaceElevated,
+                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+                modifier = Modifier.testTag("profile_coins_pill"),
               ) {
-                Icon(
-                  imageVector = Icons.Rounded.MonetizationOn,
-                  contentDescription = "Coins balance",
-                  tint = GoldAccent,
-                  modifier = Modifier.size(16.dp),
-                )
-                Text(
-                  text = "${stats.coins}",
-                  style = MaterialTheme.typography.labelLarge,
-                  color = GoldAccent,
-                  fontWeight = FontWeight.Bold,
-                )
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.MonetizationOn,
+                    contentDescription = "Coins balance",
+                    tint = GoldAccent,
+                    modifier = Modifier.size(16.dp),
+                  )
+                  Text(
+                    text = "${stats.coins}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = GoldAccent,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
               }
             }
           }

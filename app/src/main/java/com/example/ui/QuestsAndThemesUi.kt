@@ -74,7 +74,6 @@ import com.example.data.DailyMissionProgress
 import com.example.data.DailyMissionType
 import com.example.data.DailyQuestConstants
 import com.example.data.LudoStats
-import com.example.data.PowerUpType
 import com.example.data.ProfileBadge
 import com.example.data.ShopCategory
 import com.example.game.PlayerColor
@@ -877,7 +876,7 @@ internal fun DailyQuestsDialog(
                     val alreadyOwned = skinId in stats.unlockedItems
                     Surface(
                       shape = RoundedCornerShape(8.dp),
-                      color = Color(0xFF231C48),
+                      color = Color(0xFF4C3599),
                       border = BorderStroke(1.dp, Color(0xFFA78BFA).copy(alpha = 0.7f)),
                     ) {
                       Row(
@@ -1169,48 +1168,13 @@ internal fun DailyLoginRewardDialog(
       ) {
         Text(
           text = if (stats.isBackendEconomySynced) {
-            "Log in on consecutive UTC days for escalating bonus Coins and offline Power-Ups (Re-Roll, Safe Shield & Lucky 6)!"
+            "Log in on consecutive UTC days for escalating bonus Coins!"
           } else {
-            "Sign in with Google to claim Daily Login bonus Coins & Power-Ups safely synced to your cloud wallet."
+            "Sign in with Google to claim Daily Login bonus Coins safely synced to your cloud wallet."
           },
           style = MaterialTheme.typography.bodySmall,
           color = if (stats.isBackendEconomySynced) ArenaTextSecondary else GoldAccent,
         )
-
-        // Power-Up Inventory Summary
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          PowerUpType.entries.forEach { type ->
-            val count = stats.powerUpCount(type)
-            Surface(
-              modifier = Modifier.weight(1f),
-              shape = RoundedCornerShape(12.dp),
-              color = ArenaSurfaceElevated,
-              border = BorderStroke(1.dp, ArenaOutline),
-            ) {
-              Column(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-              ) {
-                Text(
-                  text = "$count",
-                  style = MaterialTheme.typography.titleMedium,
-                  color = GoldAccent,
-                  fontWeight = FontWeight.Bold,
-                )
-                Text(
-                  text = type.shortLabel,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = ArenaTextSecondary,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-            }
-          }
-        }
 
         if (!economyMessage.isNullOrBlank()) {
           Surface(
@@ -1358,10 +1322,10 @@ private fun DailyLoginDayTile(
         fontWeight = FontWeight.Bold,
       )
       Text(
-        text = reward.summaryLabel().substringAfter("• ", ""),
+        text = if (isJackpot) "Weekly Bonus" else "Daily Bonus",
         style = MaterialTheme.typography.labelSmall,
         color = ArenaTextSecondary,
-        maxLines = 2,
+        maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
     }

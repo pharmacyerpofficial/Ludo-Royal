@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.MonetizationOn
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -46,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -91,6 +94,7 @@ fun PauseMenuOverlay(
   canRestart: Boolean = true,
   isTournamentMatch: Boolean = false,
   isOnlineTournamentMatch: Boolean = false,
+  isBluetoothTournamentMatch: Boolean = false,
   activeBoardThemeId: String = "board_classic",
   onResume: () -> Unit,
   onToggleMute: () -> Unit,
@@ -99,6 +103,12 @@ fun PauseMenuOverlay(
   onRestart: () -> Unit,
   onExitToMenu: () -> Unit,
 ) {
+  var showSettingsDialog by remember { mutableStateOf(false) }
+
+  if (showSettingsDialog) {
+    BackHandler { showSettingsDialog = false }
+  }
+
   Box(
     modifier = Modifier
       .fillMaxSize()
@@ -127,6 +137,7 @@ fun PauseMenuOverlay(
         )
         Spacer(modifier = Modifier.height(4.dp))
 
+        // 1. Resume
         Button(
           onClick = onResume,
           modifier = Modifier
@@ -144,72 +155,7 @@ fun PauseMenuOverlay(
           Text(text = stringResource(R.string.resume_game), style = MaterialTheme.typography.titleMedium)
         }
 
-        OutlinedButton(
-          onClick = onToggleMute,
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .testTag("pause_mute_button"),
-          shape = RoundedCornerShape(16.dp),
-          border = BorderStroke(1.dp, ArenaOutline),
-          colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = ArenaSurfaceElevated,
-            contentColor = ArenaTextPrimary,
-          ),
-        ) {
-          Icon(
-            imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-            contentDescription = null,
-            tint = if (isMuted) ArenaTextSecondary else GoldAccent,
-          )
-          Spacer(modifier = Modifier.width(8.dp))
-          Text(
-            text = stringResource(if (isMuted) R.string.sound_off else R.string.sound_on),
-            style = MaterialTheme.typography.labelLarge,
-          )
-        }
-
-        if (onOpenBoardThemes != null) {
-          OutlinedButton(
-            onClick = onOpenBoardThemes,
-            modifier = Modifier
-              .fillMaxWidth()
-              .height(52.dp)
-              .testTag("pause_board_themes_button"),
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, ArenaOutline),
-            colors = ButtonDefaults.outlinedButtonColors(
-              containerColor = ArenaSurfaceElevated,
-              contentColor = ArenaTextPrimary,
-            ),
-          ) {
-            Icon(imageVector = Icons.Rounded.Palette, contentDescription = null, tint = GoldAccent)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-              text = "Board Theme: ${boardSkinTitle(activeBoardThemeId)}",
-              style = MaterialTheme.typography.labelLarge,
-            )
-          }
-        }
-
-        OutlinedButton(
-          onClick = onOpenRules,
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .testTag("pause_rules_button"),
-          shape = RoundedCornerShape(16.dp),
-          border = BorderStroke(1.dp, ArenaOutline),
-          colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = ArenaSurfaceElevated,
-            contentColor = ArenaTextPrimary,
-          ),
-        ) {
-          Icon(imageVector = Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null)
-          Spacer(modifier = Modifier.width(8.dp))
-          Text(text = stringResource(R.string.how_to_play), style = MaterialTheme.typography.labelLarge)
-        }
-
+        // 2. Restart (if allowed in this match type)
         if (canRestart) {
           OutlinedButton(
             onClick = onRestart,
@@ -230,6 +176,26 @@ fun PauseMenuOverlay(
           }
         }
 
+        // 3. Settings (hosts Sound, Board Theme & Rules inside dialog)
+        OutlinedButton(
+          onClick = { showSettingsDialog = true },
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .testTag("pause_settings_button"),
+          shape = RoundedCornerShape(16.dp),
+          border = BorderStroke(1.dp, ArenaOutline),
+          colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = ArenaSurfaceElevated,
+            contentColor = ArenaTextPrimary,
+          ),
+        ) {
+          Icon(imageVector = Icons.Rounded.Settings, contentDescription = null, tint = GoldAccent)
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(text = "Settings", style = MaterialTheme.typography.labelLarge)
+        }
+
+        // 4. Exit
         OutlinedButton(
           onClick = onExitToMenu,
           modifier = Modifier
@@ -248,6 +214,7 @@ fun PauseMenuOverlay(
           Text(
             text = when {
               isOnlineTournamentMatch -> "Back to Coin Cup"
+              isBluetoothTournamentMatch -> "Back to Cup"
               isTournamentMatch -> "Back to Bracket"
               else -> stringResource(R.string.exit_to_menu)
             },
@@ -256,6 +223,97 @@ fun PauseMenuOverlay(
         }
       }
     }
+
+    LudoModalDialog(
+      visible = showSettingsDialog,
+      onDismissRequest = { showSettingsDialog = false },
+      title = {
+        Text(text = "Game Settings", style = MaterialTheme.typography.headlineSmall)
+      },
+      text = {
+        Column(
+          modifier = Modifier.testTag("pause_settings_dialog"),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          OutlinedButton(
+            onClick = onToggleMute,
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(50.dp)
+              .testTag("pause_mute_button"),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, ArenaOutline),
+            colors = ButtonDefaults.outlinedButtonColors(
+              containerColor = ArenaSurfaceElevated,
+              contentColor = ArenaTextPrimary,
+            ),
+          ) {
+            Icon(
+              imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+              contentDescription = null,
+              tint = if (isMuted) ArenaTextSecondary else GoldAccent,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text = stringResource(if (isMuted) R.string.sound_off else R.string.sound_on),
+              style = MaterialTheme.typography.labelLarge,
+            )
+          }
+
+          if (onOpenBoardThemes != null) {
+            OutlinedButton(
+              onClick = {
+                showSettingsDialog = false
+                onOpenBoardThemes()
+              },
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .testTag("pause_board_themes_button"),
+              shape = RoundedCornerShape(14.dp),
+              border = BorderStroke(1.dp, ArenaOutline),
+              colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = ArenaSurfaceElevated,
+                contentColor = ArenaTextPrimary,
+              ),
+            ) {
+              Icon(imageVector = Icons.Rounded.Palette, contentDescription = null, tint = GoldAccent)
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(
+                text = "Board Theme: ${boardSkinTitle(activeBoardThemeId)}",
+                style = MaterialTheme.typography.labelLarge,
+              )
+            }
+          }
+
+          OutlinedButton(
+            onClick = {
+              showSettingsDialog = false
+              onOpenRules()
+            },
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(50.dp)
+              .testTag("pause_rules_button"),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, ArenaOutline),
+            colors = ButtonDefaults.outlinedButtonColors(
+              containerColor = ArenaSurfaceElevated,
+              contentColor = ArenaTextPrimary,
+            ),
+          ) {
+            Icon(imageVector = Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(text = stringResource(R.string.how_to_play), style = MaterialTheme.typography.labelLarge)
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showSettingsDialog = false }) {
+          Text(text = stringResource(R.string.close), color = GoldAccent)
+        }
+      },
+    )
   }
 }
 
@@ -274,6 +332,7 @@ fun WinScreenOverlay(
   isQuickOnlineMatch: Boolean = false,
   isTournamentMatch: Boolean = false,
   isOnlineTournamentMatch: Boolean = false,
+  isBluetoothTournamentMatch: Boolean = false,
   hasReplay: Boolean = false,
   promotionAnnouncement: String? = null,
   canRestart: Boolean = true,
@@ -364,57 +423,57 @@ fun WinScreenOverlay(
           }
         }
 
-        Surface(
-          shape = RoundedCornerShape(14.dp),
-          color = if (earnedCoins > 0) GoldAccent.copy(alpha = 0.16f) else ArenaSurfaceElevated,
-          border = BorderStroke(
-            width = 1.dp,
-            color = if (earnedCoins > 0) GoldAccent else ArenaOutline,
-          ),
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag("win_coins_reward"),
-        ) {
-          Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+        if (isQuickOnlineMatch || isOnlineTournamentMatch) {
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (earnedCoins > 0) GoldAccent.copy(alpha = 0.16f) else ArenaSurfaceElevated,
+            border = BorderStroke(
+              width = 1.dp,
+              color = if (earnedCoins > 0) GoldAccent else ArenaOutline,
+            ),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("win_coins_reward"),
           ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-              Icon(
-                imageVector = Icons.Rounded.MonetizationOn,
-                contentDescription = null,
-                tint = if (earnedCoins > 0) GoldAccent else ArenaTextSecondary,
-                modifier = Modifier.size(18.dp),
-              )
-              Text(
-                text = when {
-                  earnedCoins > 0 -> "+$earnedCoins Coins Earned"
-                  isOnlineTournamentMatch -> "Coin Cup Duel Settled • Check Bracket for Prize Pool"
-                  isQuickOnlineMatch -> "Random Match complete • Place #1-#3 for Coins"
-                  isOnlineMatch -> "Friends Room • Casual (0 Coins or Rank)"
-                  else -> "Offline match (0 Coins) • Play Random Match or Coin Cups"
-                },
-                style = MaterialTheme.typography.labelLarge,
-                color = if (earnedCoins > 0 || isOnlineTournamentMatch) GoldAccent else ArenaTextSecondary,
-                fontWeight = FontWeight.Bold,
-              )
-            }
-            if (isQuickOnlineMatch && earnedCoins > 0) {
-              val parts = buildList {
-                if (placementCoins > 0) add("#${localPlayerRank.coerceAtLeast(1)} Place: +$placementCoins")
-                if (firstOpeningCoins > 0) add("1st Opening: +$firstOpeningCoins")
-                if (firstHomeCoins > 0) add("1st Home: +$firstHomeCoins")
-              }
-              if (parts.isNotEmpty()) {
-                Text(
-                  text = parts.joinToString("  •  "),
-                  style = MaterialTheme.typography.labelSmall,
-                  color = ArenaTextPrimary,
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.MonetizationOn,
+                  contentDescription = null,
+                  tint = if (earnedCoins > 0) GoldAccent else ArenaTextSecondary,
+                  modifier = Modifier.size(18.dp),
                 )
+                Text(
+                  text = when {
+                    earnedCoins > 0 -> "+$earnedCoins Coins Earned"
+                    isOnlineTournamentMatch -> "Coin Cup Duel Settled • Check Bracket for Prize Pool"
+                    else -> "Random Match complete • Place #1-#3 for Coins"
+                  },
+                  style = MaterialTheme.typography.labelLarge,
+                  color = if (earnedCoins > 0 || isOnlineTournamentMatch) GoldAccent else ArenaTextSecondary,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+              if (isQuickOnlineMatch && earnedCoins > 0) {
+                val parts = buildList {
+                  if (placementCoins > 0) add("#${localPlayerRank.coerceAtLeast(1)} Place: +$placementCoins")
+                  if (firstOpeningCoins > 0) add("1st Opening: +$firstOpeningCoins")
+                  if (firstHomeCoins > 0) add("1st Home: +$firstHomeCoins")
+                }
+                if (parts.isNotEmpty()) {
+                  Text(
+                    text = parts.joinToString("  •  "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ArenaTextPrimary,
+                  )
+                }
               }
             }
           }
@@ -515,7 +574,7 @@ fun WinScreenOverlay(
             Spacer(modifier = Modifier.width(8.dp))
             Text(text = stringResource(R.string.play_again), style = MaterialTheme.typography.titleMedium)
           }
-        } else if (isTournamentMatch || isOnlineTournamentMatch) {
+        } else if (isTournamentMatch || isOnlineTournamentMatch || isBluetoothTournamentMatch) {
           Button(
             onClick = onBackToMenu,
             modifier = Modifier
@@ -531,7 +590,11 @@ fun WinScreenOverlay(
             Icon(imageVector = Icons.Rounded.EmojiEvents, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-              text = if (isOnlineTournamentMatch) "Continue Coin Cup" else "Continue Bracket",
+              text = when {
+                isOnlineTournamentMatch -> "Continue Coin Cup"
+                isBluetoothTournamentMatch -> "Continue Bluetooth Cup"
+                else -> "Continue Bracket"
+              },
               style = MaterialTheme.typography.titleMedium,
             )
           }
@@ -557,7 +620,7 @@ fun WinScreenOverlay(
           }
         }
 
-        if ((!isTournamentMatch && !isOnlineTournamentMatch) || canRestart) {
+        if ((!isTournamentMatch && !isOnlineTournamentMatch && !isBluetoothTournamentMatch) || canRestart) {
           OutlinedButton(
             onClick = onBackToMenu,
             modifier = Modifier
@@ -572,7 +635,12 @@ fun WinScreenOverlay(
             ),
           ) {
             Text(
-              text = if (isTournamentMatch || isOnlineTournamentMatch) "Back to Bracket" else stringResource(R.string.back_to_menu),
+              text = when {
+                isOnlineTournamentMatch -> "Back to Coin Cup"
+                isBluetoothTournamentMatch -> "Back to Cup"
+                isTournamentMatch -> "Back to Bracket"
+                else -> stringResource(R.string.back_to_menu)
+              },
               style = MaterialTheme.typography.labelLarge,
             )
           }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -22,6 +23,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -77,9 +81,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,15 +109,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.heightIn
 import com.example.R
 import com.example.data.AchievementSpec
-import com.example.data.DailyLoginCatalog
-import com.example.data.DailyMissionProgress
 import com.example.data.DailyMissionType
+import com.example.data.LeaderboardEntry
 import com.example.data.LudoStats
-import com.example.data.MatchReplay
 import com.example.data.RankRewardSpec
 import com.example.data.ShopCategory
 import com.example.game.PlayerColor
-import com.example.game.TournamentState
 import com.example.ui.theme.ArenaBackground
 import com.example.ui.theme.ArenaBackgroundDeep
 import com.example.ui.theme.ArenaOutline
@@ -217,13 +220,9 @@ fun PlayHubScreen(
   onUpdateProfile: (name: String, avatarId: Int) -> Unit,
   onResetStats: () -> Unit,
   currentUser: FirebaseUser? = null,
-  lastReplay: MatchReplay? = null,
-  activeTournament: TournamentState? = null,
+  topLeaderboardEntries: List<LeaderboardEntry> = emptyList(),
   economyMessage: String? = null,
   onClearEconomyMessage: () -> Unit = {},
-  onOpenTournament: () -> Unit = {},
-  onOpenOnlineTournaments: () -> Unit = {},
-  onOpenReplay: () -> Unit = {},
   onOpenProfileCustomization: () -> Unit = {},
   onOpenTokenCustomization: () -> Unit = {},
 ) {
@@ -232,7 +231,21 @@ fun PlayHubScreen(
   var showDailyMissions by remember { mutableStateOf(false) }
   var showDailyLoginDialog by remember { mutableStateOf(false) }
   var showBoardThemes by remember { mutableStateOf(false) }
+  var autoShownDailyLoginSession by rememberSaveable { mutableStateOf(false) }
   val modalGuard = rememberModalDismissGuard()
+
+  val isSignedInSynced = currentUser != null && stats.isBackendEconomySynced
+  LaunchedEffect(currentUser?.uid, stats.isBackendEconomySynced, stats.canClaimDailyLoginReward) {
+    if (currentUser == null) {
+      showDailyLoginDialog = false
+    } else if (!autoShownDailyLoginSession &&
+      stats.isBackendEconomySynced &&
+      stats.canClaimDailyLoginReward
+    ) {
+      autoShownDailyLoginSession = true
+      showDailyLoginDialog = true
+    }
+  }
 
   BackHandler {
     if (showBoardThemes) {
@@ -260,7 +273,7 @@ fun PlayHubScreen(
       contentWindowInsets = WindowInsets.safeDrawing,
     bottomBar = {
       NavigationBar(
-        containerColor = ArenaSurface,
+        containerColor = Color(0xFF2144A8),
         contentColor = ArenaTextPrimary,
         tonalElevation = 0.dp,
         modifier = Modifier
@@ -314,13 +327,15 @@ fun PlayHubScreen(
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .verticalScroll(rememberScrollState())
-          .padding(horizontal = 20.dp, vertical = 12.dp),
+          .padding(horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
       ) {
         Column(
-          modifier = Modifier.widthIn(max = 580.dp),
-          verticalArrangement = Arrangement.spacedBy(16.dp),
+          modifier = Modifier
+            .widthIn(max = 580.dp)
+            .fillMaxSize()
+            .padding(top = 12.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           // Top Header Bar
           Row(
@@ -364,28 +379,31 @@ fun PlayHubScreen(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = ArenaSurfaceElevated,
-                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
-              ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+              if (isSignedInSynced) {
+                Surface(
+                  shape = RoundedCornerShape(14.dp),
+                  color = ArenaSurfaceElevated,
+                  border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+                  modifier = Modifier.testTag("hub_coins_pill"),
                 ) {
-                  Icon(
-                    imageVector = Icons.Rounded.MonetizationOn,
-                    contentDescription = "Coins",
-                    tint = GoldAccent,
-                    modifier = Modifier.size(16.dp),
-                  )
-                  Text(
-                    text = "${stats.coins}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = GoldAccent,
-                    fontWeight = FontWeight.Bold,
-                  )
+                  Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.MonetizationOn,
+                      contentDescription = "Coins",
+                      tint = GoldAccent,
+                      modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                      text = "${stats.coins}",
+                      style = MaterialTheme.typography.labelLarge,
+                      color = GoldAccent,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
                 }
               }
 
@@ -467,48 +485,12 @@ fun PlayHubScreen(
           }
 
           // Tab Content
-          when (activeTab) {
-            HubTab.PLAY -> {
-              PlayModeContent(
-                stats = stats,
-                lastReplay = lastReplay,
-                activeTournament = activeTournament,
-                onOpenOfflineSetup = {
-                  if (modalGuard.canOpen()) onOpenOfflineSetup()
-                },
-                onOpenTournament = {
-                  if (modalGuard.canOpen()) onOpenTournament()
-                },
-                onOpenOnlineTournaments = {
-                  if (modalGuard.canOpen()) onOpenOnlineTournaments()
-                },
-                onOpenOnline = {
-                  if (modalGuard.canOpen()) onOpenOnline()
-                },
-                onOpenBluetooth = {
-                  if (modalGuard.canOpen()) onOpenBluetooth()
-                },
-                onOpenBoardThemes = {
-                  if (modalGuard.canOpen()) onOpenTokenCustomization()
-                },
-                onOpenBoardThemeMenu = {
-                  if (modalGuard.canOpen()) showBoardThemes = true
-                },
-                onOpenDailyMissions = {
-                  if (modalGuard.canOpen()) showDailyMissions = true
-                },
-                onOpenDailyLogin = {
-                  if (modalGuard.canOpen()) showDailyLoginDialog = true
-                },
-                onOpenReplay = {
-                  if (modalGuard.canOpen()) onOpenReplay()
-                },
-                onOpenProfileCustomization = {
-                  if (modalGuard.canOpen()) onOpenProfileCustomization()
-                },
-              )
-            }
-            HubTab.SHOP -> {
+          Box(
+            modifier = Modifier
+              .weight(1f)
+              .fillMaxWidth(),
+          ) {
+            if (activeTab == HubTab.SHOP) {
               ShopTabContent(
                 stats = stats,
                 onPurchaseOrEquip = onPurchaseOrEquipShopItem,
@@ -524,34 +506,65 @@ fun PlayHubScreen(
                   if (modalGuard.canOpen()) onOpenTokenCustomization()
                 },
               )
-            }
-            HubTab.STATS -> {
-              StatsContent(
-                stats = stats,
-                onRequestResetStats = {
-                  if (modalGuard.canOpen()) showConfirmResetStats = true
-                },
-                onClaimRankReward = onClaimRankReward,
-              )
-            }
-            HubTab.RANK -> {
-              GlobalRankTabContent(
-                currentUser = currentUser,
-                stats = stats,
-              )
-            }
-            HubTab.PROFILE -> {
-              ProfileTabContent(
-                stats = stats,
-                onUpdateProfile = onUpdateProfile,
-                onEquipBadge = onEquipBadge,
-                onOpenProfileCustomization = {
-                  if (modalGuard.canOpen()) onOpenProfileCustomization()
-                },
-                onOpenSettings = {
-                  if (modalGuard.canOpen()) showSettings = true
-                },
-              )
+            } else {
+              Column(
+                modifier = Modifier
+                  .fillMaxSize()
+                  .verticalScroll(rememberScrollState())
+                  .padding(top = 4.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+              ) {
+                when (activeTab) {
+                  HubTab.PLAY -> {
+                    PlayModeContent(
+                      stats = stats,
+                      topLeaderboardEntries = topLeaderboardEntries,
+                      onOpenGlobalRank = { onSelectTab(HubTab.RANK) },
+                      onOpenOfflineSetup = {
+                        if (modalGuard.canOpen()) onOpenOfflineSetup()
+                      },
+                      onOpenOnline = {
+                        if (modalGuard.canOpen()) onOpenOnline()
+                      },
+                      onOpenBluetooth = {
+                        if (modalGuard.canOpen()) onOpenBluetooth()
+                      },
+                      onOpenProfileCustomization = {
+                        if (modalGuard.canOpen()) onOpenProfileCustomization()
+                      },
+                    )
+                  }
+                  HubTab.STATS -> {
+                    StatsContent(
+                      stats = stats,
+                      onRequestResetStats = {
+                        if (modalGuard.canOpen()) showConfirmResetStats = true
+                      },
+                      onClaimRankReward = onClaimRankReward,
+                    )
+                  }
+                  HubTab.RANK -> {
+                    GlobalRankTabContent(
+                      currentUser = currentUser,
+                      stats = stats,
+                    )
+                  }
+                  HubTab.PROFILE -> {
+                    ProfileTabContent(
+                      stats = stats,
+                      onUpdateProfile = onUpdateProfile,
+                      onEquipBadge = onEquipBadge,
+                      onOpenProfileCustomization = {
+                        if (modalGuard.canOpen()) onOpenProfileCustomization()
+                      },
+                      onOpenSettings = {
+                        if (modalGuard.canOpen()) showSettings = true
+                      },
+                    )
+                  }
+                  HubTab.SHOP -> Unit
+                }
+              }
             }
           }
         }
@@ -647,73 +660,18 @@ fun PlayHubScreen(
 @Composable
 private fun PlayModeContent(
   stats: LudoStats,
-  lastReplay: MatchReplay?,
-  activeTournament: TournamentState?,
+  topLeaderboardEntries: List<LeaderboardEntry>,
+  onOpenGlobalRank: () -> Unit,
   onOpenOfflineSetup: () -> Unit,
-  onOpenTournament: () -> Unit,
-  onOpenOnlineTournaments: () -> Unit,
   onOpenOnline: () -> Unit,
   onOpenBluetooth: () -> Unit,
-  onOpenBoardThemes: () -> Unit,
-  onOpenBoardThemeMenu: () -> Unit,
-  onOpenDailyMissions: () -> Unit,
-  onOpenDailyLogin: () -> Unit,
-  onOpenReplay: () -> Unit,
   onOpenProfileCustomization: () -> Unit,
 ) {
   Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-    Card(
-      modifier = Modifier
-        .fillMaxWidth()
-        .shadow(12.dp, RoundedCornerShape(22.dp)),
-      shape = RoundedCornerShape(22.dp),
-      colors = CardDefaults.cardColors(containerColor = ArenaSurface),
-      elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
-      border = BorderStroke(1.dp, ArenaOutline),
-    ) {
-      Box(
-        modifier = Modifier
-          .fillMaxWidth()
-          .height(150.dp)
-          .background(ArenaSurfaceElevated),
-      ) {
-        val heroBitmap = rememberHeroBannerBitmap()
-        if (heroBitmap != null) {
-          Image(
-            bitmap = heroBitmap,
-            contentDescription = "Ludo Royale arena banner",
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
-          )
-        }
-        Box(
-          modifier = Modifier
-            .fillMaxSize()
-            .background(
-              Brush.verticalGradient(
-                colors = listOf(Color.Transparent, ArenaBackgroundDeep.copy(alpha = 0.9f)),
-              ),
-            ),
-        )
-        Column(
-          modifier = Modifier
-            .align(Alignment.BottomStart)
-            .padding(16.dp),
-        ) {
-          Text(
-            text = "CHOOSE GAME MODE",
-            style = MaterialTheme.typography.labelSmall,
-            color = GoldAccent,
-            fontWeight = FontWeight.Bold,
-          )
-          Text(
-            text = stringResource(R.string.tagline),
-            style = MaterialTheme.typography.titleMedium,
-            color = ArenaTextPrimary,
-          )
-        }
-      }
-    }
+    TopRankedPlayersHeroCard(
+      topPlayers = topLeaderboardEntries.take(3),
+      onClick = onOpenGlobalRank,
+    )
 
     PlayerLoadoutBannerCard(
       stats = stats,
@@ -723,7 +681,7 @@ private fun PlayModeContent(
 
     HubModeButton(
       title = "Offline",
-      subtitle = "Bots & Pass & Play • Offline stats (0 Coins)",
+      subtitle = "Bots, Pass & Play & Local Tournament",
       icon = Icons.Rounded.Smartphone,
       accentColor = GoldAccent,
       iconContentColor = Color(0xFF231900),
@@ -746,20 +704,8 @@ private fun PlayModeContent(
     )
 
     HubModeButton(
-      title = "Online Coin Cup",
-      subtitle = "Stake entry Coins in 4P/8P brackets • Win 75% / 25% Pot",
-      icon = Icons.Rounded.EmojiEvents,
-      accentColor = GoldAccent,
-      iconContentColor = Color(0xFF231900),
-      featured = false,
-      badgeText = "Coins",
-      onClick = onOpenOnlineTournaments,
-      modifier = Modifier.testTag("menu_online_tournaments_button"),
-    )
-
-    HubModeButton(
       title = "Bluetooth",
-      subtitle = "${stringResource(R.string.bluetooth_mode_subtitle)} • 0 Coins",
+      subtitle = "Nearby wireless matches & Bluetooth Cups",
       icon = Icons.Rounded.Bluetooth,
       accentColor = GreenPalette.primary,
       iconContentColor = Color.White,
@@ -768,48 +714,164 @@ private fun PlayModeContent(
       onClick = onOpenBluetooth,
       modifier = Modifier.testTag("menu_bluetooth_button"),
     )
+  }
+}
 
-    HubModeButton(
-      title = "Local Tournament",
-      subtitle = if (activeTournament != null && !activeTournament.isFinished) {
-        "${activeTournament.participants.size}-Player Local Cup live • Continue bracket"
+@Composable
+private fun TopRankedPlayersHeroCard(
+  topPlayers: List<LeaderboardEntry>,
+  onClick: () -> Unit,
+) {
+  Card(
+    modifier = Modifier
+      .fillMaxWidth()
+      .shadow(12.dp, RoundedCornerShape(22.dp))
+      .clip(RoundedCornerShape(22.dp))
+      .clickable(onClick = onClick)
+      .testTag("play_top_players_card"),
+    shape = RoundedCornerShape(22.dp),
+    colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+    border = BorderStroke(1.5.dp, GoldAccent.copy(alpha = 0.7f)),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .background(
+          Brush.linearGradient(
+            colors = listOf(Color(0xFF2F58C9), Color(0xFF3E35A3)),
+          ),
+        )
+        .padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.EmojiEvents,
+            contentDescription = null,
+            tint = GoldAccent,
+            modifier = Modifier.size(18.dp),
+          )
+          Text(
+            text = "TOP 3 RANKED PLAYERS",
+            style = MaterialTheme.typography.labelMedium,
+            color = GoldAccent,
+            fontWeight = FontWeight.ExtraBold,
+          )
+        }
+        Text(
+          text = "View Leaderboard →",
+          style = MaterialTheme.typography.labelSmall,
+          color = ArenaTextSecondary,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+
+      if (topPlayers.isEmpty()) {
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = ArenaSurfaceElevated.copy(alpha = 0.75f),
+          border = BorderStroke(1.dp, ArenaOutline),
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Leaderboard,
+              contentDescription = null,
+              tint = GoldAccent,
+              modifier = Modifier.size(22.dp),
+            )
+            Text(
+              text = "Open Global Rank to view the Top 3 ranked champions and win rates.",
+              style = MaterialTheme.typography.bodySmall,
+              color = ArenaTextPrimary,
+            )
+          }
+        }
       } else {
-        "Offline 8P bracket • Free practice (0 Coins)"
-      },
-      icon = Icons.Rounded.EmojiEvents,
-      accentColor = Color(0xFFFF8F00),
-      iconContentColor = Color(0xFF231900),
-      featured = false,
-      badgeText = if (activeTournament != null && !activeTournament.isFinished) "Live Cup" else "Offline 8P",
-      onClick = onOpenTournament,
-      modifier = Modifier.testTag("menu_tournament_button"),
-    )
-
-    BoardThemeQuickCard(
-      equippedThemeId = stats.equippedBoardTheme,
-      equippedTokenStyleId = stats.equippedTokenStyle,
-      onClick = onOpenBoardThemes,
-    )
-
-    BoardThemeMenuQuickCard(
-      equippedThemeId = stats.equippedBoardTheme,
-      onClick = onOpenBoardThemeMenu,
-    )
-
-    DailyLoginBannerCard(
-      stats = stats,
-      onClick = onOpenDailyLogin,
-    )
-
-    LastMatchReplayCard(
-      lastReplay = lastReplay,
-      onClick = onOpenReplay,
-    )
-
-    DailyMissionsBannerCard(
-      stats = stats,
-      onClick = onOpenDailyMissions,
-    )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          topPlayers.forEachIndexed { idx, entry ->
+            val rank = idx + 1
+            val medalColor = when (rank) {
+              1 -> GoldAccent
+              2 -> Color(0xFFE2E8F0)
+              else -> Color(0xFFFFB273)
+            }
+            val (avatarIcon, avatarColor) = AVATAR_ICONS[entry.avatarId.coerceIn(AVATAR_ICONS.indices)]
+            val avatarPal = avatarColor.palette()
+            Surface(
+              modifier = Modifier
+                .weight(1f)
+                .testTag("play_top_player_$rank"),
+              shape = RoundedCornerShape(14.dp),
+              color = ArenaSurfaceElevated,
+              border = BorderStroke(1.dp, medalColor.copy(alpha = 0.7f)),
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 8.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Box(
+                  modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(avatarPal.primary)
+                    .border(1.5.dp, medalColor, CircleShape),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Icon(
+                    imageVector = avatarIcon,
+                    contentDescription = null,
+                    tint = avatarPal.onPrimary,
+                    modifier = Modifier.size(18.dp),
+                  )
+                }
+                Text(
+                  text = "#$rank ${entry.displayName}",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = ArenaTextPrimary,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text = "${entry.wins}W • ${entry.winRatePercent}%",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MintSuccess,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
+                )
+                Text(
+                  text = "${entry.trophies} 🏆",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = medalColor,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }
 
@@ -832,7 +894,7 @@ private fun HubModeButton(
       .drawBehind {
         if (featured) {
           drawRoundRect(
-            color = Color(0xFF8C6400),
+            color = Color(0xFFB37E00),
             topLeft = Offset(0f, 3.5.dp.toPx()),
             size = size,
             cornerRadius = CornerRadius(22.dp.toPx(), 22.dp.toPx()),
@@ -843,7 +905,7 @@ private fun HubModeButton(
       .clip(RoundedCornerShape(22.dp))
       .clickable(onClick = onClick),
     shape = RoundedCornerShape(22.dp),
-    color = if (featured) Color(0xFF282436) else ArenaSurface,
+    color = if (featured) Color(0xFF3456B8) else ArenaSurface,
     border = BorderStroke(
       width = if (featured) 2.dp else 1.dp,
       color = if (featured) GoldAccent else ArenaOutline,
@@ -866,9 +928,9 @@ private fun HubModeButton(
               colors = listOf(
                 accentColor,
                 Color(
-                  red = (accentColor.red * 0.72f).coerceIn(0f, 1f),
-                  green = (accentColor.green * 0.72f).coerceIn(0f, 1f),
-                  blue = (accentColor.blue * 0.72f).coerceIn(0f, 1f),
+                  red = (accentColor.red * 0.78f).coerceIn(0f, 1f),
+                  green = (accentColor.green * 0.78f).coerceIn(0f, 1f),
+                  blue = (accentColor.blue * 0.78f).coerceIn(0f, 1f),
                 ),
               ),
             ),
@@ -944,172 +1006,194 @@ private fun ShopTabContent(
     stats.rankRewardProgressList.associateBy { it.spec.id }
   }
 
-  Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-    Card(
-      modifier = Modifier.fillMaxWidth(),
-      shape = RoundedCornerShape(20.dp),
-      colors = CardDefaults.cardColors(containerColor = ArenaSurfaceElevated),
-      border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f)),
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = if (stats.isBackendEconomySynced) {
-                "Online Wallet Synced • Earn in Random Match & Coin Cups"
-              } else {
-                "Sign in on Online / Rank tab to unlock Coins & Cloud Shop"
-              },
-              style = MaterialTheme.typography.titleSmall,
-              color = ArenaTextPrimary,
-              fontWeight = FontWeight.Bold,
-            )
-            Text(
-              text = "1st +100 Coins • 25-Win Masterworks (2,500–3,500) & Rank Exclusives",
-              style = MaterialTheme.typography.bodySmall,
-              color = ArenaTextSecondary,
-            )
-          }
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.MonetizationOn,
-              contentDescription = null,
-              tint = GoldAccent,
-              modifier = Modifier.size(22.dp),
-            )
-            Text(
-              text = "${stats.coins}",
-              style = MaterialTheme.typography.titleLarge,
-              color = GoldAccent,
-              fontWeight = FontWeight.Bold,
-            )
-          }
-        }
-        OutlinedButton(
-          onClick = onOpenDailyMissions,
-          modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 44.dp)
-            .testTag("shop_daily_missions_button"),
-          shape = RoundedCornerShape(12.dp),
-          border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
-          colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = ArenaSurface,
-            contentColor = GoldAccent,
-          ),
-        ) {
-          Icon(imageVector = Icons.Rounded.TaskAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          val readyCount = stats.totalUnclaimedMissionAndAchievementCount
-          val claimLabel = if (readyCount > 0) {
-            "Quests & Achievements ($readyCount Ready!)"
-          } else {
-            "Quests & Achievements (${stats.completedMissionCount}/${DailyMissionType.entries.size} Today)"
-          }
-          Text(text = claimLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-        }
-        Button(
-          onClick = onOpenTokenCustomization,
-          modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .testTag("shop_open_studio_button"),
-          shape = RoundedCornerShape(12.dp),
-          colors = ButtonDefaults.buttonColors(
-            containerColor = GoldAccent,
-            contentColor = Color(0xFF231900),
-          ),
-        ) {
-          Icon(imageVector = Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            text = "Open Theme Customizer Studio",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-          )
-        }
-      }
-    }
-
-    // Category filter bar
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .horizontalScroll(rememberScrollState()),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      ShopFilterChip.entries.forEach { chip ->
-        val selected = selectedFilter == chip
-        FilterChip(
-          selected = selected,
-          onClick = { selectedFilter = chip },
-          label = {
-            Text(
-              text = chip.label,
-              style = MaterialTheme.typography.labelMedium,
-              fontWeight = FontWeight.SemiBold,
-            )
-          },
-          modifier = Modifier.testTag("shop_filter_${chip.name.lowercase()}"),
-          colors = FilterChipDefaults.filterChipColors(
-            containerColor = ArenaSurface,
-            labelColor = ArenaTextSecondary,
-            selectedContainerColor = GoldAccent.copy(alpha = 0.22f),
-            selectedLabelColor = GoldAccent,
-          ),
-          border = FilterChipDefaults.filterChipBorder(
-            enabled = true,
-            selected = selected,
-            borderColor = ArenaOutline,
-            selectedBorderColor = GoldAccent,
-          ),
-        )
-      }
-    }
-
-    val shownTokens = if (selectedFilter == ShopFilterChip.ALL || selectedFilter == ShopFilterChip.TOKENS) {
+  val shownTokens = remember(selectedFilter) {
+    if (selectedFilter == ShopFilterChip.ALL || selectedFilter == ShopFilterChip.TOKENS) {
       TOKEN_COSMETICS
     } else if (selectedFilter == ShopFilterChip.RANK) {
       TOKEN_COSMETICS.filter { it.rankRewardId != null }
     } else {
       emptyList()
     }
+  }
 
-    val shownBoards = if (selectedFilter == ShopFilterChip.ALL || selectedFilter == ShopFilterChip.BOARDS) {
+  val shownBoards = remember(selectedFilter) {
+    if (selectedFilter == ShopFilterChip.ALL || selectedFilter == ShopFilterChip.BOARDS) {
       BOARD_COSMETICS
     } else if (selectedFilter == ShopFilterChip.RANK) {
       BOARD_COSMETICS.filter { it.rankRewardId != null }
     } else {
       emptyList()
     }
+  }
 
-    val shownDice = if (selectedFilter == ShopFilterChip.ALL || selectedFilter == ShopFilterChip.DICE) {
+  val shownDice = remember(selectedFilter) {
+    if (selectedFilter == ShopFilterChip.ALL || selectedFilter == ShopFilterChip.DICE) {
       DICE_COSMETICS
     } else if (selectedFilter == ShopFilterChip.RANK) {
       DICE_COSMETICS.filter { it.rankRewardId != null }
     } else {
       emptyList()
     }
+  }
+
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp),
+  ) {
+    item(key = "shop_wallet_card", contentType = "shop_wallet") {
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = ArenaSurfaceElevated),
+        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f)),
+      ) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = if (stats.isBackendEconomySynced) {
+                  "Online Wallet Synced • Earn in Random Match & Coin Cups"
+                } else {
+                  "Sign in on Online / Rank tab to unlock Coins & Cloud Shop"
+                },
+                style = MaterialTheme.typography.titleSmall,
+                color = ArenaTextPrimary,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = "1st +100 Coins • 25-Win Masterworks (2,500–3,500) & Rank Exclusives",
+                style = MaterialTheme.typography.bodySmall,
+                color = ArenaTextSecondary,
+              )
+            }
+            if (stats.isBackendEconomySynced) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.testTag("shop_coins_balance"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.MonetizationOn,
+                  contentDescription = null,
+                  tint = GoldAccent,
+                  modifier = Modifier.size(22.dp),
+                )
+                Text(
+                  text = "${stats.coins}",
+                  style = MaterialTheme.typography.titleLarge,
+                  color = GoldAccent,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+            }
+          }
+          OutlinedButton(
+            onClick = onOpenDailyMissions,
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 44.dp)
+              .testTag("shop_daily_missions_button"),
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
+            colors = ButtonDefaults.outlinedButtonColors(
+              containerColor = ArenaSurface,
+              contentColor = GoldAccent,
+            ),
+          ) {
+            Icon(imageVector = Icons.Rounded.TaskAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            val readyCount = stats.totalUnclaimedMissionAndAchievementCount
+            val claimLabel = if (readyCount > 0) {
+              "Quests & Achievements ($readyCount Ready!)"
+            } else {
+              "Quests & Achievements (${stats.completedMissionCount}/${DailyMissionType.entries.size} Today)"
+            }
+            Text(text = claimLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+          }
+          Button(
+            onClick = onOpenTokenCustomization,
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("shop_open_studio_button"),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = GoldAccent,
+              contentColor = Color(0xFF231900),
+            ),
+          ) {
+            Icon(imageVector = Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = "Open Theme Customizer Studio",
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+      }
+    }
+
+    item(key = "shop_filter_chips", contentType = "shop_filters") {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        ShopFilterChip.entries.forEach { chip ->
+          val selected = selectedFilter == chip
+          FilterChip(
+            selected = selected,
+            onClick = { selectedFilter = chip },
+            label = {
+              Text(
+                text = chip.label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+              )
+            },
+            modifier = Modifier.testTag("shop_filter_${chip.name.lowercase()}"),
+            colors = FilterChipDefaults.filterChipColors(
+              containerColor = ArenaSurface,
+              labelColor = ArenaTextSecondary,
+              selectedContainerColor = GoldAccent.copy(alpha = 0.22f),
+              selectedLabelColor = GoldAccent,
+            ),
+            border = FilterChipDefaults.filterChipBorder(
+              enabled = true,
+              selected = selected,
+              borderColor = ArenaOutline,
+              selectedBorderColor = GoldAccent,
+            ),
+          )
+        }
+      }
+    }
 
     if (shownTokens.isNotEmpty()) {
-      Text(
-        text = "Token Styles (${shownTokens.size})",
-        style = MaterialTheme.typography.titleMedium,
-        color = ArenaTextPrimary,
-      )
-      shownTokens.forEachIndexed { index, item ->
+      item(key = "shop_tokens_header", contentType = "shop_section_header") {
+        Text(
+          text = "Token Styles (${shownTokens.size})",
+          style = MaterialTheme.typography.titleMedium,
+          color = ArenaTextPrimary,
+        )
+      }
+      itemsIndexed(
+        items = shownTokens,
+        key = { _, item -> "token_${item.id}" },
+        contentType = { _, _ -> "shop_item_card" },
+      ) { index, item ->
         val previewColor = PlayerColor.CLASSIC_COLORS[index % PlayerColor.CLASSIC_COLORS.size]
         val owned = item.id in stats.unlockedItems ||
           (item.cost == 0 && item.questRewardHint == null && item.rankRewardId == null)
@@ -1140,26 +1224,32 @@ private fun ShopTabContent(
     }
 
     if (shownBoards.isNotEmpty()) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Text(
-          text = "Board Themes (${shownBoards.size})",
-          style = MaterialTheme.typography.titleMedium,
-          color = ArenaTextPrimary,
-        )
-        TextButton(
-          onClick = onOpenBoardThemes,
-          modifier = Modifier.testTag("shop_open_theme_menu_button"),
+      item(key = "shop_boards_header", contentType = "shop_section_header") {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-          Icon(imageVector = Icons.Rounded.Palette, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(16.dp))
-          Spacer(modifier = Modifier.width(4.dp))
-          Text("Theme Menu", color = GoldAccent, style = MaterialTheme.typography.labelLarge)
+          Text(
+            text = "Board Themes (${shownBoards.size})",
+            style = MaterialTheme.typography.titleMedium,
+            color = ArenaTextPrimary,
+          )
+          TextButton(
+            onClick = onOpenBoardThemes,
+            modifier = Modifier.testTag("shop_open_theme_menu_button"),
+          ) {
+            Icon(imageVector = Icons.Rounded.Palette, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Theme Menu", color = GoldAccent, style = MaterialTheme.typography.labelLarge)
+          }
         }
       }
-      shownBoards.forEach { item ->
+      items(
+        items = shownBoards,
+        key = { "board_${it.id}" },
+        contentType = { "shop_item_card" },
+      ) { item ->
         val owned = item.id in stats.unlockedItems || (item.cost == 0 && item.rankRewardId == null)
         val rankProg = if (!owned) item.rankRewardId?.let { rankProgressById[it] } else null
         ShopItemCard(
@@ -1181,12 +1271,18 @@ private fun ShopTabContent(
     }
 
     if (shownDice.isNotEmpty()) {
-      Text(
-        text = "Dice Styles (${shownDice.size})",
-        style = MaterialTheme.typography.titleMedium,
-        color = ArenaTextPrimary,
-      )
-      shownDice.forEach { item ->
+      item(key = "shop_dice_header", contentType = "shop_section_header") {
+        Text(
+          text = "Dice Styles (${shownDice.size})",
+          style = MaterialTheme.typography.titleMedium,
+          color = ArenaTextPrimary,
+        )
+      }
+      items(
+        items = shownDice,
+        key = { "dice_${it.id}" },
+        contentType = { "shop_item_card" },
+      ) { item ->
         val owned = item.id in stats.unlockedItems || (item.cost == 0 && item.rankRewardId == null)
         val rankProg = if (!owned) item.rankRewardId?.let { rankProgressById[it] } else null
         ShopItemCard(
@@ -1328,7 +1424,7 @@ private fun ShopItemCard(
           containerColor = when {
             equipped -> MintSuccess.copy(alpha = 0.2f)
             owned -> ArenaSurfaceElevated
-            isQuestLocked -> Color(0xFF28204C)
+            isQuestLocked -> Color(0xFF4C3599)
             isRankLocked && !rankReadyToClaim -> item.swatchColor
             else -> GoldAccent
           },
@@ -1605,428 +1701,6 @@ private fun ProfileStatBox(
         text = label,
         style = MaterialTheme.typography.labelSmall,
         color = ArenaTextSecondary,
-      )
-    }
-  }
-}
-
-@Composable
-private fun BoardThemeQuickCard(
-  equippedThemeId: String,
-  equippedTokenStyleId: String,
-  onClick: () -> Unit,
-) {
-  Card(
-    modifier = Modifier
-      .fillMaxWidth()
-      .clip(RoundedCornerShape(20.dp))
-      .clickable(onClick = onClick)
-      .testTag("play_token_board_studio_card"),
-    shape = RoundedCornerShape(20.dp),
-    colors = CardDefaults.cardColors(containerColor = ArenaSurface),
-    border = BorderStroke(1.dp, ArenaOutline),
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 16.dp, vertical = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-      Box(
-        modifier = Modifier
-          .size(48.dp)
-          .clip(RoundedCornerShape(12.dp))
-          .border(1.5.dp, GoldAccent.copy(alpha = 0.65f), RoundedCornerShape(12.dp)),
-        contentAlignment = Alignment.Center,
-      ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-          drawBoardThemeMiniPreview(equippedThemeId)
-        }
-        Canvas(modifier = Modifier.size(26.dp)) {
-          drawTokenPiece(
-            center = center,
-            radius = size.minDimension * 0.44f,
-            color = PlayerColor.RED,
-            tokenStyleId = equippedTokenStyleId,
-          )
-        }
-      }
-
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = "Theme Customizer Studio",
-          style = MaterialTheme.typography.titleSmall,
-          color = ArenaTextPrimary,
-          fontWeight = FontWeight.Bold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-          text = "${tokenSkinTitle(equippedTokenStyleId)} • ${boardSkinTitle(equippedThemeId)}",
-          style = MaterialTheme.typography.bodySmall,
-          color = ArenaTextSecondary,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-
-      Icon(
-        imageVector = Icons.Rounded.Palette,
-        contentDescription = "Customize themes, dice and tokens",
-        tint = GoldAccent,
-      )
-    }
-  }
-}
-
-@Composable
-private fun BoardThemeMenuQuickCard(
-  equippedThemeId: String,
-  onClick: () -> Unit,
-) {
-  Card(
-    modifier = Modifier
-      .fillMaxWidth()
-      .clip(RoundedCornerShape(20.dp))
-      .clickable(onClick = onClick)
-      .testTag("play_board_theme_menu_button"),
-    shape = RoundedCornerShape(20.dp),
-    colors = CardDefaults.cardColors(containerColor = ArenaSurface),
-    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f)),
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 16.dp, vertical = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf("board_classic_wood", "board_futuristic_neon", "board_royal_marble").forEach { id ->
-          val active = equippedThemeId == id
-          Box(
-            modifier = Modifier
-              .size(28.dp)
-              .clip(RoundedCornerShape(8.dp))
-              .border(
-                width = if (active) 1.8.dp else 1.dp,
-                color = if (active) MintSuccess else ArenaOutline,
-                shape = RoundedCornerShape(8.dp),
-              ),
-          ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-              drawBoardThemeMiniPreview(id)
-            }
-          }
-        }
-      }
-
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = "Board Theme Menu",
-          style = MaterialTheme.typography.titleSmall,
-          color = ArenaTextPrimary,
-          fontWeight = FontWeight.Bold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-          text = "Classic Wood • Neon Futuristic • Royal Marble",
-          style = MaterialTheme.typography.bodySmall,
-          color = ArenaTextSecondary,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-
-      Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = GoldAccent.copy(alpha = 0.16f),
-      ) {
-        Text(
-          text = boardSkinTitle(equippedThemeId),
-          style = MaterialTheme.typography.labelSmall,
-          color = GoldAccent,
-          fontWeight = FontWeight.Bold,
-          modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun DailyLoginBannerCard(
-  stats: LudoStats,
-  onClick: () -> Unit,
-) {
-  val ready = stats.canClaimDailyLoginReward
-  val nextDay = stats.nextDailyLoginCycleDay
-  val dayPreview = DailyLoginCatalog.rewardForStreakDay(nextDay)
-  Card(
-    modifier = Modifier
-      .fillMaxWidth()
-      .clip(RoundedCornerShape(20.dp))
-      .clickable(onClick = onClick)
-      .testTag("daily_login_banner_card"),
-    shape = RoundedCornerShape(20.dp),
-    colors = CardDefaults.cardColors(containerColor = ArenaSurface),
-    border = BorderStroke(
-      width = if (ready) 1.6.dp else 1.dp,
-      color = if (ready) GoldAccent else ArenaOutline,
-    ),
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 16.dp, vertical = 14.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-      Box(
-        modifier = Modifier
-          .size(44.dp)
-          .clip(RoundedCornerShape(12.dp))
-          .background(GoldAccent.copy(alpha = 0.16f))
-          .border(1.dp, GoldAccent.copy(alpha = 0.55f), RoundedCornerShape(12.dp)),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.CardGiftcard,
-          contentDescription = "Daily Login Rewards",
-          tint = GoldAccent,
-          modifier = Modifier.size(24.dp),
-        )
-      }
-
-      Column(modifier = Modifier.weight(1f)) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Text(
-            text = "Daily Login Rewards",
-            style = MaterialTheme.typography.titleMedium,
-            color = ArenaTextPrimary,
-            fontWeight = FontWeight.Bold,
-          )
-          Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = if (ready) GoldAccent else ArenaSurfaceElevated,
-          ) {
-            Text(
-              text = if (ready) "Claim!" else "${stats.dailyLoginStreak}d Streak",
-              style = MaterialTheme.typography.labelSmall,
-              color = if (ready) Color(0xFF231900) else ArenaTextSecondary,
-              fontWeight = FontWeight.Bold,
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-            )
-          }
-        }
-        Text(
-          text = if (stats.isBackendEconomySynced) {
-            "Day $nextDay: ${dayPreview.summaryLabel()} (${stats.totalPowerUps} Power-Ups)"
-          } else {
-            "Sign in for consecutive Coins + Re-Roll, Shield & Lucky 6"
-          },
-          style = MaterialTheme.typography.bodySmall,
-          color = ArenaTextSecondary,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-
-      Icon(
-        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-        contentDescription = null,
-        tint = if (ready) GoldAccent else ArenaTextSecondary,
-      )
-    }
-  }
-}
-
-@Composable
-private fun DailyMissionsBannerCard(
-  stats: LudoStats,
-  onClick: () -> Unit,
-) {
-  val missions = stats.dailyProgressForAll()
-  val completedCount = missions.count { it.isCompleted }
-  val readyCount = stats.totalUnclaimedMissionAndAchievementCount
-  Card(
-    modifier = Modifier
-      .fillMaxWidth()
-      .clip(RoundedCornerShape(20.dp))
-      .clickable(onClick = onClick)
-      .testTag("daily_missions_banner_card"),
-    shape = RoundedCornerShape(20.dp),
-    colors = CardDefaults.cardColors(containerColor = ArenaSurface),
-    border = BorderStroke(
-      width = if (readyCount > 0) 1.5.dp else 1.dp,
-      color = if (readyCount > 0) GoldAccent else ArenaOutline,
-    ),
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 16.dp, vertical = 14.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-      Box(
-        modifier = Modifier
-          .size(44.dp)
-          .clip(RoundedCornerShape(12.dp))
-          .background(GoldAccent.copy(alpha = 0.16f))
-          .border(1.dp, GoldAccent.copy(alpha = 0.55f), RoundedCornerShape(12.dp)),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.TaskAlt,
-          contentDescription = "Daily Quests and Achievements",
-          tint = GoldAccent,
-          modifier = Modifier.size(24.dp),
-        )
-      }
-
-      Column(modifier = Modifier.weight(1f)) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Text(
-            text = "Quests & Achievements",
-            style = MaterialTheme.typography.titleMedium,
-            color = ArenaTextPrimary,
-            fontWeight = FontWeight.Bold,
-          )
-          Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = if (readyCount > 0) GoldAccent else ArenaSurfaceElevated,
-          ) {
-            Text(
-              text = if (readyCount > 0) "$readyCount Claim!" else "$completedCount/${missions.size}",
-              style = MaterialTheme.typography.labelSmall,
-              color = if (readyCount > 0) Color(0xFF231900) else ArenaTextSecondary,
-              fontWeight = FontWeight.Bold,
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-            )
-          }
-        }
-        Text(
-          text = "Complete Daily Quests & Milestones for Coins, Skins & Badges",
-          style = MaterialTheme.typography.bodySmall,
-          color = ArenaTextSecondary,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-
-      Icon(
-        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-        contentDescription = null,
-        tint = if (readyCount > 0) GoldAccent else ArenaTextSecondary,
-      )
-    }
-  }
-}
-
-@Composable
-private fun LastMatchReplayCard(
-  lastReplay: MatchReplay?,
-  onClick: () -> Unit,
-) {
-  val hasReplay = lastReplay != null && lastReplay.frames.isNotEmpty()
-  val winnerName = remember(lastReplay) {
-    lastReplay?.winningColors?.firstOrNull()?.let { winColor ->
-      lastReplay.players.firstOrNull { it.color == winColor }?.name ?: winColor.displayName
-    }
-  }
-  Card(
-    modifier = Modifier
-      .fillMaxWidth()
-      .clip(RoundedCornerShape(20.dp))
-      .then(if (hasReplay) Modifier.clickable(onClick = onClick) else Modifier)
-      .testTag("play_replay_card"),
-    shape = RoundedCornerShape(20.dp),
-    colors = CardDefaults.cardColors(containerColor = ArenaSurface),
-    border = BorderStroke(
-      width = if (hasReplay) 1.5.dp else 1.dp,
-      color = if (hasReplay) MintSuccess.copy(alpha = 0.65f) else ArenaOutline,
-    ),
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 16.dp, vertical = 14.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-      Box(
-        modifier = Modifier
-          .size(44.dp)
-          .clip(RoundedCornerShape(12.dp))
-          .background(
-            if (hasReplay) MintSuccess.copy(alpha = 0.16f) else ArenaSurfaceElevated,
-          )
-          .border(
-            1.dp,
-            if (hasReplay) MintSuccess.copy(alpha = 0.55f) else ArenaOutline,
-            RoundedCornerShape(12.dp),
-          ),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.History,
-          contentDescription = "Last match replay",
-          tint = if (hasReplay) MintSuccess else ArenaTextSecondary,
-          modifier = Modifier.size(24.dp),
-        )
-      }
-
-      Column(modifier = Modifier.weight(1f)) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Text(
-            text = if (hasReplay) "Last Match Replay" else "Match Replay Viewer",
-            style = MaterialTheme.typography.titleSmall,
-            color = ArenaTextPrimary,
-            fontWeight = FontWeight.Bold,
-          )
-          Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = if (hasReplay) MintSuccess.copy(alpha = 0.2f) else ArenaSurfaceElevated,
-          ) {
-            Text(
-              text = if (hasReplay) "Watch" else "No Replay",
-              style = MaterialTheme.typography.labelSmall,
-              color = if (hasReplay) MintSuccess else ArenaTextSecondary,
-              fontWeight = FontWeight.Bold,
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-            )
-          }
-        }
-        Text(
-          text = if (lastReplay != null && hasReplay) {
-            val winLabel = winnerName ?: "Completed"
-            "$winLabel won • ${lastReplay.modeLabel} • ${lastReplay.frames.size} steps"
-          } else {
-            "Finish any match to review rolls & token movements"
-          },
-          style = MaterialTheme.typography.bodySmall,
-          color = ArenaTextSecondary,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-
-      Icon(
-        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-        contentDescription = null,
-        tint = if (hasReplay) MintSuccess else ArenaTextSecondary.copy(alpha = 0.5f),
       )
     }
   }

@@ -139,9 +139,6 @@ function validUserProfile(uid, overrides = {}) {
     dailyQuestStreak: 0,
     dailyLoginStreak: 0,
     lastLoginRewardDayKey: "",
-    powerUpRerolls: 0,
-    powerUpShields: 0,
-    powerUpLuckySixes: 0,
     lastLedgerTxId: "",
     createdAt: now,
     updatedAt: now,
@@ -171,15 +168,41 @@ function validLedgerDoc(uid, txId, type, delta, balanceBefore, overrides = {}) {
 
 function validTournament(tourneyId, hostUid, hostName = "Alice", overrides = {}) {
   const now = new Date(Date.now() - 2000);
+  const bracketSize = overrides.bracketSize ?? 4;
+  const tokensPerPlayer = overrides.tokensPerPlayer ?? 4;
   return {
     tourneyId,
     title: "100 Coin Cup",
     hostUid,
     hostName,
     status: "waiting",
-    bracketSize: 4,
+    bracketSize,
+    podSize: 2,
+    simultaneousMatches: true,
+    hostFeeCoins: bracketSize * 2,
     entryFee: 100,
-    tokensPerPlayer: 4,
+    tokensPerPlayer,
+    rules: {
+      needSixToLeaveHome: true,
+      needOneOrSixToLeaveHome: false,
+      tokensPerPlayer,
+      captureMode: "NORMAL",
+      needSixToCapture: false,
+      capturePenalty: "RETURN_HOME",
+      safeStarSquares: true,
+      extraTurnOnSix: true,
+      extraTurnOnCapture: true,
+      extraTurnOnCenter: true,
+      threeSixesPenalty: "LOSE_TURN",
+      diceCount: 1,
+      blockingEnabled: false,
+      exactRollToCenter: true,
+      mustMoveIfAvailable: true,
+      stackedTokensMoveTogether: false,
+      winCondition: "FIRST_TO_FINISH",
+      teamMode: false,
+      turnTimerSeconds: 0,
+    },
     publicListing: true,
     participantUids: [hostUid],
     participants: [{ uid: hostUid, name: hostName, avatarId: 0, seed: 1 }],
@@ -802,17 +825,17 @@ test("Online Coin Tournament: atomic entry stake, refund on leave/cancel, bracke
   await assertSucceeds(charlieDb.collection("users").doc(CHARLIE_UID).set(validUserProfile(CHARLIE_UID)));
   await assertSucceeds(davidDb.collection("users").doc(DAVID_UID).set(validUserProfile(DAVID_UID)));
 
-  // 1. Leave refund flow on waiting cup
+  // 1. Leave refund flow on waiting cup (4P cup => entry 100 + hostFee 8 = 108 debit for host)
   const cancelCupId = "CUPCANC1";
   const createCancel = aliceDb.batch();
   createCancel.set(
     aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(`tourney_in_${cancelCupId}_${ALICE_UID}`),
-    validLedgerDoc(ALICE_UID, `tourney_in_${cancelCupId}_${ALICE_UID}`, "TOURNAMENT_ENTRY", -100, 250, {
+    validLedgerDoc(ALICE_UID, `tourney_in_${cancelCupId}_${ALICE_UID}`, "TOURNAMENT_ENTRY", -108, 250, {
       tourneyId: cancelCupId,
     })
   );
   createCancel.update(aliceDb.collection("users").doc(ALICE_UID), {
-    coins: 150,
+    coins: 142,
     lastLedgerTxId: `tourney_in_${cancelCupId}_${ALICE_UID}`,
     updatedAt: new Date(Date.now() - 500),
   });
@@ -865,7 +888,7 @@ test("Online Coin Tournament: atomic entry stake, refund on leave/cancel, bracke
   });
   await assertSucceeds(bobLeave.commit());
 
-  // Alice cancels waiting cup and claims refund (150 -> 250)
+  // Alice cancels waiting cup and claims full refund including hostFeeCoins (142 + 108 -> 250)
   await assertSucceeds(
     aliceDb.collection("online_tournaments").doc(cancelCupId).update({
       status: "cancelled",
@@ -876,7 +899,7 @@ test("Online Coin Tournament: atomic entry stake, refund on leave/cancel, bracke
   const aliceRefund = aliceDb.batch();
   aliceRefund.set(
     aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(`tourney_ref_${cancelCupId}_${ALICE_UID}`),
-    validLedgerDoc(ALICE_UID, `tourney_ref_${cancelCupId}_${ALICE_UID}`, "TOURNAMENT_REFUND", 100, 150, {
+    validLedgerDoc(ALICE_UID, `tourney_ref_${cancelCupId}_${ALICE_UID}`, "TOURNAMENT_REFUND", 108, 142, {
       tourneyId: cancelCupId,
     })
   );
@@ -887,15 +910,15 @@ test("Online Coin Tournament: atomic entry stake, refund on leave/cancel, bracke
   });
   await assertSucceeds(aliceRefund.commit());
 
-  // 2. Full 4P Coin Cup: 100 entry each (pot = 400, Champion = 300, Runner-Up = 100)
+  // 2. Full 4P Coin Cup: 100 entry each + 8 host fee (pot = 400, Champion = 300, Runner-Up = 100)
   const cupId = "CUPPLAY1";
   const cBatch = aliceDb.batch();
   cBatch.set(
     aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(`tourney_in_${cupId}_${ALICE_UID}`),
-    validLedgerDoc(ALICE_UID, `tourney_in_${cupId}_${ALICE_UID}`, "TOURNAMENT_ENTRY", -100, 250, { tourneyId: cupId })
+    validLedgerDoc(ALICE_UID, `tourney_in_${cupId}_${ALICE_UID}`, "TOURNAMENT_ENTRY", -108, 250, { tourneyId: cupId })
   );
   cBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
-    coins: 150,
+    coins: 142,
     lastLedgerTxId: `tourney_in_${cupId}_${ALICE_UID}`,
     updatedAt: new Date(Date.now() - 250),
   });
@@ -1011,14 +1034,14 @@ test("Online Coin Tournament: atomic entry stake, refund on leave/cancel, bracke
     })
   );
 
-  // Champion Alice claims 75% (300 Coins -> 150 + 300 = 450)
+  // Champion Alice claims 75% (300 Coins -> 142 + 300 = 442)
   const aliceWin = aliceDb.batch();
   aliceWin.set(
     aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(`tourney_out_${cupId}`),
-    validLedgerDoc(ALICE_UID, `tourney_out_${cupId}`, "TOURNAMENT_PAYOUT", 300, 150, { tourneyId: cupId })
+    validLedgerDoc(ALICE_UID, `tourney_out_${cupId}`, "TOURNAMENT_PAYOUT", 300, 142, { tourneyId: cupId })
   );
   aliceWin.update(aliceDb.collection("users").doc(ALICE_UID), {
-    coins: 450,
+    coins: 442,
     lastLedgerTxId: `tourney_out_${cupId}`,
     updatedAt: new Date(Date.now() - 50),
   });
@@ -1090,18 +1113,27 @@ test("Private room: hidden from public list query, direct code lookup allowed wh
   );
 });
 
-test("Daily Login Rewards: UTC streak progression, Day 7 Jackpot, duplicate/backdate rejection, & Power-Up -1 consume", async () => {
+function tomorrowDayKey() {
+  const tmr = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const y = tmr.getUTCFullYear();
+  const m = String(tmr.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(tmr.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+test("Daily Login Rewards: UTC streak progression, Day 7 Jackpot, clock-skew tolerance, & duplicate/backdate rejection", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
 
   const today = todayDayKey();
   const yesterday = yesterdayDayKey();
+  const tomorrow = tomorrowDayKey();
 
-  // 1. Fresh user claims Day 1 (+25 Coins, +1 Re-Roll)
+  // 1. Fresh user claims Day 1 (+25 Coins)
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUserProfile(ALICE_UID)));
 
-  // Reject non-zero initial power-ups / login streak on profile create
+  // Reject non-zero initial login streak on profile create
   await assertFails(
     davidCreateTest(testEnv.authenticatedContext(DAVID_UID).firestore())
   );
@@ -1119,9 +1151,6 @@ test("Daily Login Rewards: UTC streak progression, Day 7 Jackpot, duplicate/back
     coins: 450,
     dailyLoginStreak: 7,
     lastLoginRewardDayKey: "2099-01-01",
-    powerUpRerolls: 2,
-    powerUpShields: 2,
-    powerUpLuckySixes: 2,
     lastLedgerTxId: "login_2099-01-01",
     updatedAt: new Date(Date.now() - 500),
   });
@@ -1141,9 +1170,6 @@ test("Daily Login Rewards: UTC streak progression, Day 7 Jackpot, duplicate/back
     coins: 275,
     dailyLoginStreak: 1,
     lastLoginRewardDayKey: today,
-    powerUpRerolls: 1,
-    powerUpShields: 0,
-    powerUpLuckySixes: 0,
     lastLedgerTxId: day1Tx,
     updatedAt: new Date(Date.now() - 400),
   });
@@ -1162,57 +1188,61 @@ test("Daily Login Rewards: UTC streak progression, Day 7 Jackpot, duplicate/back
     coins: 300,
     dailyLoginStreak: 2,
     lastLoginRewardDayKey: today,
-    powerUpRerolls: 2,
-    powerUpShields: 0,
-    powerUpLuckySixes: 0,
     lastLedgerTxId: day1Tx,
     updatedAt: new Date(Date.now() - 350),
   });
   await assertFails(dupDay1.commit());
 
-  // Direct client increment of power-ups or consuming empty Shield MUST fail
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      powerUpShields: 5,
-      updatedAt: new Date(Date.now() - 320),
+  // Claiming yesterday AFTER already claiming today (non-monotonic dayKey) MUST fail
+  const backdateTx = `login_${yesterday}`;
+  const backdateBatch = aliceDb.batch();
+  backdateBatch.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(backdateTx),
+    validLedgerDoc(ALICE_UID, backdateTx, "DAILY_LOGIN_REWARD", 25, 275, {
+      questId: "login_day_1",
+      dayKey: yesterday,
     })
   );
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      powerUpShields: -1,
-      updatedAt: new Date(Date.now() - 320),
-    })
-  );
+  backdateBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 300,
+    dailyLoginStreak: 1,
+    lastLoginRewardDayKey: yesterday,
+    lastLedgerTxId: backdateTx,
+    updatedAt: new Date(Date.now() - 320),
+  });
+  await assertFails(backdateBatch.commit());
 
-  // Consuming 1 Re-Roll (1 -> 0) succeeds, then consuming again (0 -> -1) fails
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      powerUpRerolls: 0,
-      updatedAt: new Date(Date.now() - 300),
+  // UTC clock-skew (+1 day) consecutive claim from today -> tomorrow succeeds (streak 1 -> 2, +40 Coins)
+  const tomorrowTx = `login_${tomorrow}`;
+  const tomorrowBatch = aliceDb.batch();
+  tomorrowBatch.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(tomorrowTx),
+    validLedgerDoc(ALICE_UID, tomorrowTx, "DAILY_LOGIN_REWARD", 40, 275, {
+      questId: "login_day_2",
+      dayKey: tomorrow,
     })
   );
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      powerUpRerolls: -1,
-      updatedAt: new Date(Date.now() - 280),
-    })
-  );
+  tomorrowBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 315,
+    dailyLoginStreak: 2,
+    lastLoginRewardDayKey: tomorrow,
+    lastLedgerTxId: tomorrowTx,
+    updatedAt: new Date(Date.now() - 300),
+  });
+  await assertSucceeds(tomorrowBatch.commit());
 
-  // 2. Seed Bob on Day 6 claimed yesterday -> Today unlocks Day 7 Royal Jackpot (+200 Coins, +2 Re-Roll, +2 Shield, +2 Lucky 6)
+  // 2. Seed Bob on Day 6 claimed yesterday -> Today unlocks Day 7 Royal Jackpot (+200 Coins)
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     await ctx.firestore().collection("users").doc(BOB_UID).set(
       validUserProfile(BOB_UID, {
         coins: 400,
         dailyLoginStreak: 6,
         lastLoginRewardDayKey: yesterday,
-        powerUpRerolls: 1,
-        powerUpShields: 2,
-        powerUpLuckySixes: 0,
       })
     );
   });
 
-  // Inflated coin/power-up jackpot claim MUST fail
+  // Inflated coin jackpot claim MUST fail
   const badJackpot = bobDb.batch();
   badJackpot.set(
     bobDb.collection("users").doc(BOB_UID).collection("coin_ledger").doc(day1Tx),
@@ -1225,15 +1255,12 @@ test("Daily Login Rewards: UTC streak progression, Day 7 Jackpot, duplicate/back
     coins: 900,
     dailyLoginStreak: 7,
     lastLoginRewardDayKey: today,
-    powerUpRerolls: 3,
-    powerUpShields: 4,
-    powerUpLuckySixes: 2,
     lastLedgerTxId: day1Tx,
     updatedAt: new Date(Date.now() - 250),
   });
   await assertFails(badJackpot.commit());
 
-  // Legitimate Day 7 claim succeeds (400 -> 600 Coins, 1->3 Re-Rolls, 2->4 Shields, 0->2 Lucky 6)
+  // Legitimate Day 7 claim succeeds (400 -> 600 Coins)
   const day7Batch = bobDb.batch();
   day7Batch.set(
     bobDb.collection("users").doc(BOB_UID).collection("coin_ledger").doc(day1Tx),
@@ -1246,9 +1273,6 @@ test("Daily Login Rewards: UTC streak progression, Day 7 Jackpot, duplicate/back
     coins: 600,
     dailyLoginStreak: 7,
     lastLoginRewardDayKey: today,
-    powerUpRerolls: 3,
-    powerUpShields: 4,
-    powerUpLuckySixes: 2,
     lastLedgerTxId: day1Tx,
     updatedAt: new Date(Date.now() - 200),
   });
@@ -1276,9 +1300,6 @@ test("Daily Login Rewards: UTC streak progression, Day 7 Jackpot, duplicate/back
     coins: 425,
     dailyLoginStreak: 6,
     lastLoginRewardDayKey: today,
-    powerUpRerolls: 2,
-    powerUpShields: 0,
-    powerUpLuckySixes: 1,
     lastLedgerTxId: day1Tx,
     updatedAt: new Date(Date.now() - 180),
   });
@@ -1296,9 +1317,6 @@ test("Daily Login Rewards: UTC streak progression, Day 7 Jackpot, duplicate/back
     coins: 325,
     dailyLoginStreak: 1,
     lastLoginRewardDayKey: today,
-    powerUpRerolls: 1,
-    powerUpShields: 0,
-    powerUpLuckySixes: 0,
     lastLedgerTxId: day1Tx,
     updatedAt: new Date(Date.now() - 150),
   });
@@ -1307,7 +1325,7 @@ test("Daily Login Rewards: UTC streak progression, Day 7 Jackpot, duplicate/back
 
 async function davidCreateTest(davidDb) {
   return davidDb.collection("users").doc(DAVID_UID).set(
-    validUserProfile(DAVID_UID, { powerUpLuckySixes: 99 })
+    validUserProfile(DAVID_UID, { dailyLoginStreak: 3 })
   );
 }
 
@@ -1394,14 +1412,17 @@ test("Customization Studio Shop: tiered 650-3500 prices (board_crimson, board_cy
   });
   await assertFails(bBad.commit());
 
-  // Legacy pre-update user doc without dailyLoginStreak / powerUp* fields still syncs & claims Day 1 cleanly
+  // Legacy pre-update user doc omitting optional fields (and/or carrying old powerUp* fields) still syncs & claims Day 1 cleanly
   const davidDb = testEnv.authenticatedContext(DAVID_UID).firestore();
-  const legacyProfile = validUserProfile(DAVID_UID, { coins: 250 });
+  const legacyProfile = validUserProfile(DAVID_UID, { coins: 250, powerUpRerolls: 2 });
+  delete legacyProfile.equippedBadgeId;
+  delete legacyProfile.unlockedItems;
+  delete legacyProfile.unlockedBadges;
+  delete legacyProfile.dailyQuestStreak;
   delete legacyProfile.dailyLoginStreak;
   delete legacyProfile.lastLoginRewardDayKey;
-  delete legacyProfile.powerUpRerolls;
-  delete legacyProfile.powerUpShields;
-  delete legacyProfile.powerUpLuckySixes;
+  delete legacyProfile.lastLedgerTxId;
+  delete legacyProfile.createdAt;
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     await ctx.firestore().collection("users").doc(DAVID_UID).set(legacyProfile);
   });
@@ -1424,9 +1445,6 @@ test("Customization Studio Shop: tiered 650-3500 prices (board_crimson, board_cy
     coins: 275,
     dailyLoginStreak: 1,
     lastLoginRewardDayKey: today,
-    powerUpRerolls: 1,
-    powerUpShields: 0,
-    powerUpLuckySixes: 0,
     lastLedgerTxId: `login_${today}`,
     updatedAt: new Date(Date.now() - 50),
   });
@@ -1679,3 +1697,91 @@ test("League Rank Rewards: RANK_REWARD_CLAIM verifies trophies/games, grants exc
   });
   await assertFails(earlyGold.commit());
 });
+
+test("Expanded Shop Items & 100-Player Multi-Pod Coin Cup Rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).set(
+      validUserProfile(ALICE_UID, { coins: 5000 })
+    );
+  });
+
+  // Buy new board_sunset_amber (520) -> 4480
+  const bBoard = aliceDb.batch();
+  bBoard.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("shop_sunset_1"),
+    validLedgerDoc(ALICE_UID, "shop_sunset_1", "SHOP_PURCHASE", -520, 5000, { unlockedItem: "board_sunset_amber" })
+  );
+  bBoard.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 4480,
+    unlockedItems: ["board_sunset_amber"],
+    equippedBoardTheme: "board_sunset_amber",
+    lastLedgerTxId: "shop_sunset_1",
+    updatedAt: new Date(Date.now() - 500),
+  });
+  await assertSucceeds(bBoard.commit());
+
+  // Buy new token_phoenix_crest (2950) -> 1530
+  const bToken = aliceDb.batch();
+  bToken.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc("shop_phoenix_1"),
+    validLedgerDoc(ALICE_UID, "shop_phoenix_1", "SHOP_PURCHASE", -2950, 4480, { unlockedItem: "token_phoenix_crest" })
+  );
+  bToken.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 1530,
+    unlockedItems: ["board_sunset_amber", "token_phoenix_crest"],
+    equippedTokenStyle: "token_phoenix_crest",
+    lastLedgerTxId: "shop_phoenix_1",
+    updatedAt: new Date(Date.now() - 400),
+  });
+  await assertSucceeds(bToken.commit());
+
+  // Create 100-player 4P-pod simultaneous cup (40 entry + 200 host fee = 240 total debit -> 1290)
+  const bigCupId = "CUP100P4";
+  const bigBatch = aliceDb.batch();
+  bigBatch.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(`tourney_in_${bigCupId}_${ALICE_UID}`),
+    validLedgerDoc(ALICE_UID, `tourney_in_${bigCupId}_${ALICE_UID}`, "TOURNAMENT_ENTRY", -240, 1530, { tourneyId: bigCupId })
+  );
+  bigBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 1290,
+    lastLedgerTxId: `tourney_in_${bigCupId}_${ALICE_UID}`,
+    updatedAt: new Date(Date.now() - 300),
+  });
+  bigBatch.set(
+    aliceDb.collection("online_tournaments").doc(bigCupId),
+    validTournament(bigCupId, ALICE_UID, "Alice", {
+      title: "100P Grand Cup",
+      bracketSize: 100,
+      podSize: 4,
+      simultaneousMatches: true,
+      hostFeeCoins: 200,
+      entryFee: 40,
+    })
+  );
+  await assertSucceeds(bigBatch.commit());
+
+  // Forged hostFeeCoins (!= 2 * bracketSize) MUST fail
+  const badFeeCupId = "CUPBADFE";
+  const badFeeBatch = aliceDb.batch();
+  badFeeBatch.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("coin_ledger").doc(`tourney_in_${badFeeCupId}_${ALICE_UID}`),
+    validLedgerDoc(ALICE_UID, `tourney_in_${badFeeCupId}_${ALICE_UID}`, "TOURNAMENT_ENTRY", -40, 1290, { tourneyId: badFeeCupId })
+  );
+  badFeeBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    coins: 1250,
+    lastLedgerTxId: `tourney_in_${badFeeCupId}_${ALICE_UID}`,
+    updatedAt: new Date(Date.now() - 200),
+  });
+  badFeeBatch.set(
+    aliceDb.collection("online_tournaments").doc(badFeeCupId),
+    validTournament(badFeeCupId, ALICE_UID, "Alice", {
+      bracketSize: 100,
+      podSize: 4,
+      hostFeeCoins: 0,
+      entryFee: 40,
+    })
+  );
+  await assertFails(badFeeBatch.commit());
+});
+

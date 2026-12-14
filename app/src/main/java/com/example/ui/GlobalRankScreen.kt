@@ -3,6 +3,7 @@ package com.example.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,6 +30,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -273,6 +277,7 @@ private fun AuthenticatedGlobalRankContent(
 
   val leaderboardState by rankViewModel.leaderboardState.collectAsStateWithLifecycle()
   val syncStatus by rankViewModel.syncStatus.collectAsStateWithLifecycle()
+  val sortMode by rankViewModel.sortMode.collectAsStateWithLifecycle()
 
   LaunchedEffect(
     currentUser.uid,
@@ -346,8 +351,13 @@ private fun AuthenticatedGlobalRankContent(
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
+            val myWinRate = if (stats.quickOnlinePlayed > 0) {
+              ((stats.quickOnlineWins * 100f) / stats.quickOnlinePlayed).toInt().coerceIn(0, 100)
+            } else {
+              0
+            }
             Text(
-              text = "${myLeague.currentTier.title}  •  ${myLeague.trophies} Trophies",
+              text = "${myLeague.currentTier.title} • ${myLeague.trophies} Trophies • ${stats.quickOnlineWins}W ($myWinRate%)",
               style = MaterialTheme.typography.bodySmall,
               color = ArenaTextSecondary,
             )
@@ -477,11 +487,47 @@ private fun AuthenticatedGlobalRankContent(
         modifier = Modifier.size(20.dp),
       )
       Text(
-        text = "Top 50 Global Leaderboard",
+        text = "Global Leaderboard",
         style = MaterialTheme.typography.titleMedium,
         color = GoldAccent,
         fontWeight = FontWeight.Bold,
       )
+    }
+
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .horizontalScroll(rememberScrollState())
+        .testTag("global_rank_sort_row"),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      LeaderboardSortMode.entries.forEach { mode ->
+        val selected = sortMode == mode
+        FilterChip(
+          selected = selected,
+          onClick = { rankViewModel.setSortMode(mode) },
+          label = {
+            Text(
+              text = mode.label,
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Bold,
+            )
+          },
+          modifier = Modifier.testTag("global_rank_sort_${mode.name.lowercase()}"),
+          colors = FilterChipDefaults.filterChipColors(
+            containerColor = ArenaSurface,
+            labelColor = ArenaTextSecondary,
+            selectedContainerColor = GoldAccent,
+            selectedLabelColor = Color(0xFF231900),
+          ),
+          border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = ArenaOutline,
+            selectedBorderColor = GoldAccent,
+          ),
+        )
+      }
     }
 
     when (val state = leaderboardState) {
@@ -692,7 +738,7 @@ private fun GlobalRankRowCard(
           }
         }
         Text(
-          text = "${entry.leagueTitle}  •  ${entry.wins}W / ${entry.gamesPlayed}P",
+          text = "${entry.leagueTitle} • ${entry.wins} Wins • ${entry.winRatePercent}% Win Rate",
           style = MaterialTheme.typography.labelSmall,
           color = ArenaTextSecondary,
           maxLines = 1,

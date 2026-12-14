@@ -15,6 +15,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -29,10 +30,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
@@ -337,17 +339,57 @@ fun TokenCustomizationScreen(
       boardThemeId = previewBoardId,
       contentModifier = Modifier.padding(innerPadding),
     ) {
-      Column(
+      val filteredTokens = remember(styleFilter) {
+        TOKEN_SKIN_OPTIONS.filter { opt ->
+          matchesStyleFilter(
+            filter = styleFilter,
+            title = opt.title,
+            subtitle = opt.subtitle,
+            badgeLabel = if (opt.rankRewardId != null) "Rank" else if (opt.questRewardHint != null) "Quest" else "",
+            cost = opt.cost,
+            rankRewardId = opt.rankRewardId,
+          )
+        }
+      }
+      val filteredBoards = remember(styleFilter) {
+        BOARD_SKIN_OPTIONS.filter { opt ->
+          matchesStyleFilter(
+            filter = styleFilter,
+            title = opt.title,
+            subtitle = opt.subtitle,
+            badgeLabel = opt.badgeLabel,
+            cost = opt.cost,
+            rankRewardId = opt.rankRewardId,
+          )
+        }
+      }
+      val filteredDice = remember(styleFilter) {
+        DICE_SKIN_OPTIONS.filter { opt ->
+          matchesStyleFilter(
+            filter = styleFilter,
+            title = opt.title,
+            subtitle = opt.subtitle,
+            badgeLabel = opt.badgeLabel,
+            cost = opt.cost,
+            rankRewardId = opt.rankRewardId,
+          )
+        }
+      }
+
+      LazyColumn(
         modifier = Modifier
           .fillMaxSize()
-          .verticalScroll(rememberScrollState())
-          .padding(horizontal = 18.dp, vertical = 12.dp),
+          .padding(horizontal = 18.dp)
+          .testTag("studio_lazy_list"),
         horizontalAlignment = Alignment.CenterHorizontally,
+        contentPadding = PaddingValues(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
-        Column(
-          modifier = Modifier.widthIn(max = 580.dp),
-          verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
+        item(key = "studio_top_bar", contentType = "studio_chrome") {
+          Column(
+            modifier = Modifier.widthIn(max = 580.dp).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
           // Top Bar
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -390,28 +432,31 @@ fun TokenCustomizationScreen(
               }
             }
 
-            Surface(
-              shape = RoundedCornerShape(14.dp),
-              color = ArenaSurfaceElevated,
-              border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            if (stats.isBackendEconomySynced) {
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = ArenaSurfaceElevated,
+                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+                modifier = Modifier.testTag("studio_coins_pill"),
               ) {
-                Icon(
-                  imageVector = Icons.Rounded.MonetizationOn,
-                  contentDescription = "Coins balance",
-                  tint = GoldAccent,
-                  modifier = Modifier.size(16.dp),
-                )
-                Text(
-                  text = "${stats.coins}",
-                  style = MaterialTheme.typography.labelLarge,
-                  color = GoldAccent,
-                  fontWeight = FontWeight.Bold,
-                )
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.MonetizationOn,
+                    contentDescription = "Coins balance",
+                    tint = GoldAccent,
+                    modifier = Modifier.size(16.dp),
+                  )
+                  Text(
+                    text = "${stats.coins}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = GoldAccent,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
               }
             }
           }
@@ -632,10 +677,13 @@ fun TokenCustomizationScreen(
               }
             }
           }
+        }
+        }
 
-          // Aesthetic / Tier Filter Chips
+        item(key = "studio_filter_chips", contentType = "studio_filters") {
           Row(
             modifier = Modifier
+              .widthIn(max = 580.dp)
               .fillMaxWidth()
               .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -668,35 +716,35 @@ fun TokenCustomizationScreen(
               )
             }
           }
+        }
 
-          when (activeSection) {
-            StudioSection.TOKENS -> {
-              val filteredTokens = TOKEN_SKIN_OPTIONS.filter { opt ->
-                matchesStyleFilter(
-                  filter = styleFilter,
-                  title = opt.title,
-                  subtitle = opt.subtitle,
-                  badgeLabel = if (opt.rankRewardId != null) "Rank" else if (opt.questRewardHint != null) "Quest" else "",
-                  cost = opt.cost,
-                  rankRewardId = opt.rankRewardId,
-                )
+        when (activeSection) {
+          StudioSection.TOKENS -> {
+            if (filteredTokens.isEmpty()) {
+              item(key = "tokens_empty", contentType = "empty_hint") {
+                Box(modifier = Modifier.widthIn(max = 580.dp).fillMaxWidth()) {
+                  EmptyFilterHint(onReset = { styleFilter = StudioStyleFilter.ALL })
+                }
               }
-              if (filteredTokens.isEmpty()) {
-                EmptyFilterHint(onReset = { styleFilter = StudioStyleFilter.ALL })
-              }
-              filteredTokens.forEach { opt ->
-                val owned = opt.id in stats.unlockedItems ||
-                  (opt.cost == 0 && opt.questRewardHint == null && opt.rankRewardId == null)
-                val equipped = stats.equippedTokenStyle == opt.id
-                val previewing = previewTokenId == opt.id
-                val isQuestLocked = !owned && opt.questRewardHint != null
-                val rankProg = if (!owned) opt.rankRewardId?.let { rankProgressById[it] } else null
-                val canAfford = stats.isBackendEconomySynced && stats.coins >= opt.cost
+            }
+            items(
+              items = filteredTokens,
+              key = { "studio_token_${it.id}" },
+              contentType = { "studio_token_item" },
+            ) { opt ->
+              val owned = opt.id in stats.unlockedItems ||
+                (opt.cost == 0 && opt.questRewardHint == null && opt.rankRewardId == null)
+              val equipped = stats.equippedTokenStyle == opt.id
+              val previewing = previewTokenId == opt.id
+              val isQuestLocked = !owned && opt.questRewardHint != null
+              val rankProg = if (!owned) opt.rankRewardId?.let { rankProgressById[it] } else null
+              val canAfford = stats.isBackendEconomySynced && stats.coins >= opt.cost
 
-                Surface(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
+              Surface(
+                modifier = Modifier
+                  .widthIn(max = 580.dp)
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(18.dp))
                     .clickable {
                       previewTokenId = opt.id
                       bounceTick++
@@ -789,7 +837,7 @@ fun TokenCustomizationScreen(
                       shape = RoundedCornerShape(12.dp),
                       colors = ButtonDefaults.buttonColors(
                         containerColor = when {
-                          isQuestLocked -> Color(0xFF28204C)
+                          isQuestLocked -> Color(0xFF4C3599)
                           owned -> ArenaSurfaceElevated
                           else -> GoldAccent
                         },
@@ -837,105 +885,115 @@ fun TokenCustomizationScreen(
                     }
                   }
                 }
-              }
             }
+          }
 
-            StudioSection.BOARDS -> {
-              if (styleFilter == StudioStyleFilter.ALL) {
-                val signatureIds = listOf("board_classic_wood", "board_futuristic_neon", "board_royal_marble")
-                val signatureBoards = signatureIds.mapNotNull { id -> BOARD_SKIN_OPTIONS.firstOrNull { it.id == id } }
-                Text(
-                  text = "Signature Board Designs",
-                  style = MaterialTheme.typography.labelLarge,
-                  color = GoldAccent,
-                  fontWeight = FontWeight.Bold,
-                )
-                Row(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("studio_signature_boards_row"),
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+          StudioSection.BOARDS -> {
+            if (styleFilter == StudioStyleFilter.ALL) {
+              item(key = "studio_signature_boards", contentType = "signature_boards") {
+                val signatureIds = remember {
+                  listOf("board_classic_wood", "board_futuristic_neon", "board_royal_marble")
+                }
+                val signatureBoards = remember {
+                  signatureIds.mapNotNull { id -> BOARD_SKIN_OPTIONS.firstOrNull { it.id == id } }
+                }
+                Column(
+                  modifier = Modifier.widthIn(max = 580.dp).fillMaxWidth(),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                  signatureBoards.forEach { opt ->
-                    val equipped = stats.equippedBoardTheme == opt.id
-                    Surface(
-                      modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable {
-                          previewBoardId = opt.id
-                          bounceTick++
-                          if (!equipped) {
-                            onUnlockOrEquipItem(opt.id, opt.cost, ShopCategory.BOARD)
-                          }
-                        }
-                        .testTag("studio_signature_board_${opt.id}"),
-                      shape = RoundedCornerShape(16.dp),
-                      color = if (equipped) MintSuccess.copy(alpha = 0.14f) else ArenaSurface,
-                      border = BorderStroke(
-                        width = if (equipped) 1.6.dp else 1.dp,
-                        color = if (equipped) MintSuccess else opt.accentColor.copy(alpha = 0.55f),
-                      ),
-                    ) {
-                      Column(
+                  Text(
+                    text = "Signature Board Designs",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = GoldAccent,
+                    fontWeight = FontWeight.Bold,
+                  )
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .testTag("studio_signature_boards_row"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    signatureBoards.forEach { opt ->
+                      val equipped = stats.equippedBoardTheme == opt.id
+                      Surface(
                         modifier = Modifier
-                          .fillMaxWidth()
-                          .padding(horizontal = 6.dp, vertical = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                      ) {
-                        Box(
-                          modifier = Modifier
-                            .size(52.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .border(1.5.dp, opt.accentColor.copy(alpha = 0.85f), RoundedCornerShape(12.dp)),
-                        ) {
-                          Canvas(modifier = Modifier.fillMaxSize()) {
-                            drawBoardThemeMiniPreview(opt.id)
+                          .weight(1f)
+                          .clip(RoundedCornerShape(16.dp))
+                          .clickable {
+                            previewBoardId = opt.id
+                            bounceTick++
+                            if (!equipped) {
+                              onUnlockOrEquipItem(opt.id, opt.cost, ShopCategory.BOARD)
+                            }
                           }
+                          .testTag("studio_signature_board_${opt.id}"),
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (equipped) MintSuccess.copy(alpha = 0.14f) else ArenaSurface,
+                        border = BorderStroke(
+                          width = if (equipped) 1.6.dp else 1.dp,
+                          color = if (equipped) MintSuccess else opt.accentColor.copy(alpha = 0.55f),
+                        ),
+                      ) {
+                        Column(
+                          modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 10.dp),
+                          horizontalAlignment = Alignment.CenterHorizontally,
+                          verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                          Box(
+                            modifier = Modifier
+                              .size(52.dp)
+                              .clip(RoundedCornerShape(12.dp))
+                              .border(1.5.dp, opt.accentColor.copy(alpha = 0.85f), RoundedCornerShape(12.dp)),
+                          ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                              drawBoardThemeMiniPreview(opt.id)
+                            }
+                          }
+                          Text(
+                            text = opt.title,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ArenaTextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                          )
+                          StudioTagChip(
+                            label = if (equipped) "Active" else opt.badgeLabel,
+                            accent = if (equipped) MintSuccess else opt.accentColor,
+                          )
                         }
-                        Text(
-                          text = opt.title,
-                          style = MaterialTheme.typography.labelMedium,
-                          color = ArenaTextPrimary,
-                          fontWeight = FontWeight.Bold,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
-                        )
-                        StudioTagChip(
-                          label = if (equipped) "Active" else opt.badgeLabel,
-                          accent = if (equipped) MintSuccess else opt.accentColor,
-                        )
                       }
                     }
                   }
                 }
               }
+            }
 
-              val filteredBoards = BOARD_SKIN_OPTIONS.filter { opt ->
-                matchesStyleFilter(
-                  filter = styleFilter,
-                  title = opt.title,
-                  subtitle = opt.subtitle,
-                  badgeLabel = opt.badgeLabel,
-                  cost = opt.cost,
-                  rankRewardId = opt.rankRewardId,
-                )
+            if (filteredBoards.isEmpty()) {
+              item(key = "boards_empty", contentType = "empty_hint") {
+                Box(modifier = Modifier.widthIn(max = 580.dp).fillMaxWidth()) {
+                  EmptyFilterHint(onReset = { styleFilter = StudioStyleFilter.ALL })
+                }
               }
-              if (filteredBoards.isEmpty()) {
-                EmptyFilterHint(onReset = { styleFilter = StudioStyleFilter.ALL })
-              }
-              filteredBoards.forEach { opt ->
-                val owned = opt.id in stats.unlockedItems || (opt.cost == 0 && opt.rankRewardId == null)
-                val equipped = stats.equippedBoardTheme == opt.id
-                val previewing = previewBoardId == opt.id
-                val rankProg = if (!owned) opt.rankRewardId?.let { rankProgressById[it] } else null
-                val canAfford = stats.isBackendEconomySynced && stats.coins >= opt.cost
+            }
+            items(
+              items = filteredBoards,
+              key = { "studio_board_${it.id}" },
+              contentType = { "studio_board_item" },
+            ) { opt ->
+              val owned = opt.id in stats.unlockedItems || (opt.cost == 0 && opt.rankRewardId == null)
+              val equipped = stats.equippedBoardTheme == opt.id
+              val previewing = previewBoardId == opt.id
+              val rankProg = if (!owned) opt.rankRewardId?.let { rankProgressById[it] } else null
+              val canAfford = stats.isBackendEconomySynced && stats.coins >= opt.cost
 
-                Surface(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
+              Surface(
+                modifier = Modifier
+                  .widthIn(max = 580.dp)
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(18.dp))
                     .clickable {
                       previewBoardId = opt.id
                       bounceTick++
@@ -1050,34 +1108,33 @@ fun TokenCustomizationScreen(
                     }
                   }
                 }
+            }
+          }
+
+          StudioSection.DICE -> {
+            if (filteredDice.isEmpty()) {
+              item(key = "dice_empty", contentType = "empty_hint") {
+                Box(modifier = Modifier.widthIn(max = 580.dp).fillMaxWidth()) {
+                  EmptyFilterHint(onReset = { styleFilter = StudioStyleFilter.ALL })
+                }
               }
             }
+            items(
+              items = filteredDice,
+              key = { "studio_dice_${it.id}" },
+              contentType = { "studio_dice_item" },
+            ) { opt ->
+              val owned = opt.id in stats.unlockedItems || (opt.cost == 0 && opt.rankRewardId == null)
+              val equipped = stats.equippedDiceTheme == opt.id
+              val previewing = previewDiceId == opt.id
+              val rankProg = if (!owned) opt.rankRewardId?.let { rankProgressById[it] } else null
+              val canAfford = stats.isBackendEconomySynced && stats.coins >= opt.cost
 
-            StudioSection.DICE -> {
-              val filteredDice = DICE_SKIN_OPTIONS.filter { opt ->
-                matchesStyleFilter(
-                  filter = styleFilter,
-                  title = opt.title,
-                  subtitle = opt.subtitle,
-                  badgeLabel = opt.badgeLabel,
-                  cost = opt.cost,
-                  rankRewardId = opt.rankRewardId,
-                )
-              }
-              if (filteredDice.isEmpty()) {
-                EmptyFilterHint(onReset = { styleFilter = StudioStyleFilter.ALL })
-              }
-              filteredDice.forEach { opt ->
-                val owned = opt.id in stats.unlockedItems || (opt.cost == 0 && opt.rankRewardId == null)
-                val equipped = stats.equippedDiceTheme == opt.id
-                val previewing = previewDiceId == opt.id
-                val rankProg = if (!owned) opt.rankRewardId?.let { rankProgressById[it] } else null
-                val canAfford = stats.isBackendEconomySynced && stats.coins >= opt.cost
-
-                Surface(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
+              Surface(
+                modifier = Modifier
+                  .widthIn(max = 580.dp)
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(18.dp))
                     .clickable {
                       previewDiceId = opt.id
                       diceSpinTick++
@@ -1199,14 +1256,13 @@ fun TokenCustomizationScreen(
                       }
                     }
                   }
-                }
-              }
             }
           }
         }
       }
     }
   }
+}
 }
 
 @Composable

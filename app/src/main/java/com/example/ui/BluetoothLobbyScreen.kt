@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.BluetoothDisabled
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.MusicNote
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -87,6 +89,9 @@ import com.example.bluetooth.DiscoveredBluetoothDevice
 import com.example.data.LudoStats
 import com.example.game.MatchConfig
 import com.example.game.PlayerColor
+import com.example.game.TournamentMatchNode
+import com.example.game.TournamentSetupState
+import com.example.game.TournamentState
 import com.example.ui.theme.ArenaBackground
 import com.example.ui.theme.ArenaBackgroundDeep
 import com.example.ui.theme.ArenaOutline
@@ -106,6 +111,11 @@ private enum class LobbyModeTab {
   JOIN,
 }
 
+private enum class BluetoothSectionTab {
+  WIRELESS_MATCH,
+  BLUETOOTH_CUP,
+}
+
 @Composable
 fun BluetoothLobbyScreen(
   btState: BluetoothUiState,
@@ -123,6 +133,15 @@ fun BluetoothLobbyScreen(
   onHostColorSelected: (PlayerColor) -> Unit,
   onStartMatch: () -> Unit,
   onOpenProfileCustomization: () -> Unit = {},
+  btTourneySetup: TournamentSetupState = TournamentSetupState(),
+  btTourneyState: TournamentState? = null,
+  isSimulatingBtTourneyMatch: Boolean = false,
+  onSetBtTourneyParticipantCount: (Int) -> Unit = {},
+  onSetBtTourneyTokensPerPlayer: (Int) -> Unit = {},
+  onStartBtTourney: (Boolean) -> Unit = {},
+  onResetBtTourney: () -> Unit = {},
+  onPlayBtTourneyMatch: (String) -> Unit = {},
+  onSimulateBtTourneyMatch: (String) -> Unit = {},
 ) {
   BackHandler {
     onStopScan()
@@ -152,6 +171,16 @@ fun BluetoothLobbyScreen(
     contract = ActivityResultContracts.StartActivityForResult(),
   ) {
     onRefreshBluetooth()
+  }
+
+  var activeSection by remember(btTourneyState?.tournamentId) {
+    mutableStateOf(
+      if (btTourneyState != null) {
+        BluetoothSectionTab.BLUETOOTH_CUP
+      } else {
+        BluetoothSectionTab.WIRELESS_MATCH
+      },
+    )
   }
 
   var activeMode by remember(btState.role) {
@@ -252,21 +281,68 @@ fun BluetoothLobbyScreen(
           )
         }
 
+        // Wireless Match vs Bluetooth Cup Switcher
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(ArenaSurface)
+            .border(1.dp, ArenaOutline, RoundedCornerShape(16.dp))
+            .padding(5.dp),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          LobbyTabChip(
+            label = "Wireless Match",
+            icon = Icons.Rounded.Bluetooth,
+            selected = activeSection == BluetoothSectionTab.WIRELESS_MATCH,
+            enabled = true,
+            onClick = { activeSection = BluetoothSectionTab.WIRELESS_MATCH },
+            modifier = Modifier
+              .weight(1f)
+              .testTag("bt_mode_match_tab"),
+          )
+          LobbyTabChip(
+            label = "Bluetooth Cup",
+            icon = Icons.Rounded.EmojiEvents,
+            selected = activeSection == BluetoothSectionTab.BLUETOOTH_CUP,
+            enabled = true,
+            onClick = { activeSection = BluetoothSectionTab.BLUETOOTH_CUP },
+            modifier = Modifier
+              .weight(1f)
+              .testTag("bt_mode_cup_tab"),
+          )
+        }
+
         // Status / Error Banner
         BluetoothStatusCard(btState = btState)
 
-        when {
-          !btState.hasHardware -> {
-            RequirementGateCard(
-              icon = Icons.Rounded.BluetoothDisabled,
-              title = "Bluetooth Hardware Unavailable",
-              description = "This device or emulator does not have a Bluetooth radio. Use a physical Android device with Bluetooth to host or join wireless matches, or play Pass & Play in Offline mode.",
-              buttonText = "Back to Modes",
-              buttonTestTag = "bt_no_hardware_back_button",
-              accentColor = RedPalette.primary,
-              onAction = onBack,
-            )
-          }
+        if (activeSection == BluetoothSectionTab.BLUETOOTH_CUP) {
+          BluetoothTournamentContent(
+            btState = btState,
+            hostProfileName = stats.profileName,
+            tourneySetup = btTourneySetup,
+            activeTournament = btTourneyState,
+            isSimulatingMatch = isSimulatingBtTourneyMatch,
+            onSetParticipantCount = onSetBtTourneyParticipantCount,
+            onSetTokensPerPlayer = onSetBtTourneyTokensPerPlayer,
+            onStartTournament = onStartBtTourney,
+            onResetTournament = onResetBtTourney,
+            onPlayMatch = onPlayBtTourneyMatch,
+            onSimulateMatch = onSimulateBtTourneyMatch,
+          )
+        } else {
+          when {
+            !btState.hasHardware -> {
+              RequirementGateCard(
+                icon = Icons.Rounded.BluetoothDisabled,
+                title = "Bluetooth Hardware Unavailable",
+                description = "This device or emulator does not have a Bluetooth radio. Use a physical Android device with Bluetooth to host or join wireless matches, or play Pass & Play in Offline mode.",
+                buttonText = "Back to Modes",
+                buttonTestTag = "bt_no_hardware_back_button",
+                accentColor = RedPalette.primary,
+                onAction = onBack,
+              )
+            }
 
           !btState.hasPermissions -> {
             RequirementGateCard(
@@ -360,6 +436,7 @@ fun BluetoothLobbyScreen(
                 onLeaveRoom = onStopHosting,
               )
             }
+          }
           }
         }
       }
@@ -1310,3 +1387,481 @@ private fun LobbyRosterRow(
     }
   }
 }
+
+@Composable
+private fun BluetoothTournamentContent(
+  btState: BluetoothUiState,
+  hostProfileName: String,
+  tourneySetup: TournamentSetupState,
+  activeTournament: TournamentState?,
+  isSimulatingMatch: Boolean,
+  onSetParticipantCount: (Int) -> Unit,
+  onSetTokensPerPlayer: (Int) -> Unit,
+  onStartTournament: (Boolean) -> Unit,
+  onResetTournament: () -> Unit,
+  onPlayMatch: (String) -> Unit,
+  onSimulateMatch: (String) -> Unit,
+) {
+  if (activeTournament == null) {
+    val connectedGuests = btState.connectedGuests
+    val botFillCount = (tourneySetup.participantCount - 1 - connectedGuests.size).coerceAtLeast(0)
+
+    Card(
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("bt_tourney_setup_card"),
+      shape = RoundedCornerShape(22.dp),
+      colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+      border = BorderStroke(1.dp, ArenaOutline),
+    ) {
+      Column(
+        modifier = Modifier.padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Box(
+            modifier = Modifier
+              .size(40.dp)
+              .clip(CircleShape)
+              .background(GoldAccent.copy(alpha = 0.18f))
+              .border(1.dp, GoldAccent.copy(alpha = 0.65f), CircleShape),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.EmojiEvents,
+              contentDescription = null,
+              tint = GoldAccent,
+              modifier = Modifier.size(22.dp),
+            )
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Bluetooth Knockout Cup",
+              style = MaterialTheme.typography.titleMedium,
+              color = ArenaTextPrimary,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = "Nearby wireless & bot bracket • Zero coins required",
+              style = MaterialTheme.typography.bodySmall,
+              color = ArenaTextSecondary,
+            )
+          }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = "Bracket Size",
+            style = MaterialTheme.typography.labelLarge,
+            color = ArenaTextSecondary,
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            listOf(4, 8).forEach { count ->
+              val selected = tourneySetup.participantCount == count
+              Surface(
+                modifier = Modifier
+                  .weight(1f)
+                  .heightIn(min = 48.dp)
+                  .clip(RoundedCornerShape(14.dp))
+                  .clickable { onSetParticipantCount(count) }
+                  .testTag("bt_tourney_size_$count"),
+                shape = RoundedCornerShape(14.dp),
+                color = if (selected) GoldAccent else ArenaSurfaceElevated,
+                border = BorderStroke(1.dp, if (selected) GoldAccent else ArenaOutline),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Text(
+                    text = "$count Players",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (selected) Color(0xFF231900) else ArenaTextPrimary,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = "Tokens Per Match",
+            style = MaterialTheme.typography.labelLarge,
+            color = ArenaTextSecondary,
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            listOf(1, 2, 4).forEach { count ->
+              val selected = tourneySetup.tokensPerPlayer == count
+              Surface(
+                modifier = Modifier
+                  .weight(1f)
+                  .heightIn(min = 48.dp)
+                  .clip(RoundedCornerShape(12.dp))
+                  .clickable { onSetTokensPerPlayer(count) }
+                  .testTag("bt_tourney_tokens_$count"),
+                shape = RoundedCornerShape(12.dp),
+                color = if (selected) GoldAccent else ArenaSurfaceElevated,
+                border = BorderStroke(1.dp, if (selected) GoldAccent else ArenaOutline),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Text(
+                    text = "$count Token${if (count > 1) "s" else ""}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (selected) Color(0xFF231900) else ArenaTextPrimary,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        Surface(
+          modifier = Modifier.fillMaxWidth(),
+          shape = RoundedCornerShape(14.dp),
+          color = ArenaSurfaceElevated,
+          border = BorderStroke(1.dp, ArenaOutline),
+        ) {
+          Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Text(
+              text = "Roster Preview (${1 + connectedGuests.size} wireless + $botFillCount bot fill)",
+              style = MaterialTheme.typography.labelLarge,
+              color = GoldAccent,
+              fontWeight = FontWeight.Bold,
+            )
+            LobbyRosterRow(
+              name = "${hostProfileName.ifBlank { "Host" }} (You)",
+              roleTag = "Seed 1",
+              color = PlayerColor.RED,
+              ready = true,
+            )
+            connectedGuests.forEachIndexed { idx, guest ->
+              LobbyRosterRow(
+                name = guest.playerName,
+                roleTag = "Bluetooth",
+                color = guest.assignedColor,
+                ready = true,
+              )
+            }
+            if (botFillCount > 0) {
+              Text(
+                text = "Open bracket slots auto-fill with $botFillCount AI contenders if you start now.",
+                style = MaterialTheme.typography.bodySmall,
+                color = ArenaTextSecondary,
+              )
+            }
+          }
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          OutlinedButton(
+            onClick = { onStartTournament(true) },
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 52.dp)
+              .testTag("bt_tourney_shuffle_button"),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
+            colors = ButtonDefaults.outlinedButtonColors(
+              containerColor = ArenaSurfaceElevated,
+              contentColor = GoldAccent,
+            ),
+          ) {
+            Icon(imageVector = Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(text = "Shuffle", fontWeight = FontWeight.Bold)
+          }
+          Button(
+            onClick = { onStartTournament(false) },
+            modifier = Modifier
+              .weight(1.5f)
+              .heightIn(min = 52.dp)
+              .testTag("bt_tourney_start_button"),
+            shape = RoundedCornerShape(16.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = GoldAccent,
+              contentColor = Color(0xFF231900),
+            ),
+          ) {
+            Icon(imageVector = Icons.Rounded.EmojiEvents, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(text = "Start Cup", fontWeight = FontWeight.Bold)
+          }
+        }
+      }
+    }
+    return
+  }
+
+  // Active Bluetooth Tournament Bracket
+  val champion = activeTournament.champion
+  if (champion != null) {
+    Card(
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("bt_tourney_champion_card"),
+      shape = RoundedCornerShape(22.dp),
+      colors = CardDefaults.cardColors(containerColor = ArenaSurfaceElevated),
+      border = BorderStroke(2.dp, GoldAccent),
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.EmojiEvents,
+          contentDescription = "Bluetooth Cup Champion",
+          tint = GoldAccent,
+          modifier = Modifier.size(38.dp),
+        )
+        Text(
+          text = "Bluetooth Cup Champion",
+          style = MaterialTheme.typography.titleMedium,
+          color = GoldAccent,
+          fontWeight = FontWeight.Bold,
+        )
+        Text(
+          text = champion.name,
+          style = MaterialTheme.typography.headlineSmall,
+          color = ArenaTextPrimary,
+          fontWeight = FontWeight.Bold,
+        )
+        if (activeTournament.runnerUp != null) {
+          Text(
+            text = "Runner-Up: ${activeTournament.runnerUp.name}",
+            style = MaterialTheme.typography.bodySmall,
+            color = ArenaTextSecondary,
+          )
+        }
+      }
+    }
+  }
+
+  val nextMatch = activeTournament.nextPlayableMatch
+  if (nextMatch != null) {
+    Card(
+      modifier = Modifier.fillMaxWidth(),
+      shape = RoundedCornerShape(22.dp),
+      colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+      border = BorderStroke(1.5.dp, GoldAccent),
+    ) {
+      Column(
+        modifier = Modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Text(
+          text = "Up Next • ${nextMatch.roundLabel}",
+          style = MaterialTheme.typography.labelLarge,
+          color = GoldAccent,
+          fontWeight = FontWeight.Bold,
+        )
+        Text(
+          text = "${nextMatch.playerA?.name ?: "TBD"}  vs  ${nextMatch.playerB?.name ?: "TBD"}",
+          style = MaterialTheme.typography.titleMedium,
+          color = ArenaTextPrimary,
+          fontWeight = FontWeight.Bold,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Button(
+            onClick = { onPlayMatch(nextMatch.matchId) },
+            enabled = !isSimulatingMatch,
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .testTag("bt_tourney_play_next_button"),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = GoldAccent,
+              contentColor = Color(0xFF231900),
+            ),
+          ) {
+            Icon(imageVector = Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(text = "Play Match", fontWeight = FontWeight.Bold)
+          }
+          if (nextMatch.isBotVsBot) {
+            OutlinedButton(
+              onClick = { onSimulateMatch(nextMatch.matchId) },
+              enabled = !isSimulatingMatch,
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("bt_tourney_sim_next_button"),
+              shape = RoundedCornerShape(14.dp),
+              border = BorderStroke(1.dp, ArenaOutline),
+            ) {
+              Text(
+                text = if (isSimulatingMatch) "Simulating…" else "Fast Sim",
+                color = ArenaTextPrimary,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+
+  activeTournament.rounds.forEachIndexed { rIdx, nodes ->
+    Card(
+      modifier = Modifier.fillMaxWidth(),
+      shape = RoundedCornerShape(20.dp),
+      colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+      border = BorderStroke(1.dp, ArenaOutline),
+    ) {
+      Column(
+        modifier = Modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        val roundHeading = nodes.firstOrNull()?.roundLabel?.substringBefore(" ") ?: "Round ${rIdx + 1}"
+        Text(
+          text = if (rIdx == activeTournament.totalRounds - 1) "Grand Final" else roundHeading,
+          style = MaterialTheme.typography.titleSmall,
+          color = GoldAccent,
+          fontWeight = FontWeight.Bold,
+        )
+        nodes.forEach { node ->
+          BluetoothBracketMatchCard(
+            node = node,
+            isSimulating = isSimulatingMatch,
+            onPlayMatch = { onPlayMatch(node.matchId) },
+            onSimulateMatch = { onSimulateMatch(node.matchId) },
+          )
+        }
+      }
+    }
+  }
+
+  OutlinedButton(
+    onClick = onResetTournament,
+    modifier = Modifier
+      .fillMaxWidth()
+      .heightIn(min = 48.dp)
+      .testTag("bt_tourney_reset_button"),
+    shape = RoundedCornerShape(16.dp),
+    border = BorderStroke(1.dp, RedPalette.primary.copy(alpha = 0.65f)),
+    colors = ButtonDefaults.outlinedButtonColors(
+      containerColor = ArenaSurfaceElevated,
+      contentColor = RedPalette.highlight,
+    ),
+  ) {
+    Icon(imageVector = Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+    Spacer(modifier = Modifier.width(6.dp))
+    Text(text = "New Bluetooth Cup", fontWeight = FontWeight.Bold)
+  }
+}
+
+@Composable
+private fun BluetoothBracketMatchCard(
+  node: TournamentMatchNode,
+  isSimulating: Boolean,
+  onPlayMatch: () -> Unit,
+  onSimulateMatch: () -> Unit,
+) {
+  Surface(
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("bt_tourney_match_${node.matchId}"),
+    shape = RoundedCornerShape(14.dp),
+    color = ArenaSurfaceElevated,
+    border = BorderStroke(
+      width = 1.dp,
+      color = when {
+        node.isCompleted -> MintSuccess.copy(alpha = 0.55f)
+        node.isReadyToPlay -> GoldAccent.copy(alpha = 0.75f)
+        else -> ArenaOutline
+      },
+    ),
+  ) {
+    Column(
+      modifier = Modifier.padding(12.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = node.roundLabel,
+          style = MaterialTheme.typography.labelMedium,
+          color = ArenaTextSecondary,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+          text = when {
+            node.winner != null -> "Winner: ${node.winner.name}"
+            node.isReadyToPlay -> "Ready"
+            else -> "Waiting"
+          },
+          style = MaterialTheme.typography.labelSmall,
+          color = if (node.winner != null) MintSuccess else GoldAccent,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+      Text(
+        text = "${node.playerA?.name ?: "TBD"}  vs  ${node.playerB?.name ?: "TBD"}",
+        style = MaterialTheme.typography.titleSmall,
+        color = ArenaTextPrimary,
+        fontWeight = FontWeight.SemiBold,
+      )
+      if (node.isReadyToPlay) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Button(
+            onClick = onPlayMatch,
+            enabled = !isSimulating,
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .testTag("bt_tourney_play_${node.matchId}"),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = GoldAccent,
+              contentColor = Color(0xFF231900),
+            ),
+          ) {
+            Text(text = "Play", fontWeight = FontWeight.Bold)
+          }
+          if (node.isBotVsBot) {
+            OutlinedButton(
+              onClick = onSimulateMatch,
+              enabled = !isSimulating,
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("bt_tourney_sim_${node.matchId}"),
+              shape = RoundedCornerShape(12.dp),
+              border = BorderStroke(1.dp, ArenaOutline),
+            ) {
+              Text(text = "Sim", color = ArenaTextPrimary)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+

@@ -1,6 +1,7 @@
 package com.example.data
 
 import androidx.annotation.Keep
+import com.example.game.LudoRules
 import com.google.firebase.firestore.IgnoreExtraProperties
 
 @Keep
@@ -19,6 +20,9 @@ data class OnlineTournamentMatch(
   val roundIndex: Int = 0,
   val roundLabel: String = "Round",
   val slotIndex: Int = 0,
+  val expectedPlayers: Int = 2,
+  val isBye: Boolean = false,
+  val players: List<OnlineTournamentParticipant> = emptyList(),
   val player1Uid: String = "",
   val player1Name: String = "",
   val player1AvatarId: Int = 0,
@@ -30,8 +34,42 @@ data class OnlineTournamentMatch(
   val nextMatchId: String = "",
   val nextSlot: Int = 0,
 ) {
+  val effectivePlayers: List<OnlineTournamentParticipant>
+    get() = if (players.isNotEmpty()) {
+      players
+    } else {
+      buildList {
+        if (player1Uid.isNotBlank()) {
+          add(
+            OnlineTournamentParticipant(
+              uid = player1Uid,
+              name = player1Name.ifBlank { "Player 1" },
+              avatarId = player1AvatarId,
+              seed = 1,
+            ),
+          )
+        }
+        if (player2Uid.isNotBlank()) {
+          add(
+            OnlineTournamentParticipant(
+              uid = player2Uid,
+              name = player2Name.ifBlank { "Player 2" },
+              avatarId = player2AvatarId,
+              seed = 2,
+            ),
+          )
+        }
+      }
+    }
+
+  fun containsUid(uid: String): Boolean =
+    effectivePlayers.any { it.uid == uid }
+
   val isReadyToPlay: Boolean
-    get() = player1Uid.isNotBlank() && player2Uid.isNotBlank() && winnerUid.isBlank()
+    get() = !isBye &&
+      winnerUid.isBlank() &&
+      effectivePlayers.size >= 2 &&
+      effectivePlayers.size >= expectedPlayers.coerceIn(2, 4)
 
   val isCompleted: Boolean
     get() = winnerUid.isNotBlank()
@@ -46,8 +84,12 @@ data class OnlineTournament(
   val hostName: String = "Host",
   val status: String = "waiting",
   val bracketSize: Int = 4,
+  val podSize: Int = 2,
+  val simultaneousMatches: Boolean = true,
+  val hostFeeCoins: Int = 8,
   val entryFee: Int = 100,
   val tokensPerPlayer: Int = 4,
+  val rules: LudoRules = LudoRules.classic(),
   val publicListing: Boolean = true,
   val participantUids: List<String> = emptyList(),
   val participants: List<OnlineTournamentParticipant> = emptyList(),
@@ -67,14 +109,30 @@ data class OnlineTournament(
     get() = CoinEconomyCatalog.calculateRunnerUpPrize(entryFee, bracketSize)
 
   val totalRounds: Int
-    get() = if (bracketSize >= 8) 3 else 2
+    get() = (matches.maxOfOrNull { it.roundIndex } ?: 0) + 1
 
-  fun roundTitle(roundIndex: Int): String = when {
-    bracketSize >= 8 && roundIndex == 0 -> "Quarterfinals"
-    bracketSize >= 8 && roundIndex == 1 -> "Semifinals"
-    bracketSize >= 8 && roundIndex == 2 -> "Grand Final"
-    roundIndex == 0 -> "Semifinals"
-    else -> "Grand Final"
+  val activeSequentialMatchId: String?
+    get() = if (simultaneousMatches) {
+      null
+    } else {
+      matches.sortedWith(compareBy<OnlineTournamentMatch> { it.roundIndex }.thenBy { it.slotIndex })
+        .firstOrNull { it.isReadyToPlay }
+        ?.matchId
+    }
+
+  fun isMatchPlayableNow(match: OnlineTournamentMatch): Boolean {
+    if (!match.isReadyToPlay) return false
+    return simultaneousMatches || activeSequentialMatchId == match.matchId
+  }
+
+  fun roundTitle(roundIndex: Int): String {
+    val total = totalRounds
+    return when {
+      roundIndex >= total - 1 -> "Grand Final"
+      roundIndex == total - 2 -> "Semifinals"
+      roundIndex == total - 3 -> "Quarterfinals"
+      else -> "Phase ${roundIndex + 1}"
+    }
   }
 }
 
@@ -82,133 +140,148 @@ object OnlineTournamentEngine {
   fun generateInitialMatches(
     participants: List<OnlineTournamentParticipant>,
     bracketSize: Int,
+    podSize: Int = 2,
   ): List<OnlineTournamentMatch> {
-    val size = if (bracketSize >= 8) 8 else 4
-    val seeded = participants.take(size)
-    require(seeded.size == size) { "Expected $size participants to start online tournament." }
+    val safeSize = bracketSize.coerceIn(
+      CoinEconomyCatalog.MIN_TOURNAMENT_PLAYERS,
+      CoinEconomyCatalog.MAX_TOURNAMENT_PLAYERS,
+    )
+    val safePod = podSize.coerceIn(2, 4)
+    val seeded = participants.take(safeSize)
+    require(seeded.size == safeSize) { "Expected $safeSize participants to start online tournament." }
 
-    return if (size == 4) {
-      listOf(
-        OnlineTournamentMatch(
-          matchId = "M1",
-          roundIndex = 0,
-          roundLabel = "Semifinal 1",
-          slotIndex = 0,
-          player1Uid = seeded[0].uid,
-          player1Name = seeded[0].name,
-          player1AvatarId = seeded[0].avatarId,
-          player2Uid = seeded[1].uid,
-          player2Name = seeded[1].name,
-          player2AvatarId = seeded[1].avatarId,
-          nextMatchId = "M3",
-          nextSlot = 0,
-        ),
-        OnlineTournamentMatch(
-          matchId = "M2",
-          roundIndex = 0,
-          roundLabel = "Semifinal 2",
-          slotIndex = 1,
-          player1Uid = seeded[2].uid,
-          player1Name = seeded[2].name,
-          player1AvatarId = seeded[2].avatarId,
-          player2Uid = seeded[3].uid,
-          player2Name = seeded[3].name,
-          player2AvatarId = seeded[3].avatarId,
-          nextMatchId = "M3",
-          nextSlot = 1,
-        ),
-        OnlineTournamentMatch(
-          matchId = "M3",
-          roundIndex = 1,
-          roundLabel = "Grand Final",
-          slotIndex = 0,
-          nextMatchId = "",
-          nextSlot = 0,
-        ),
-      )
-    } else {
-      listOf(
-        OnlineTournamentMatch(
-          matchId = "M1",
-          roundIndex = 0,
-          roundLabel = "Quarterfinal 1",
-          slotIndex = 0,
-          player1Uid = seeded[0].uid,
-          player1Name = seeded[0].name,
-          player1AvatarId = seeded[0].avatarId,
-          player2Uid = seeded[1].uid,
-          player2Name = seeded[1].name,
-          player2AvatarId = seeded[1].avatarId,
-          nextMatchId = "M5",
-          nextSlot = 0,
-        ),
-        OnlineTournamentMatch(
-          matchId = "M2",
-          roundIndex = 0,
-          roundLabel = "Quarterfinal 2",
-          slotIndex = 1,
-          player1Uid = seeded[2].uid,
-          player1Name = seeded[2].name,
-          player1AvatarId = seeded[2].avatarId,
-          player2Uid = seeded[3].uid,
-          player2Name = seeded[3].name,
-          player2AvatarId = seeded[3].avatarId,
-          nextMatchId = "M5",
-          nextSlot = 1,
-        ),
-        OnlineTournamentMatch(
-          matchId = "M3",
-          roundIndex = 0,
-          roundLabel = "Quarterfinal 3",
-          slotIndex = 2,
-          player1Uid = seeded[4].uid,
-          player1Name = seeded[4].name,
-          player1AvatarId = seeded[4].avatarId,
-          player2Uid = seeded[5].uid,
-          player2Name = seeded[5].name,
-          player2AvatarId = seeded[5].avatarId,
-          nextMatchId = "M6",
-          nextSlot = 0,
-        ),
-        OnlineTournamentMatch(
-          matchId = "M4",
-          roundIndex = 0,
-          roundLabel = "Quarterfinal 4",
-          slotIndex = 3,
-          player1Uid = seeded[6].uid,
-          player1Name = seeded[6].name,
-          player1AvatarId = seeded[6].avatarId,
-          player2Uid = seeded[7].uid,
-          player2Name = seeded[7].name,
-          player2AvatarId = seeded[7].avatarId,
-          nextMatchId = "M6",
-          nextSlot = 1,
-        ),
-        OnlineTournamentMatch(
-          matchId = "M5",
-          roundIndex = 1,
-          roundLabel = "Semifinal 1",
-          slotIndex = 0,
-          nextMatchId = "M7",
-          nextSlot = 0,
-        ),
-        OnlineTournamentMatch(
-          matchId = "M6",
-          roundIndex = 1,
-          roundLabel = "Semifinal 2",
-          slotIndex = 1,
-          nextMatchId = "M7",
-          nextSlot = 1,
-        ),
-        OnlineTournamentMatch(
-          matchId = "M7",
-          roundIndex = 2,
-          roundLabel = "Grand Final",
-          slotIndex = 0,
-          nextMatchId = "",
-          nextSlot = 0,
-        ),
-      )
+    // Build round-by-round pod layout from bottom up, then propagate any BYE winners.
+    val roundPodCounts = mutableListOf<List<Int>>()
+    var contenders = safeSize
+    while (contenders > 1) {
+      val podCounts = computeRoundPodSizes(contenders, safePod)
+      roundPodCounts += podCounts
+      contenders = podCounts.size
+    }
+
+    val totalRounds = roundPodCounts.size
+    var matchSeq = 1
+    val roundMatchIds = roundPodCounts.map { podCounts ->
+      podCounts.map { "M${matchSeq++}" }
+    }
+
+    val allMatches = mutableListOf<OnlineTournamentMatch>()
+    roundPodCounts.forEachIndexed { rIdx, podCounts ->
+      val idsInRound = roundMatchIds[rIdx]
+      val nextIds = roundMatchIds.getOrNull(rIdx + 1).orEmpty()
+      val nextPodSizes = roundPodCounts.getOrNull(rIdx + 1).orEmpty()
+
+      // Precompute cumulative slot ranges for mapping slot i -> (nextMatchId, nextSlot)
+      val nextCumulativeStarts = IntArray(nextPodSizes.size)
+      var acc = 0
+      for (nIdx in nextPodSizes.indices) {
+        nextCumulativeStarts[nIdx] = acc
+        acc += nextPodSizes[nIdx]
+      }
+
+      var seededCursor = 0
+      podCounts.forEachIndexed { slot, expected ->
+        val podPlayers = if (rIdx == 0) {
+          val slice = seeded.subList(seededCursor, seededCursor + expected)
+          seededCursor += expected
+          slice
+        } else {
+          emptyList()
+        }
+
+        val isBye = rIdx == 0 && expected == 1 && podPlayers.size == 1
+        val byeWinner = if (isBye) podPlayers.first() else null
+
+        var nextMatchId = ""
+        var nextSlot = 0
+        if (nextIds.isNotEmpty()) {
+          for (nIdx in nextPodSizes.indices) {
+            val start = nextCumulativeStarts[nIdx]
+            val end = start + nextPodSizes[nIdx]
+            if (slot in start until end) {
+              nextMatchId = nextIds[nIdx]
+              nextSlot = slot - start
+              break
+            }
+          }
+        }
+
+        val label = when {
+          rIdx == totalRounds - 1 -> "Grand Final"
+          rIdx == totalRounds - 2 -> "Semifinal ${slot + 1}"
+          rIdx == totalRounds - 3 -> "Quarterfinal ${slot + 1}"
+          else -> "Phase ${rIdx + 1} • Pod ${slot + 1}"
+        }
+
+        allMatches += OnlineTournamentMatch(
+          matchId = idsInRound[slot],
+          roundIndex = rIdx,
+          roundLabel = label,
+          slotIndex = slot,
+          expectedPlayers = expected,
+          isBye = isBye,
+          players = podPlayers,
+          player1Uid = podPlayers.getOrNull(0)?.uid.orEmpty(),
+          player1Name = podPlayers.getOrNull(0)?.name.orEmpty(),
+          player1AvatarId = podPlayers.getOrNull(0)?.avatarId ?: 0,
+          player2Uid = podPlayers.getOrNull(1)?.uid.orEmpty(),
+          player2Name = podPlayers.getOrNull(1)?.name.orEmpty(),
+          player2AvatarId = podPlayers.getOrNull(1)?.avatarId ?: 0,
+          winnerUid = byeWinner?.uid.orEmpty(),
+          nextMatchId = nextMatchId,
+          nextSlot = nextSlot,
+        )
+      }
+    }
+
+    // Propagate any BYE winners into Round 1
+    var workingMatches = allMatches.toList()
+    workingMatches.filter { it.roundIndex == 0 && it.isBye && it.winnerUid.isNotBlank() }
+      .forEach { byeMatch ->
+        val winner = byeMatch.effectivePlayers.firstOrNull { it.uid == byeMatch.winnerUid } ?: return@forEach
+        workingMatches = insertPlayerIntoMatch(workingMatches, byeMatch.nextMatchId, byeMatch.nextSlot, winner)
+      }
+
+    return workingMatches
+  }
+
+  private fun computeRoundPodSizes(contenders: Int, podSize: Int): List<Int> {
+    if (contenders <= podSize) {
+      return listOf(contenders)
+    }
+    val numPods = (contenders + podSize - 1) / podSize
+    val base = contenders / numPods
+    val rem = contenders % numPods
+    return List(numPods) { idx ->
+      base + if (idx < rem) 1 else 0
+    }
+  }
+
+  private fun insertPlayerIntoMatch(
+    matches: List<OnlineTournamentMatch>,
+    targetMatchId: String,
+    targetSlot: Int,
+    participant: OnlineTournamentParticipant,
+  ): List<OnlineTournamentMatch> {
+    if (targetMatchId.isBlank()) return matches
+    return matches.map { m ->
+      if (m.matchId != targetMatchId) {
+        m
+      } else {
+        val current = m.effectivePlayers.filterNot { it.uid == participant.uid }.toMutableList()
+        val boundedSlot = targetSlot.coerceIn(0, current.size)
+        current.add(boundedSlot, participant)
+        val sortedBySeed = current.take(4)
+        m.copy(
+          players = sortedBySeed,
+          player1Uid = sortedBySeed.getOrNull(0)?.uid ?: m.player1Uid,
+          player1Name = sortedBySeed.getOrNull(0)?.name ?: m.player1Name,
+          player1AvatarId = sortedBySeed.getOrNull(0)?.avatarId ?: m.player1AvatarId,
+          player2Uid = sortedBySeed.getOrNull(1)?.uid ?: m.player2Uid,
+          player2Name = sortedBySeed.getOrNull(1)?.name ?: m.player2Name,
+          player2AvatarId = sortedBySeed.getOrNull(1)?.avatarId ?: m.player2AvatarId,
+        )
+      }
     }
   }
 
@@ -223,37 +296,28 @@ object OnlineTournamentEngine {
     matches: List<OnlineTournamentMatch>,
     matchId: String,
     winnerUid: String,
+    runnerUpUidOverride: String = "",
   ): BracketAdvanceResult {
     val target = matches.firstOrNull { it.matchId == matchId }
       ?: throw IllegalArgumentException("Match $matchId not found in bracket.")
-    require(winnerUid == target.player1Uid || winnerUid == target.player2Uid) {
-      "Winner must be one of the two bracket participants."
-    }
+    val roster = target.effectivePlayers
+    val winner = roster.firstOrNull { it.uid == winnerUid }
+      ?: throw IllegalArgumentException("Winner must be one of the pod participants.")
 
-    val winnerName = if (winnerUid == target.player1Uid) target.player1Name else target.player2Name
-    val winnerAvatar = if (winnerUid == target.player1Uid) target.player1AvatarId else target.player2AvatarId
-    val loserUid = if (winnerUid == target.player1Uid) target.player2Uid else target.player1Uid
+    val fallbackRunnerUp = roster.firstOrNull { it.uid != winnerUid }?.uid.orEmpty()
+    val runnerUpUid = runnerUpUidOverride
+      .takeIf { it.isNotBlank() && it != winnerUid && roster.any { p -> p.uid == it } }
+      ?: fallbackRunnerUp
 
-    val updated = matches.map { match ->
-      when {
-        match.matchId == target.matchId -> match.copy(winnerUid = winnerUid)
-        match.matchId == target.nextMatchId -> {
-          if (target.nextSlot == 0) {
-            match.copy(
-              player1Uid = winnerUid,
-              player1Name = winnerName,
-              player1AvatarId = winnerAvatar,
-            )
-          } else {
-            match.copy(
-              player2Uid = winnerUid,
-              player2Name = winnerName,
-              player2AvatarId = winnerAvatar,
-            )
-          }
-        }
-        else -> match
+    var updated = matches.map { match ->
+      if (match.matchId == target.matchId) {
+        match.copy(winnerUid = winnerUid)
+      } else {
+        match
       }
+    }
+    if (target.nextMatchId.isNotBlank()) {
+      updated = insertPlayerIntoMatch(updated, target.nextMatchId, target.nextSlot, winner)
     }
 
     val isFinal = target.nextMatchId.isBlank()
@@ -261,7 +325,7 @@ object OnlineTournamentEngine {
       matches = updated,
       isFinished = isFinal,
       championUid = if (isFinal) winnerUid else "",
-      runnerUpUid = if (isFinal) loserUid else "",
+      runnerUpUid = if (isFinal) runnerUpUid else "",
     )
   }
 }

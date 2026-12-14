@@ -16,10 +16,10 @@ import com.example.data.CoinEconomyCatalog
 import com.example.data.CoinEconomyRepository
 import com.example.data.DailyLoginCatalog
 import com.example.data.DailyMissionType
+import com.example.data.LeaderboardEntry
 import com.example.data.LeaderboardRepository
 import com.example.data.LudoStats
 import com.example.data.LudoStatsRepository
-import com.example.data.PowerUpType
 import com.example.data.RankRewardSpec
 import com.example.data.MatchReplay
 import com.example.data.MatchReplayCodec
@@ -51,6 +51,7 @@ import com.example.game.PlayerStanding
 import com.example.game.ThreeSixesPenalty
 import com.example.game.TokenState
 import com.example.game.TournamentEngine
+import com.example.game.TournamentParticipant
 import com.example.game.TournamentSetupState
 import com.example.game.TournamentState
 import kotlinx.coroutines.Dispatchers
@@ -173,6 +174,7 @@ data class LudoGameUiState(
   val firstHomeBonusOwner: PlayerColor? = null,
   val liveBonusBanner: String? = null,
   val isBluetoothMatch: Boolean = false,
+  val isBluetoothTournamentMatch: Boolean = false,
   val localBluetoothColor: PlayerColor? = null,
   val isOnlineMatch: Boolean = false,
   val isQuickOnlineMatch: Boolean = false,
@@ -180,11 +182,8 @@ data class LudoGameUiState(
   val isTournamentMatch: Boolean = false,
   val isOnlineTournamentMatch: Boolean = false,
   val tournamentMatchLabel: String? = null,
-  val shieldTurnsRemainingByColor: Map<PlayerColor, Int> = emptyMap(),
+  val winChancesByColor: Map<PlayerColor, Int> = emptyMap(),
 ) {
-  val shieldedColors: Set<PlayerColor>
-    get() = shieldTurnsRemainingByColor.filterValues { it > 0 }.keys
-
   val currentPlayer: PlayerConfig?
     get() = players.firstOrNull { it.color == currentTurnColor }
 
@@ -221,6 +220,18 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
   private val _onlineTournamentState = MutableStateFlow(OnlineTournamentUiState())
   val onlineTournamentState: StateFlow<OnlineTournamentUiState> = _onlineTournamentState.asStateFlow()
 
+  private val _topLeaderboardEntries = MutableStateFlow<List<LeaderboardEntry>>(emptyList())
+  val topLeaderboardEntries: StateFlow<List<LeaderboardEntry>> = _topLeaderboardEntries.asStateFlow()
+
+  private val _bluetoothTournamentSetup = MutableStateFlow(TournamentSetupState(participantCount = 4))
+  val bluetoothTournamentSetup: StateFlow<TournamentSetupState> = _bluetoothTournamentSetup.asStateFlow()
+
+  private val _bluetoothTournamentState = MutableStateFlow<TournamentState?>(null)
+  val bluetoothTournamentState: StateFlow<TournamentState?> = _bluetoothTournamentState.asStateFlow()
+
+  private val _isSimulatingBluetoothTournamentMatch = MutableStateFlow(false)
+  val isSimulatingBluetoothTournamentMatch: StateFlow<Boolean> = _isSimulatingBluetoothTournamentMatch.asStateFlow()
+
   val stats: StateFlow<LudoStats> = combine(
     statsRepository.statsFlow,
     _cloudProfile,
@@ -254,9 +265,6 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         dailyGrandBonusClaimed = false,
         dailyLoginStreak = 0,
         lastLoginRewardDayKey = "",
-        powerUpRerolls = 0,
-        powerUpShields = 0,
-        powerUpLuckySixes = 0,
         claimedAchievementIds = emptySet(),
         claimedRankRewardIds = emptySet(),
       )
@@ -297,9 +305,6 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         dailyGrandBonusClaimed = quests?.dayKey == todayKey && quests.grandBonusClaimed,
         dailyLoginStreak = cloud.dailyLoginStreak,
         lastLoginRewardDayKey = cloud.lastLoginRewardDayKey,
-        powerUpRerolls = cloud.powerUpRerolls.coerceAtLeast(0),
-        powerUpShields = cloud.powerUpShields.coerceAtLeast(0),
-        powerUpLuckySixes = cloud.powerUpLuckySixes.coerceAtLeast(0),
         claimedAchievementIds = quests?.claimedAchievementIds ?: emptySet(),
         claimedRankRewardIds = quests?.claimedRankRewardIds ?: emptySet(),
       )
@@ -341,6 +346,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
   private var timerJob: Job? = null
   private var bonusBannerJob: Job? = null
   private var cloudProfileJob: Job? = null
+  private var topLeaderboardJob: Job? = null
   private var onlinePublicRoomsJob: Job? = null
   private var onlineRoomJob: Job? = null
   private var onlineEventsJob: Job? = null
@@ -469,6 +475,9 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       onlineLocalUid = null
       cloudProfileJob?.cancel()
       cloudProfileJob = null
+      topLeaderboardJob?.cancel()
+      topLeaderboardJob = null
+      _topLeaderboardEntries.value = emptyList()
       onlineOpenTourneysJob?.cancel()
       onlineOpenTourneysJob = null
       onlineMyTourneysJob?.cancel()
@@ -491,6 +500,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         statsRepository.ensureQuickOnlineStatsOwner(uid)
       }
       startObservingCloudProfile(uid)
+      startObservingTopLeaderboard()
       refreshOnlineDailyQuests()
       startObservingOnlineTournaments()
     }
@@ -501,6 +511,19 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       if (onlineChanged || onlineOpenTourneysJob == null) {
         startObservingOnlineTournaments()
       }
+    }
+  }
+
+  private fun startObservingTopLeaderboard() {
+    topLeaderboardJob?.cancel()
+    topLeaderboardJob = viewModelScope.launch {
+      leaderboardRepository.observeGlobalLeaderboard(limit = 10L)
+        .catch { err ->
+          if (err is CancellationException) throw err
+        }
+        .collect { list ->
+          _topLeaderboardEntries.value = list
+        }
     }
   }
 
@@ -710,10 +733,15 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     val uid = onlineLocalUid
     if (uid == null) {
       soundEngine.playUiTap()
-      _economyMessage.value = "Sign in with Google to claim Daily Login Coins & Power-Ups."
+      _economyMessage.value = "Sign in with Google to claim Daily Login Coins."
       return
     }
     viewModelScope.launch {
+      if (_cloudProfile.value == null) {
+        userProfileRepository.ensureAndSyncProfile(uid, stats.value)?.getOrNull()?.let { created ->
+          _cloudProfile.value = created
+        }
+      }
       val res = coinEconomyRepository.claimDailyLoginReward()
       res.onSuccess { claim ->
         soundEngine.playGoalReach()
@@ -722,9 +750,6 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
             coins = claim.newCoinBalance,
             dailyLoginStreak = claim.streakDay,
             lastLoginRewardDayKey = claim.dayKey,
-            powerUpRerolls = cp.powerUpRerolls + claim.reward.rerolls,
-            powerUpShields = cp.powerUpShields + claim.reward.shields,
-            powerUpLuckySixes = cp.powerUpLuckySixes + claim.reward.luckySixes,
           )
         }
         _economyMessage.value = "Day ${claim.streakDay} Daily Reward claimed! ${claim.reward.summaryLabel()}"
@@ -805,85 +830,6 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       }.onFailure { err ->
         soundEngine.playUiTap()
         _economyMessage.value = err.localizedMessage ?: "Reach ${spec.tierTitle} online to claim this reward."
-      }
-    }
-  }
-
-  fun usePowerUp(type: PowerUpType) {
-    val uid = onlineLocalUid
-    if (uid == null) {
-      soundEngine.playUiTap()
-      _economyMessage.value = "Sign in with Google to use Power-Ups."
-      return
-    }
-    val state = _gameState.value
-    if (state.isRemoteMatch || state.isOnlineTournamentMatch) {
-      _economyMessage.value = "Power-Ups are disabled in competitive online and Bluetooth matches."
-      return
-    }
-    if (!state.isLocalTurn || state.phase == TurnPhase.GAME_OVER) return
-    if (stats.value.powerUpCount(type) <= 0) {
-      _economyMessage.value = "No ${type.title} left — claim Daily Login Rewards for more!"
-      return
-    }
-    val phaseValid = when (type) {
-      PowerUpType.REROLL -> state.phase == TurnPhase.CHOOSING_TOKEN &&
-        state.remainingDice.size == state.diceValues.size
-      PowerUpType.LUCKY_SIX -> state.phase == TurnPhase.WAITING_FOR_ROLL
-      PowerUpType.SHIELD -> (state.phase == TurnPhase.WAITING_FOR_ROLL || state.phase == TurnPhase.CHOOSING_TOKEN) &&
-        state.currentTurnColor !in state.shieldedColors
-    }
-    if (!phaseValid) return
-
-    soundEngine.playUiTap()
-    viewModelScope.launch {
-      val res = coinEconomyRepository.consumePowerUp(type)
-      res.onSuccess { remaining ->
-        _cloudProfile.update { cp ->
-          when (type) {
-            PowerUpType.REROLL -> cp?.copy(powerUpRerolls = remaining)
-            PowerUpType.SHIELD -> cp?.copy(powerUpShields = remaining)
-            PowerUpType.LUCKY_SIX -> cp?.copy(powerUpLuckySixes = remaining)
-          }
-        }
-        val cur = _gameState.value
-        if (cur.isRemoteMatch || cur.isOnlineTournamentMatch || !cur.isLocalTurn || cur.phase == TurnPhase.GAME_OVER) {
-          return@onSuccess
-        }
-        when (type) {
-          PowerUpType.SHIELD -> {
-            val shieldTurns = cur.players.size.coerceAtLeast(2)
-            _gameState.update {
-              it.copy(
-                shieldTurnsRemainingByColor = it.shieldTurnsRemainingByColor + (cur.currentTurnColor to shieldTurns),
-              )
-            }
-            soundEngine.playSafeLand()
-            showLiveBonusBanner("Safe Shield active! Tokens protected for 1 round.")
-          }
-          PowerUpType.LUCKY_SIX -> {
-            timerJob?.cancel()
-            val diceCount = cur.config.rules.diceCount.coerceIn(1, 2)
-            val fixed = if (diceCount == 1) listOf(6) else listOf(6, secureRandom.nextInt(6) + 1)
-            showLiveBonusBanner("Lucky 6 activated!")
-            launchDiceRoll(autoPlayOnComplete = false, fixedDice = fixed)
-          }
-          PowerUpType.REROLL -> {
-            timerJob?.cancel()
-            _gameState.update {
-              it.copy(
-                phase = TurnPhase.WAITING_FOR_ROLL,
-                remainingDice = emptyList(),
-                legalTokenIds = emptyList(),
-                earnedBonusThisRoll = false,
-              )
-            }
-            showLiveBonusBanner("Lucky Re-Roll activated!")
-            launchDiceRoll(autoPlayOnComplete = false)
-          }
-        }
-      }.onFailure { err ->
-        _economyMessage.value = err.localizedMessage ?: "Unable to activate power-up."
       }
     }
   }
@@ -1332,6 +1278,207 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     broadcastBluetoothMusicSync(forceSnap = true)
   }
 
+  fun setBluetoothTournamentParticipantCount(count: Int) {
+    soundEngine.playUiTap()
+    _bluetoothTournamentSetup.update { it.copy(participantCount = count.coerceIn(4, 8)) }
+  }
+
+  fun setBluetoothTournamentTokensPerPlayer(tokens: Int) {
+    soundEngine.playUiTap()
+    _bluetoothTournamentSetup.update { it.copy(tokensPerPlayer = tokens.coerceIn(1, 4)) }
+  }
+
+  fun startBluetoothTournamentBracket(shuffleSeeds: Boolean = false) {
+    soundEngine.playUiTap()
+    val bt = bluetoothManager.uiState.value
+    val count = _bluetoothTournamentSetup.value.participantCount.coerceIn(4, 8)
+    val tokens = _bluetoothTournamentSetup.value.tokensPerPlayer.coerceIn(1, 4)
+    val curStats = stats.value
+    val usedColors = mutableListOf(PlayerColor.RED)
+    val hostParticipant = TournamentParticipant(
+      id = "bt_host",
+      seed = 1,
+      name = curStats.profileName.ifBlank { "Host" }.take(16),
+      isBot = false,
+      preferredColor = PlayerColor.RED,
+      tokenStyleId = curStats.equippedTokenStyle.ifBlank { "token_classic" },
+    )
+    val guestParticipants = bt.connectedGuests.take(count - 1).mapIndexed { idx, guest ->
+      val color = if (guest.assignedColor !in usedColors) {
+        guest.assignedColor
+      } else {
+        PlayerColor.ALL_COLORS.first { it !in usedColors }
+      }
+      usedColors += color
+      TournamentParticipant(
+        id = "bt_peer_${guest.peerId}",
+        seed = idx + 2,
+        name = guest.playerName.ifBlank { "Guest ${idx + 1}" }.take(16),
+        isBot = false,
+        preferredColor = color,
+        tokenStyleId = guest.tokenStyle.ifBlank { "token_classic" },
+      )
+    }
+    val fillDefaults = TournamentEngine.defaultParticipants()
+    val filled = mutableListOf(hostParticipant)
+    filled.addAll(guestParticipants)
+    var botIdx = 1
+    while (filled.size < count) {
+      val template = fillDefaults.getOrNull(botIdx)
+      val nextColor = PlayerColor.ALL_COLORS[filled.size % PlayerColor.ALL_COLORS.size]
+      filled += TournamentParticipant(
+        id = "bt_bot_${filled.size + 1}",
+        seed = filled.size + 1,
+        name = template?.name ?: nextColor.botName,
+        isBot = true,
+        difficulty = template?.difficulty ?: AiDifficulty.MEDIUM,
+        preferredColor = nextColor,
+      )
+      botIdx++
+    }
+
+    val updatedSetup = _bluetoothTournamentSetup.value.copy(
+      participantCount = count,
+      tokensPerPlayer = tokens,
+      participants = filled,
+    )
+    _bluetoothTournamentSetup.value = updatedSetup
+    _bluetoothTournamentState.value = TournamentEngine.createBracket(
+      setup = updatedSetup,
+      shuffleSeeds = shuffleSeeds,
+    ).copy(title = "Bluetooth Cup")
+  }
+
+  fun resetBluetoothTournamentBracket() {
+    soundEngine.playUiTap()
+    _bluetoothTournamentState.value = null
+  }
+
+  fun playBluetoothTournamentMatch(matchId: String) {
+    val tourney = _bluetoothTournamentState.value ?: return
+    val node = tourney.findMatch(matchId) ?: return
+    if (!node.isReadyToPlay) return
+    soundEngine.playUiTap()
+
+    val matchConfig = TournamentEngine.buildMatchConfigForNode(
+      node = node,
+      tokensPerPlayer = tourney.tokensPerPlayer,
+      rulesTemplate = _setupConfig.value.rules,
+    )
+    val bt = bluetoothManager.uiState.value
+    val peerColorMap = mutableMapOf<PlayerColor, String>()
+    var hostColorInMatch: PlayerColor? = null
+
+    listOf(node.playerA to matchConfig.seats[0].color, node.playerB to matchConfig.seats[1].color)
+      .forEach { (participant, seatColor) ->
+        if (participant != null) {
+          when {
+            participant.id == "bt_host" -> hostColorInMatch = seatColor
+            participant.id.startsWith("bt_peer_") -> {
+              val peerId = participant.id.removePrefix("bt_peer_")
+              if (bt.connectedGuests.any { it.peerId == peerId }) {
+                peerColorMap[seatColor] = peerId
+              }
+            }
+          }
+        }
+      }
+
+    bluetoothHostSeq = 0L
+    remoteGuestColors = peerColorMap
+    bluetoothMatchRole = if (peerColorMap.isNotEmpty() && bt.role == BluetoothRole.HOST) {
+      BluetoothRole.HOST
+    } else {
+      BluetoothRole.NONE
+    }
+    guestLocalColor = hostColorInMatch
+
+    if (bluetoothMatchRole == BluetoothRole.HOST) {
+      peerColorMap.forEach { (color, peerId) ->
+        bluetoothManager.sendToPeer(
+          peerId = peerId,
+          message = BluetoothMessage.StartMatch(
+            config = matchConfig,
+            assignedColor = color,
+            tournamentMatchLabel = node.roundLabel,
+          ),
+        )
+      }
+      bluetoothManager.markInMatch(true)
+      launchBluetoothHostActionLoop()
+    }
+
+    _bluetoothTournamentState.value = tourney.copy(activeMatchId = node.matchId)
+    startMatchInternal(
+      config = matchConfig,
+      isBluetooth = bluetoothMatchRole == BluetoothRole.HOST,
+      localColor = if (bluetoothMatchRole == BluetoothRole.HOST) hostColorInMatch else null,
+      tournamentMatchLabel = node.roundLabel,
+      isBluetoothTournament = true,
+    )
+    if (bluetoothMatchRole == BluetoothRole.HOST) {
+      broadcastBluetoothSnapshotIfHost()
+      broadcastBluetoothMusicSync(forceSnap = true)
+    }
+  }
+
+  fun simulateBluetoothTournamentMatch(matchId: String) {
+    val tourney = _bluetoothTournamentState.value ?: return
+    val node = tourney.findMatch(matchId) ?: return
+    if (!node.isReadyToPlay || _isSimulatingBluetoothTournamentMatch.value) return
+    soundEngine.playUiTap()
+    _isSimulatingBluetoothTournamentMatch.value = true
+    viewModelScope.launch {
+      val curStats = stats.value
+      val result = withContext(Dispatchers.Default) {
+        TournamentEngine.simulateMatchToCompletion(
+          node = node,
+          tokensPerPlayer = tourney.tokensPerPlayer,
+          rulesTemplate = _setupConfig.value.rules,
+          boardThemeId = curStats.equippedBoardTheme,
+          diceThemeId = curStats.equippedDiceTheme,
+          tokenStyleId = curStats.equippedTokenStyle,
+        )
+      }
+      replayRepository.saveLastReplay(result.replay)
+      _bluetoothTournamentState.update { latest ->
+        if (latest == null || latest.tournamentId != tourney.tournamentId) {
+          latest
+        } else {
+          TournamentEngine.recordMatchWinner(
+            state = latest,
+            matchId = node.matchId,
+            winner = result.winner,
+            wasSimulated = true,
+            turnsPlayed = result.turnsPlayed,
+            capturesCount = result.capturesCount,
+          )
+        }
+      }
+      soundEngine.playGoalReach()
+      _isSimulatingBluetoothTournamentMatch.value = false
+    }
+  }
+
+  fun returnToBluetoothTournamentFromGame() {
+    soundEngine.playUiTap()
+    turnJob?.cancel()
+    timerJob?.cancel()
+    bonusBannerJob?.cancel()
+    if (bluetoothManager.uiState.value.role == BluetoothRole.HOST) {
+      bluetoothManager.markInMatch(false)
+      broadcastLobbyStateIfHost()
+    }
+    bluetoothHostActionQueueJob?.cancel()
+    bluetoothHostActionQueueJob = null
+    bluetoothMatchRole = BluetoothRole.NONE
+    remoteGuestColors = emptyMap()
+    guestLocalColor = null
+    _bluetoothTournamentState.update { it?.copy(activeMatchId = null) }
+    _gameState.update { it.copy(isPaused = false) }
+    _screen.value = AppScreen.BLUETOOTH_LOBBY
+  }
+
   fun openOnlineLobby(uid: String?, openCoinTournaments: Boolean = false) {
     soundEngine.playUiTap()
     onlineLocalUid = uid
@@ -1439,6 +1586,15 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun startRandomMatchWithPrefs(
+    playerCount: Int,
+    tokensPerPlayer: Int,
+  ) {
+    setPlayerCount(playerCount.coerceIn(2, 4))
+    setTokensPerPlayer(tokensPerPlayer.coerceIn(1, 4))
+    randomMatchOnline()
+  }
+
   fun randomMatchOnline() {
     if (_onlineState.value.isBusy || _onlineState.value.activeRoom != null) return
     if (onlineLocalUid == null) {
@@ -1447,7 +1603,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     }
     soundEngine.playUiTap()
     viewModelScope.launch {
-      _onlineState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = "Searching for a Random Match…") }
+      _onlineState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = "Searching for compatible players…") }
       val curStats = stats.value
       val res = onlineRepository.randomMatch(
         playerName = curStats.profileName,
@@ -1613,6 +1769,9 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     bracketSize: Int,
     entryFee: Int,
     tokensPerPlayer: Int,
+    podSize: Int = 2,
+    simultaneousMatches: Boolean = true,
+    rulesTemplate: LudoRules = _setupConfig.value.rules,
   ) {
     if (_onlineTournamentState.value.isBusy) return
     if (onlineLocalUid == null) {
@@ -1620,18 +1779,30 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       return
     }
     soundEngine.playUiTap()
+    val safeSize = bracketSize.coerceIn(
+      CoinEconomyCatalog.MIN_TOURNAMENT_PLAYERS,
+      CoinEconomyCatalog.MAX_TOURNAMENT_PLAYERS,
+    )
+    val hostFee = CoinEconomyCatalog.calculateTournamentHostFee(safeSize)
     viewModelScope.launch {
       _onlineTournamentState.update {
-        it.copy(isBusy = true, errorMessage = null, statusMessage = "Staking $entryFee Coins & creating Coin Cup…")
+        it.copy(
+          isBusy = true,
+          errorMessage = null,
+          statusMessage = "Staking $entryFee Entry + $hostFee Host Fee & creating Coin Cup…",
+        )
       }
       val cur = stats.value
       val res = onlineTournamentRepository.createTournament(
         title = title,
-        bracketSize = bracketSize,
+        bracketSize = safeSize,
         entryFee = entryFee,
         tokensPerPlayer = tokensPerPlayer,
         playerName = cur.profileName,
         avatarId = cur.avatarId,
+        podSize = podSize,
+        simultaneousMatches = simultaneousMatches,
+        rulesTemplate = rulesTemplate,
       )
       res.onSuccess { created ->
         soundEngine.playGoalReach()
@@ -1639,7 +1810,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
           it.copy(
             isBusy = false,
             selectedTourneyId = created.tourneyId,
-            statusMessage = "Cup ${created.tourneyId} live! Entry $entryFee Coins staked.",
+            statusMessage = "Cup ${created.tourneyId} live! ($entryFee Entry + $hostFee Host Fee staked)",
           )
         }
       }.onFailure { err ->
@@ -2098,6 +2269,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     isOnline: Boolean = false,
     localColor: PlayerColor?,
     tournamentMatchLabel: String? = null,
+    isBluetoothTournament: Boolean = false,
   ) {
     turnJob?.cancel()
     burstJob?.cancel()
@@ -2105,7 +2277,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     bonusBannerJob?.cancel()
 
     val isTournament = tournamentMatchLabel != null
-    if (!isBluetooth && !isOnline && !isTournament) {
+    if (!isBluetooth && !isOnline && !isTournament && !isBluetoothTournament) {
       viewModelScope.launch {
         statsRepository.saveMatchConfig(config)
       }
@@ -2120,10 +2292,17 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     val activeRoom = _onlineState.value.activeRoom
     val isQuickOnline = isOnline && (activeRoom?.isQuickMatch == true)
     val isOnlineTournament = isOnline && (activeRoom?.isTournamentMatch == true)
-    val isOfflineTournament = isTournament && !isOnline
+    val isOfflineTournament = isTournament && !isOnline && !isBluetoothTournament
+    val initialWinChances = LudoEngine.estimateWinChances(
+      players = players,
+      tokens = initialTokens,
+      rules = config.rules,
+      winningColors = emptyList(),
+    )
 
     activeReplayModeLabel = when {
-      isOnlineTournament -> "Coin Cup • ${tournamentMatchLabel ?: "Duel"}"
+      isOnlineTournament -> "Coin Cup • ${tournamentMatchLabel ?: "Pod"}"
+      isBluetoothTournament -> "Bluetooth Cup • ${tournamentMatchLabel ?: "Match"}"
       tournamentMatchLabel != null -> "Tournament • $tournamentMatchLabel"
       isQuickOnline -> "Random Match"
       isOnline -> "Friends Online"
@@ -2148,7 +2327,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     val initialStatus = when {
       firstPlayer.isAi -> "${firstPlayer.name}'s turn…"
       isRemote && localColor != null && firstPlayer.color != localColor -> "Waiting for ${firstPlayer.name}…"
-      else -> "${firstPlayer.name}'s turn — Tap to roll"
+      else -> "${firstPlayer.name}'s turn — Tap dice"
     }
 
     _gameState.value = LudoGameUiState(
@@ -2180,6 +2359,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       firstHomeBonusOwner = null,
       liveBonusBanner = null,
       isBluetoothMatch = isBluetooth,
+      isBluetoothTournamentMatch = isBluetoothTournament,
       localBluetoothColor = if (isBluetooth) localColor else null,
       isOnlineMatch = isOnline,
       isQuickOnlineMatch = isQuickOnline,
@@ -2187,7 +2367,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       isTournamentMatch = isOfflineTournament,
       isOnlineTournamentMatch = isOnlineTournament,
       tournamentMatchLabel = tournamentMatchLabel,
-      shieldTurnsRemainingByColor = emptyMap(),
+      winChancesByColor = initialWinChances,
     )
     _screen.value = AppScreen.GAME
 
@@ -2205,7 +2385,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
 
   fun restartMatch() {
     val state = _gameState.value
-    if (state.isOnlineMatch || state.isTournamentMatch) return
+    if (state.isOnlineMatch || state.isTournamentMatch || state.isBluetoothTournamentMatch) return
     if (state.isBluetoothMatch) {
       if (bluetoothMatchRole == BluetoothRole.HOST) {
         startBluetoothMatchAsHost()
@@ -2300,7 +2480,6 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       diceValue = dieVal,
       rules = state.config.rules,
       players = state.players,
-      shieldedColors = state.shieldedColors,
     )
     val forcedCap = LudoEngine.isForcedCaptureActive(
       tokens = state.tokens,
@@ -2308,7 +2487,6 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       diceValue = dieVal,
       rules = state.config.rules,
       players = state.players,
-      shieldedColors = state.shieldedColors,
     )
     val moverName = state.currentPlayer?.name ?: state.currentTurnColor.displayName
     _gameState.update {
@@ -2597,6 +2775,12 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
           _gameState.update {
             it.copy(
               tokens = updatedTokens,
+              winChancesByColor = LudoEngine.estimateWinChances(
+                players = it.players,
+                tokens = updatedTokens,
+                rules = it.config.rules,
+                winningColors = it.winningColors,
+              ),
               statusMessage = msg,
             )
           }
@@ -2628,7 +2812,6 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         diceValue = d,
         rules = rules,
         players = _gameState.value.players,
-        shieldedColors = _gameState.value.shieldedColors,
       ).isNotEmpty()
     }
 
@@ -2689,7 +2872,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       val state = _gameState.value
       val rules = state.config.rules
       val usable = state.remainingDice.any { d ->
-        LudoEngine.legalTokenIds(state.tokens, mover.color, d, rules, state.players, state.shieldedColors).isNotEmpty()
+        LudoEngine.legalTokenIds(state.tokens, mover.color, d, rules, state.players).isNotEmpty()
       }
       if (!usable) break
 
@@ -2701,7 +2884,6 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         aiColor = mover.color,
         remainingDice = state.remainingDice,
         rules = rules,
-        shieldedColors = state.shieldedColors,
       )
       val dieVal = state.remainingDice[dieIdx]
       val decidedPromotion = pickPromotionIfReachingGoal(state.tokens, state.players, mover.color, tokenId, dieVal, rules)
@@ -2799,7 +2981,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
 
     val stateAfter = _gameState.value
     val hasMoreMoves = stateAfter.remainingDice.any { d ->
-      LudoEngine.legalTokenIds(stateAfter.tokens, moverColor, d, stateAfter.config.rules, stateAfter.players, stateAfter.shieldedColors).isNotEmpty()
+      LudoEngine.legalTokenIds(stateAfter.tokens, moverColor, d, stateAfter.config.rules, stateAfter.players).isNotEmpty()
     }
 
     if (!outcome.playerFinishedAllTokens && hasMoreMoves) {
@@ -2838,7 +3020,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     val rules = state.config.rules
 
     val firstUsableIdx = state.remainingDice.indexOfFirst { d ->
-      LudoEngine.legalTokenIds(state.tokens, mover.color, d, rules, state.players, state.shieldedColors).isNotEmpty()
+      LudoEngine.legalTokenIds(state.tokens, mover.color, d, rules, state.players).isNotEmpty()
     }
     if (firstUsableIdx < 0) {
       finishHumanTurnOrBonus()
@@ -2846,8 +3028,8 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     val dieVal = state.remainingDice[firstUsableIdx]
-    val legalIds = LudoEngine.legalTokenIds(state.tokens, mover.color, dieVal, rules, state.players, state.shieldedColors)
-    val forcedCap = LudoEngine.isForcedCaptureActive(state.tokens, mover.color, dieVal, rules, state.players, state.shieldedColors)
+    val legalIds = LudoEngine.legalTokenIds(state.tokens, mover.color, dieVal, rules, state.players)
+    val forcedCap = LudoEngine.isForcedCaptureActive(state.tokens, mover.color, dieVal, rules, state.players)
 
     // Auto-move only when there is 1 die left, 1 legal token, and movement is mandatory
     if (state.remainingDice.size == 1 && legalIds.size == 1 && rules.mustMoveIfAvailable) {
@@ -2965,7 +3147,6 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       players = stateSnapshot.players,
       finishedOrder = stateSnapshot.finishedOrder,
       goalPromotion = goalPromotion,
-      shieldedColors = stateSnapshot.shieldedColors,
     )
 
     val moverName = stateSnapshot.players.firstOrNull { it.color == moverColor }?.name ?: moverColor.displayName
@@ -3086,6 +3267,12 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
           lastMatchFirstHomeCoins = coinBreakdown.firstHomeCoins,
           lastMatchEarnedCoins = coinBreakdown.totalCoins,
           lastPromotionAnnouncement = promotionNote ?: it.lastPromotionAnnouncement,
+          winChancesByColor = LudoEngine.estimateWinChances(
+            players = finalState.players,
+            tokens = finalTokens,
+            rules = rules,
+            winningColors = outcome.winningColors,
+          ),
           statusMessage = winBanner,
         )
       }
@@ -3131,6 +3318,28 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
           if (winnerParticipant != null) {
             _tournamentState.value = TournamentEngine.recordMatchWinner(
               state = tourney,
+              matchId = activeMatchId,
+              winner = winnerParticipant,
+              wasSimulated = false,
+              turnsPlayed = finalState.turnCount,
+              capturesCount = updatedCaptures.values.sum(),
+            )
+          }
+        }
+      }
+
+      if (finalState.isBluetoothTournamentMatch) {
+        val btTourney = _bluetoothTournamentState.value
+        val activeMatchId = btTourney?.activeMatchId
+        if (btTourney != null && activeMatchId != null) {
+          val node = btTourney.findMatch(activeMatchId)
+          val winnerSeatIndex = finalState.players
+            .firstOrNull { it.color == outcome.winningColors.first() }
+            ?.seatIndex ?: 0
+          val winnerParticipant = if (winnerSeatIndex == 0) node?.playerA else node?.playerB
+          if (winnerParticipant != null) {
+            _bluetoothTournamentState.value = TournamentEngine.recordMatchWinner(
+              state = btTourney,
               matchId = activeMatchId,
               winner = winnerParticipant,
               wasSimulated = false,
@@ -3213,6 +3422,12 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
           firstOpeningBonusOwner = nextFirstOpeningOwner,
           firstHomeBonusOwner = nextFirstHomeOwner,
           lastPromotionAnnouncement = promotionNote ?: it.lastPromotionAnnouncement,
+          winChancesByColor = LudoEngine.estimateWinChances(
+            players = it.players,
+            tokens = finalTokens,
+            rules = rules,
+            winningColors = it.winningColors,
+          ),
           statusMessage = promotionNote ?: it.statusMessage,
         )
       }
@@ -3232,7 +3447,15 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         if (it.id in tokenIds) it.copy(progress = progress) else it
       }
       updated[color] = list
-      state.copy(tokens = updated)
+      state.copy(
+        tokens = updated,
+        winChancesByColor = LudoEngine.estimateWinChances(
+          players = state.players,
+          tokens = updated,
+          rules = state.config.rules,
+          winningColors = state.winningColors,
+        ),
+      )
     }
   }
 
@@ -3284,9 +3507,6 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       else -> "${nextPlayer?.name ?: nextColor.displayName}'s turn — Tap to roll"
     }
     _gameState.update {
-      val nextShields = it.shieldTurnsRemainingByColor
-        .mapValues { (_, remaining) -> remaining - 1 }
-        .filterValues { remaining -> remaining > 0 }
       it.copy(
         currentTurnColor = nextColor,
         phase = TurnPhase.WAITING_FOR_ROLL,
@@ -3298,7 +3518,6 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         turnCount = it.turnCount + 1,
         turnTimerRemainingSec = it.config.rules.turnTimerSeconds,
         statusMessage = nextMessage,
-        shieldTurnsRemainingByColor = nextShields,
       )
     }
     if (state.isBluetoothMatch && bluetoothMatchRole == BluetoothRole.HOST) {
@@ -3741,7 +3960,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     } else cur.standings
 
     bluetoothGuestSentActionKey = null
-    _gameState.update {
+      _gameState.update {
       it.copy(
         players = updatedPlayers,
         tokens = rebuiltTokens,
@@ -3762,6 +3981,12 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         sixesByPlayer = if (snapshot.sixesByPlayer.isNotEmpty()) snapshot.sixesByPlayer else it.sixesByPlayer,
         firstOpeningBonusOwner = snapshot.firstOpeningBonusOwner,
         firstHomeBonusOwner = snapshot.firstHomeBonusOwner,
+        winChancesByColor = LudoEngine.estimateWinChances(
+          players = updatedPlayers,
+          tokens = rebuiltTokens,
+          rules = it.config.rules,
+          winningColors = snapshot.winningColors,
+        ),
         statusMessage = snapshot.statusMessage.ifBlank { it.statusMessage },
       )
     }
@@ -3808,6 +4033,8 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
             config = message.config,
             isBluetooth = true,
             localColor = message.assignedColor,
+            tournamentMatchLabel = message.tournamentMatchLabel,
+            isBluetoothTournament = !message.tournamentMatchLabel.isNullOrBlank(),
           )
         }
       }
@@ -4097,6 +4324,18 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
           _onlineState.update { it.copy(activeRoom = latest) }
 
           val uid = onlineLocalUid
+          if (latest.isQuickMatch &&
+            latest.status == "waiting" &&
+            uid != null &&
+            latest.hostUid == uid &&
+            latest.members.size >= latest.maxPlayers &&
+            onlineMatchStartedForRoomCode != latest.roomCode &&
+            !_onlineState.value.isBusy
+          ) {
+            startOnlineMatchAsHost()
+            return@collect
+          }
+
           if (latest.status == "finished" &&
             uid != null &&
             latest.hostUid != uid &&
