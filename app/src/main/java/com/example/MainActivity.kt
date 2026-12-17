@@ -6,7 +6,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -23,12 +22,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ads.AdMobManager
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.authStateFlow
 import com.example.data.LeaderboardRepository
 import com.example.data.ShopCategory
 import com.example.game.LudoRules
 import com.example.security.configureAppCheck
+import com.example.ui.AdminConsoleScreen
 import com.example.ui.AppScreen
 import com.example.ui.BluetoothLobbyScreen
 import com.example.ui.CustomRulesScreen
@@ -53,6 +54,7 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     configureAppCheck(this, intent)
+    AdMobManager.initialize(this)
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -97,6 +99,9 @@ fun LudoRoyaleApp(
   val isSimulatingBluetoothTournamentMatch by viewModel.isSimulatingBluetoothTournamentMatch.collectAsStateWithLifecycle()
   val profileReturnScreen by viewModel.profileReturnScreen.collectAsStateWithLifecycle()
   val tokenReturnScreen by viewModel.tokenReturnScreen.collectAsStateWithLifecycle()
+  val isBackendAdminVerified by viewModel.isBackendAdminVerified.collectAsStateWithLifecycle()
+  val adConfig by viewModel.adConfig.collectAsStateWithLifecycle()
+  val isWatchingRewardedAd by viewModel.isWatchingRewardedAd.collectAsStateWithLifecycle()
 
   LaunchedEffect(currentUser?.uid) {
     viewModel.onAuthUserChanged(currentUser?.uid)
@@ -129,6 +134,8 @@ fun LudoRoyaleApp(
       stats.equippedDiceTheme,
       stats.equippedTokenStyle,
       stats.equippedBadgeId,
+      stats.seasonKey,
+      stats.seasonCarryoverTrophies,
     ) {
       viewModel.syncSignedInUserProfile(
         uid = signedInUser.uid,
@@ -143,6 +150,8 @@ fun LudoRoyaleApp(
       stats.quickOnlinePodiums,
       stats.quickOnlineCaptures,
       stats.quickOnlineBestStreak,
+      stats.seasonKey,
+      stats.seasonCarryoverTrophies,
       stats.profileName,
       stats.avatarId,
     ) {
@@ -171,8 +180,7 @@ fun LudoRoyaleApp(
   val modalGuard = rememberModalDismissGuard()
 
   Box(modifier = Modifier.fillMaxSize()) {
-    Crossfade(targetState = screen, label = "screenTransition") { activeScreen ->
-      when (activeScreen) {
+      when (screen) {
         AppScreen.WELCOME -> {
           WelcomeScreen(
             stats = stats,
@@ -205,8 +213,6 @@ fun LudoRoyaleApp(
             onClaimAchievement = viewModel::claimAchievement,
             onClaimRankReward = viewModel::claimRankReward,
             onClaimDailyLoginReward = viewModel::claimDailyLoginReward,
-            onEquipBadge = viewModel::equipProfileBadge,
-            onUpdateProfile = viewModel::updateProfile,
             onResetStats = viewModel::resetStats,
             currentUser = currentUser,
             topLeaderboardEntries = topLeaderboardEntries,
@@ -217,6 +223,26 @@ fun LudoRoyaleApp(
             },
             onOpenTokenCustomization = {
               viewModel.openTokenCustomization(AppScreen.PLAY_HUB)
+            },
+            isBackendAdminVerified = isBackendAdminVerified,
+            adConfig = adConfig,
+            isWatchingRewardedAd = isWatchingRewardedAd,
+            onWatchRewardedAd = {
+              viewModel.watchRewardedAdForCoins(context as? Activity)
+            },
+            onOpenAdminConsole = viewModel::openAdminConsole,
+            onEraseAccountData = { cm, cb ->
+              viewModel.eraseAccountDataAndSignOut(cm, cb)
+            },
+            onReportPlayer = { reportedUid, reportedName, reason, details, cb ->
+              viewModel.submitPlayerReport(
+                reportedUid = reportedUid,
+                reportedName = reportedName,
+                reason = reason,
+                details = details,
+                sourceContext = "leaderboard",
+                onResult = cb,
+              )
             },
           )
         }
@@ -260,6 +286,9 @@ fun LudoRoyaleApp(
             onUnlockAndEquipDice = { diceId, cost ->
               viewModel.purchaseOrEquipShopItem(diceId, cost, ShopCategory.DICE)
             },
+            onUnlockAndEquipAvatar = { avatarShopId, cost ->
+              viewModel.purchaseOrEquipShopItem(avatarShopId, cost, ShopCategory.AVATAR)
+            },
             onEquipBadge = viewModel::equipProfileBadge,
             onOpenTokenCustomization = {
               viewModel.openTokenCustomization(AppScreen.PROFILE_CUSTOMIZATION)
@@ -271,7 +300,7 @@ fun LudoRoyaleApp(
           OfflineSetupScreen(
             config = setupConfig,
             stats = stats,
-            economyMessage = economyMessage,
+            adConfig = adConfig,
             onBack = viewModel::backToHome,
             onPlayerCountSelected = viewModel::setPlayerCount,
             onTokensPerPlayerSelected = viewModel::setTokensPerPlayer,
@@ -279,18 +308,8 @@ fun LudoRoyaleApp(
             onSeatDifficultyChanged = viewModel::setSeatDifficulty,
             onSeatNameChanged = viewModel::setSeatName,
             onSeatColorSelected = viewModel::setSeatColor,
-            onSelectClassicPreset = {
-              viewModel.updateRules { LudoRules.classic() }
-            },
             onOpenCustomRules = viewModel::openCustomRules,
-            onOpenProfileCustomization = {
-              viewModel.openProfileCustomization(AppScreen.OFFLINE_SETUP)
-            },
-            onOpenTokenCustomization = {
-              viewModel.openTokenCustomization(AppScreen.OFFLINE_SETUP)
-            },
             onOpenTournament = viewModel::openTournament,
-            onSelectOrPurchaseBoardTheme = viewModel::purchaseOrEquipShopItem,
             onStartGame = { viewModel.startMatch() },
           )
         }
@@ -314,12 +333,7 @@ fun LudoRoyaleApp(
             onSimulateMatch = viewModel::simulateTournamentMatch,
             onOpenReplay = viewModel::openReplayViewer,
             stats = stats,
-            onOpenProfileCustomization = {
-              viewModel.openProfileCustomization(AppScreen.TOURNAMENT)
-            },
-            onOpenOnlineCoinCup = {
-              viewModel.openOnlineTournaments(currentUser?.uid)
-            },
+            onOpenOfflineSetup = viewModel::openOfflineSetup,
           )
         }
 
@@ -349,9 +363,6 @@ fun LudoRoyaleApp(
             onTokensPerPlayerChange = viewModel::updateBluetoothHostTokensPerPlayer,
             onHostColorSelected = viewModel::updateBluetoothHostColor,
             onStartMatch = viewModel::startBluetoothMatchAsHost,
-            onOpenProfileCustomization = {
-              viewModel.openProfileCustomization(AppScreen.BLUETOOTH_LOBBY)
-            },
             btTourneySetup = bluetoothTournamentSetup,
             btTourneyState = bluetoothTournamentState,
             isSimulatingBtTourneyMatch = isSimulatingBluetoothTournamentMatch,
@@ -383,9 +394,6 @@ fun LudoRoyaleApp(
             onPlayerCountChange = viewModel::setPlayerCount,
             onTokensPerPlayerChange = viewModel::setTokensPerPlayer,
             onHostColorSelected = { viewModel.setSeatColor(0, it) },
-            onOpenProfileCustomization = {
-              viewModel.openProfileCustomization(AppScreen.ONLINE_LOBBY)
-            },
             tourneyState = onlineTournamentState,
             economyMessage = economyMessage,
             onClearEconomyMessage = viewModel::clearEconomyMessage,
@@ -444,10 +452,21 @@ fun LudoRoyaleApp(
             onOpenRules = {
               if (modalGuard.canOpen()) viewModel.setRulesDialogVisible(true)
             },
+            onOfflineMatchCompleted = {
+              viewModel.maybeShowPostMatchInterstitial(context as? Activity)
+            },
+          )
+        }
+
+        AppScreen.ADMIN_CONSOLE -> {
+          AdminConsoleScreen(
+            currentUser = currentUser,
+            isBackendAdminVerified = isBackendAdminVerified,
+            boardThemeId = stats.equippedBoardTheme,
+            onBack = viewModel::closeAdminConsole,
           )
         }
       }
-    }
 
     val activeRules = if (screen == AppScreen.GAME) gameState.config.rules else setupConfig.rules
     val activeCount = if (screen == AppScreen.GAME) gameState.players.size else setupConfig.playerCount

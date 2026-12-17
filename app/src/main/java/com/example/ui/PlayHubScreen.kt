@@ -18,11 +18,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -36,21 +38,28 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.Login
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.MonetizationOn
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Smartphone
@@ -58,11 +67,14 @@ import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.TaskAlt
+import androidx.compose.material.icons.rounded.Warning
+import androidx.credentials.CredentialManager
 import com.google.firebase.auth.FirebaseUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -70,9 +82,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -80,11 +89,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -98,9 +110,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -108,11 +124,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.heightIn
 import com.example.R
+import com.example.auth.onGoogleSignInClicked
 import com.example.data.AchievementSpec
+import com.example.data.AdPlacementConfig
 import com.example.data.DailyMissionType
 import com.example.data.LeaderboardEntry
 import com.example.data.LudoStats
 import com.example.data.RankRewardSpec
+import com.example.data.ReportReason
+import com.example.data.SeasonSystem
 import com.example.data.ShopCategory
 import com.example.game.PlayerColor
 import com.example.ui.theme.ArenaBackground
@@ -141,14 +161,33 @@ private data class ShopCosmetic(
   val questRewardHint: String? = null,
   val rankRewardId: String? = null,
   val rankRequirementLabel: String? = null,
+  val avatarIcon: ImageVector? = null,
 )
 
+private val PAID_AVATAR_OPTIONS: List<AvatarOption> = AVATAR_OPTIONS.filter { it.shopId != null }
+
 private enum class ShopFilterChip(val label: String) {
-  ALL("All (${TOKEN_SKIN_OPTIONS.size + BOARD_SKIN_OPTIONS.size + DICE_SKIN_OPTIONS.size})"),
+  ALL("All (${TOKEN_SKIN_OPTIONS.size + BOARD_SKIN_OPTIONS.size + DICE_SKIN_OPTIONS.size + PAID_AVATAR_OPTIONS.size})"),
   BOARDS("Boards"),
   DICE("Dice"),
   TOKENS("Tokens"),
+  AVATARS("Avatars"),
   RANK("Rank Exclusives"),
+}
+
+private val AVATAR_COSMETICS: List<ShopCosmetic> = PAID_AVATAR_OPTIONS.map { opt ->
+  val pal = opt.color.palette()
+  ShopCosmetic(
+    id = opt.shopId!!,
+    title = opt.title,
+    subtitle = opt.subtitle,
+    cost = opt.cost,
+    category = ShopCategory.AVATAR,
+    swatchColor = pal.primary,
+    accentColor = GoldAccent,
+    badgeLabel = "Avatar",
+    avatarIcon = opt.icon,
+  )
 }
 
 private val TOKEN_COSMETICS = TOKEN_SKIN_OPTIONS.map { opt ->
@@ -216,8 +255,6 @@ fun PlayHubScreen(
   onClaimAchievement: (AchievementSpec) -> Unit = {},
   onClaimRankReward: (RankRewardSpec) -> Unit = {},
   onClaimDailyLoginReward: () -> Unit = {},
-  onEquipBadge: (String) -> Unit = {},
-  onUpdateProfile: (name: String, avatarId: Int) -> Unit,
   onResetStats: () -> Unit,
   currentUser: FirebaseUser? = null,
   topLeaderboardEntries: List<LeaderboardEntry> = emptyList(),
@@ -225,12 +262,25 @@ fun PlayHubScreen(
   onClearEconomyMessage: () -> Unit = {},
   onOpenProfileCustomization: () -> Unit = {},
   onOpenTokenCustomization: () -> Unit = {},
+  isBackendAdminVerified: Boolean = false,
+  adConfig: AdPlacementConfig = AdPlacementConfig(),
+  isWatchingRewardedAd: Boolean = false,
+  onWatchRewardedAd: () -> Unit = {},
+  onOpenAdminConsole: () -> Unit = {},
+  onEraseAccountData: (CredentialManager, (Result<Boolean>) -> Unit) -> Unit = { _, cb -> cb(Result.success(false)) },
+  onReportPlayer: (reportedUid: String, reportedName: String, reason: ReportReason, details: String, onResult: (Result<String>) -> Unit) -> Unit = { _, _, _, _, cb -> cb(Result.failure(IllegalStateException("Unavailable"))) },
 ) {
+  val context = LocalContext.current
+  val credentialManager = remember(context) { CredentialManager.create(context) }
   var showSettings by remember { mutableStateOf(false) }
   var showConfirmResetStats by remember { mutableStateOf(false) }
   var showDailyMissions by remember { mutableStateOf(false) }
   var showDailyLoginDialog by remember { mutableStateOf(false) }
   var showBoardThemes by remember { mutableStateOf(false) }
+  var showPrivacyPolicy by remember { mutableStateOf(false) }
+  var showDeleteAccountDialog by remember { mutableStateOf(false) }
+  var isDeletingAccount by remember { mutableStateOf(false) }
+  var deleteAccountError by remember { mutableStateOf<String?>(null) }
   var autoShownDailyLoginSession by rememberSaveable { mutableStateOf(false) }
   val modalGuard = rememberModalDismissGuard()
 
@@ -248,7 +298,13 @@ fun PlayHubScreen(
   }
 
   BackHandler {
-    if (showBoardThemes) {
+    if (showDeleteAccountDialog && !isDeletingAccount) {
+      modalGuard.markDismissed()
+      showDeleteAccountDialog = false
+    } else if (showPrivacyPolicy) {
+      modalGuard.markDismissed()
+      showPrivacyPolicy = false
+    } else if (showBoardThemes) {
       modalGuard.markDismissed()
       showBoardThemes = false
     } else if (showDailyLoginDialog) {
@@ -272,12 +328,11 @@ fun PlayHubScreen(
       containerColor = Color.Transparent,
       contentWindowInsets = WindowInsets.safeDrawing,
     bottomBar = {
-      NavigationBar(
-        containerColor = Color(0xFF2144A8),
-        contentColor = ArenaTextPrimary,
-        tonalElevation = 0.dp,
+      Surface(
+        color = Color(0xFF2144A8),
+        border = BorderStroke(1.dp, ArenaOutline),
         modifier = Modifier
-          .border(1.dp, ArenaOutline)
+          .fillMaxWidth()
           .testTag("hub_bottom_nav"),
       ) {
         val navItems = listOf(
@@ -287,34 +342,56 @@ fun PlayHubScreen(
           Triple(HubTab.RANK, stringResource(R.string.nav_rank_label), Icons.Rounded.Leaderboard) to "nav_rank",
           Triple(HubTab.PROFILE, "Profile", Icons.Rounded.Person) to "nav_profile",
         )
-        navItems.forEach { (item, tag) ->
-          val (tab, label, icon) = item
-          val selected = activeTab == tab
-          NavigationBarItem(
-            selected = selected,
-            onClick = { onSelectTab(tab) },
-            icon = {
-              Icon(imageVector = icon, contentDescription = label)
-            },
-            label = {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          navItems.forEach { (item, tag) ->
+            val (tab, label, icon) = item
+            val selected = activeTab == tab
+            Column(
+              modifier = Modifier
+                .weight(1f)
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(role = Role.Tab) {
+                  if (activeTab != tab) onSelectTab(tab)
+                }
+                .semantics { this.selected = selected }
+                .padding(vertical = 4.dp)
+                .testTag(tag),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+              Box(
+                modifier = Modifier
+                  .width(52.dp)
+                  .height(30.dp)
+                  .clip(RoundedCornerShape(15.dp))
+                  .background(if (selected) GoldAccent else Color.Transparent),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = icon,
+                  contentDescription = label,
+                  tint = if (selected) Color(0xFF231900) else Color(0xFFD6E2FF),
+                  modifier = Modifier.size(22.dp),
+                )
+              }
               Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
+                color = if (selected) GoldAccent else Color(0xFFD6E2FF),
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
               )
-            },
-            colors = NavigationBarItemDefaults.colors(
-              selectedIconColor = Color(0xFF231900),
-              selectedTextColor = GoldAccent,
-              indicatorColor = GoldAccent,
-              unselectedIconColor = ArenaTextSecondary,
-              unselectedTextColor = ArenaTextSecondary,
-            ),
-            modifier = Modifier.testTag(tag),
-          )
+            }
+          }
         }
       }
     },
@@ -407,6 +484,24 @@ fun PlayHubScreen(
                 }
               }
 
+              if (isBackendAdminVerified) {
+                IconButton(
+                  onClick = onOpenAdminConsole,
+                  modifier = Modifier
+                    .size(48.dp)
+                    .testTag("hub_admin_console_button"),
+                  colors = IconButtonDefaults.iconButtonColors(
+                    containerColor = Color(0xFF4D2BC2),
+                    contentColor = GoldAccent,
+                  ),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.AdminPanelSettings,
+                    contentDescription = "Open Admin Console",
+                  )
+                }
+              }
+
               IconButton(
                 onClick = {
                   if (modalGuard.canOpen()) showBoardThemes = true
@@ -493,6 +588,9 @@ fun PlayHubScreen(
             if (activeTab == HubTab.SHOP) {
               ShopTabContent(
                 stats = stats,
+                adConfig = adConfig,
+                isWatchingRewardedAd = isWatchingRewardedAd,
+                onWatchRewardedAd = onWatchRewardedAd,
                 onPurchaseOrEquip = onPurchaseOrEquipShopItem,
                 onClaimRankReward = onClaimRankReward,
                 onOpenRankMilestones = { onSelectTab(HubTab.STATS) },
@@ -502,36 +600,27 @@ fun PlayHubScreen(
                 onOpenBoardThemes = {
                   if (modalGuard.canOpen()) showBoardThemes = true
                 },
-                onOpenTokenCustomization = {
-                  if (modalGuard.canOpen()) onOpenTokenCustomization()
-                },
+                onOpenTokenCustomization = onOpenTokenCustomization,
               )
             } else {
-              Column(
-                modifier = Modifier
-                  .fillMaxSize()
-                  .verticalScroll(rememberScrollState())
-                  .padding(top = 4.dp, bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-              ) {
+              key(activeTab) {
+                val tabScrollState = rememberScrollState()
+                Column(
+                  modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(tabScrollState)
+                    .padding(top = 4.dp, bottom = 16.dp),
+                  verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
                 when (activeTab) {
                   HubTab.PLAY -> {
                     PlayModeContent(
-                      stats = stats,
                       topLeaderboardEntries = topLeaderboardEntries,
+                      adConfig = adConfig,
                       onOpenGlobalRank = { onSelectTab(HubTab.RANK) },
-                      onOpenOfflineSetup = {
-                        if (modalGuard.canOpen()) onOpenOfflineSetup()
-                      },
-                      onOpenOnline = {
-                        if (modalGuard.canOpen()) onOpenOnline()
-                      },
-                      onOpenBluetooth = {
-                        if (modalGuard.canOpen()) onOpenBluetooth()
-                      },
-                      onOpenProfileCustomization = {
-                        if (modalGuard.canOpen()) onOpenProfileCustomization()
-                      },
+                      onOpenOfflineSetup = onOpenOfflineSetup,
+                      onOpenOnline = onOpenOnline,
+                      onOpenBluetooth = onOpenBluetooth,
                     )
                   }
                   HubTab.STATS -> {
@@ -547,22 +636,33 @@ fun PlayHubScreen(
                     GlobalRankTabContent(
                       currentUser = currentUser,
                       stats = stats,
+                      onReportPlayer = onReportPlayer,
                     )
                   }
                   HubTab.PROFILE -> {
                     ProfileTabContent(
+                      currentUser = currentUser,
+                      isBackendAdminVerified = isBackendAdminVerified,
                       stats = stats,
-                      onUpdateProfile = onUpdateProfile,
-                      onEquipBadge = onEquipBadge,
-                      onOpenProfileCustomization = {
-                        if (modalGuard.canOpen()) onOpenProfileCustomization()
-                      },
+                      onOpenProfileCustomization = onOpenProfileCustomization,
+                      onOpenTokenCustomization = onOpenTokenCustomization,
                       onOpenSettings = {
                         if (modalGuard.canOpen()) showSettings = true
+                      },
+                      onOpenAdminConsole = onOpenAdminConsole,
+                      onOpenPrivacyPolicy = {
+                        if (modalGuard.canOpen()) showPrivacyPolicy = true
+                      },
+                      onRequestDeleteAccount = {
+                        if (modalGuard.canOpen()) {
+                          deleteAccountError = null
+                          showDeleteAccountDialog = true
+                        }
                       },
                     )
                   }
                   HubTab.SHOP -> Unit
+                }
                 }
               }
             }
@@ -654,29 +754,53 @@ fun PlayHubScreen(
         showBoardThemes = false
       },
     )
+    PrivacyPolicyDialog(
+      visible = showPrivacyPolicy,
+      onDismiss = {
+        modalGuard.markDismissed()
+        showPrivacyPolicy = false
+      },
+    )
+    DeleteAccountConfirmDialog(
+      visible = showDeleteAccountDialog,
+      isBusy = isDeletingAccount,
+      errorMessage = deleteAccountError,
+      onConfirmDelete = {
+        isDeletingAccount = true
+        deleteAccountError = null
+        onEraseAccountData(credentialManager) { result ->
+          isDeletingAccount = false
+          result.onSuccess {
+            modalGuard.markDismissed()
+            showDeleteAccountDialog = false
+          }.onFailure { err ->
+            deleteAccountError = err.localizedMessage ?: "Unable to delete account data. Try again."
+          }
+        }
+      },
+      onDismiss = {
+        if (!isDeletingAccount) {
+          modalGuard.markDismissed()
+          showDeleteAccountDialog = false
+        }
+      },
+    )
   }
 }
 
 @Composable
 private fun PlayModeContent(
-  stats: LudoStats,
   topLeaderboardEntries: List<LeaderboardEntry>,
+  adConfig: AdPlacementConfig,
   onOpenGlobalRank: () -> Unit,
   onOpenOfflineSetup: () -> Unit,
   onOpenOnline: () -> Unit,
   onOpenBluetooth: () -> Unit,
-  onOpenProfileCustomization: () -> Unit,
 ) {
   Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
     TopRankedPlayersHeroCard(
       topPlayers = topLeaderboardEntries.take(3),
       onClick = onOpenGlobalRank,
-    )
-
-    PlayerLoadoutBannerCard(
-      stats = stats,
-      onClick = onOpenProfileCustomization,
-      modifier = Modifier.testTag("play_customize_profile_card"),
     )
 
     HubModeButton(
@@ -686,7 +810,7 @@ private fun PlayModeContent(
       accentColor = GoldAccent,
       iconContentColor = Color(0xFF231900),
       featured = true,
-      badgeText = "${stats.gamesPlayed}P • ${stats.gamesWon}W",
+      badgeText = "Local & Bots",
       onClick = onOpenOfflineSetup,
       modifier = Modifier.testTag("menu_offline_button"),
     )
@@ -714,6 +838,13 @@ private fun PlayModeContent(
       onClick = onOpenBluetooth,
       modifier = Modifier.testTag("menu_bluetooth_button"),
     )
+
+    AdBannerSection(
+      placementLabel = "Play Hub",
+      adUnitId = adConfig.bannerAdUnitId,
+      visible = adConfig.adsEnabled && adConfig.hubBannerEnabled,
+      testTag = "hub_ad_banner",
+    )
   }
 }
 
@@ -725,7 +856,6 @@ private fun TopRankedPlayersHeroCard(
   Card(
     modifier = Modifier
       .fillMaxWidth()
-      .shadow(12.dp, RoundedCornerShape(22.dp))
       .clip(RoundedCornerShape(22.dp))
       .clickable(onClick = onClick)
       .testTag("play_top_players_card"),
@@ -901,7 +1031,6 @@ private fun HubModeButton(
           )
         }
       }
-      .shadow(if (featured) 12.dp else 6.dp, RoundedCornerShape(22.dp))
       .clip(RoundedCornerShape(22.dp))
       .clickable(onClick = onClick),
     shape = RoundedCornerShape(22.dp),
@@ -921,7 +1050,6 @@ private fun HubModeButton(
       Box(
         modifier = Modifier
           .size(48.dp)
-          .shadow(6.dp, RoundedCornerShape(14.dp))
           .clip(RoundedCornerShape(14.dp))
           .background(
             Brush.verticalGradient(
@@ -994,6 +1122,9 @@ private fun HubModeButton(
 @Composable
 private fun ShopTabContent(
   stats: LudoStats,
+  adConfig: AdPlacementConfig,
+  isWatchingRewardedAd: Boolean,
+  onWatchRewardedAd: () -> Unit,
   onPurchaseOrEquip: (itemId: String, cost: Int, category: ShopCategory) -> Unit,
   onClaimRankReward: (RankRewardSpec) -> Unit,
   onOpenRankMilestones: () -> Unit,
@@ -1031,6 +1162,14 @@ private fun ShopTabContent(
       DICE_COSMETICS
     } else if (selectedFilter == ShopFilterChip.RANK) {
       DICE_COSMETICS.filter { it.rankRewardId != null }
+    } else {
+      emptyList()
+    }
+  }
+
+  val shownAvatars = remember(selectedFilter) {
+    if (selectedFilter == ShopFilterChip.ALL || selectedFilter == ShopFilterChip.AVATARS) {
+      AVATAR_COSMETICS
     } else {
       emptyList()
     }
@@ -1101,7 +1240,7 @@ private fun ShopTabContent(
             onClick = onOpenDailyMissions,
             modifier = Modifier
               .fillMaxWidth()
-              .heightIn(min = 44.dp)
+              .heightIn(min = 48.dp)
               .testTag("shop_daily_missions_button"),
             shape = RoundedCornerShape(12.dp),
             border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
@@ -1141,6 +1280,102 @@ private fun ShopTabContent(
             )
           }
         }
+      }
+    }
+
+    if (adConfig.adsEnabled && adConfig.rewardedCoinsEnabled) {
+      item(key = "shop_rewarded_ad_card", contentType = "shop_rewarded_ad") {
+        val remaining = (AdPlacementConfig.MAX_REWARDED_ADS_PER_DAY - stats.rewardedAdsClaimedToday).coerceAtLeast(0)
+        Card(
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("shop_rewarded_ad_card"),
+          shape = RoundedCornerShape(18.dp),
+          colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+          border = BorderStroke(1.dp, MintSuccess.copy(alpha = 0.65f)),
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Box(
+              modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MintSuccess.copy(alpha = 0.18f))
+                .border(1.dp, MintSuccess.copy(alpha = 0.6f), RoundedCornerShape(12.dp)),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Campaign,
+                contentDescription = null,
+                tint = MintSuccess,
+                modifier = Modifier.size(22.dp),
+              )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Free Video Coin Bonus",
+                style = MaterialTheme.typography.titleSmall,
+                color = ArenaTextPrimary,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = "+${AdPlacementConfig.REWARDED_AD_COINS} Coins per ad • ${stats.rewardedAdsClaimedToday}/${AdPlacementConfig.MAX_REWARDED_ADS_PER_DAY} claimed today",
+                style = MaterialTheme.typography.bodySmall,
+                color = ArenaTextSecondary,
+              )
+            }
+            Button(
+              onClick = onWatchRewardedAd,
+              enabled = !isWatchingRewardedAd && remaining > 0,
+              modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("shop_watch_ad_button"),
+              shape = RoundedCornerShape(12.dp),
+              colors = ButtonDefaults.buttonColors(
+                containerColor = MintSuccess,
+                contentColor = Color(0xFF06210E),
+                disabledContainerColor = ArenaSurfaceElevated,
+                disabledContentColor = ArenaTextSecondary,
+              ),
+            ) {
+              if (isWatchingRewardedAd) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(16.dp),
+                  color = ArenaTextPrimary,
+                  strokeWidth = 2.dp,
+                )
+              } else {
+                Icon(
+                  imageVector = Icons.Rounded.PlayArrow,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                  text = if (remaining > 0) "+${AdPlacementConfig.REWARDED_AD_COINS}" else "Maxed",
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (adConfig.adsEnabled && adConfig.shopBannerEnabled) {
+      item(key = "shop_ad_banner_item", contentType = "shop_ad_banner") {
+        AdBannerSection(
+          placementLabel = "Royal Shop",
+          adUnitId = adConfig.bannerAdUnitId,
+          visible = true,
+          testTag = "shop_ad_banner",
+        )
       }
     }
 
@@ -1302,6 +1537,35 @@ private fun ShopTabContent(
         )
       }
     }
+
+    if (shownAvatars.isNotEmpty()) {
+      item(key = "shop_avatars_header", contentType = "shop_section_header") {
+        Text(
+          text = "Custom Avatars (${shownAvatars.size})",
+          style = MaterialTheme.typography.titleMedium,
+          color = ArenaTextPrimary,
+        )
+      }
+      items(
+        items = shownAvatars,
+        key = { "avatar_${it.id}" },
+        contentType = { "shop_item_card" },
+      ) { item ->
+        val owned = item.id in stats.unlockedItems
+        val avatarId = com.example.data.CoinEconomyCatalog.avatarIdForShopItem(item.id)
+        val equipped = avatarId != null && stats.avatarId == avatarId
+        ShopItemCard(
+          item = item,
+          owned = owned,
+          equipped = equipped,
+          canAfford = stats.isBackendEconomySynced && stats.coins >= item.cost,
+          requiresSignIn = !owned && item.cost > 0 && !stats.isBackendEconomySynced,
+          onAction = {
+            onPurchaseOrEquip(item.id, item.cost, ShopCategory.AVATAR)
+          },
+        )
+      }
+    }
   }
 }
 
@@ -1372,6 +1636,14 @@ private fun ShopItemCard(
               drawBoardThemeMiniPreview(item.id)
             }
           }
+          ShopCategory.AVATAR -> {
+            Icon(
+              imageVector = item.avatarIcon ?: Icons.Rounded.Person,
+              contentDescription = item.title,
+              tint = Color.White,
+              modifier = Modifier.size(26.dp),
+            )
+          }
         }
       }
 
@@ -1417,7 +1689,7 @@ private fun ShopItemCard(
         onClick = onAction,
         enabled = enabled && !equipped,
         modifier = Modifier
-          .height(44.dp)
+          .heightIn(min = 48.dp)
           .testTag("shop_item_${item.id}"),
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
@@ -1462,41 +1734,164 @@ private fun ShopItemCard(
 
 @Composable
 private fun ProfileTabContent(
+  currentUser: FirebaseUser?,
+  isBackendAdminVerified: Boolean,
   stats: LudoStats,
-  onUpdateProfile: (name: String, avatarId: Int) -> Unit,
-  onEquipBadge: (String) -> Unit,
   onOpenProfileCustomization: () -> Unit,
+  onOpenTokenCustomization: () -> Unit,
   onOpenSettings: () -> Unit,
+  onOpenAdminConsole: () -> Unit,
+  onOpenPrivacyPolicy: () -> Unit,
+  onRequestDeleteAccount: () -> Unit,
 ) {
-  var nameDraft by remember(stats.profileName) { mutableStateOf(stats.profileName) }
-  val focusManager = LocalFocusManager.current
   val (avatarIcon, avatarColor) = AVATAR_ICONS[stats.avatarId.coerceIn(AVATAR_ICONS.indices)]
   val avatarPal = avatarColor.palette()
+  val isVerifiedAdmin = isBackendAdminVerified
+  val boardTitle = boardSkinTitle(stats.equippedBoardTheme)
+  val diceTitle = diceSkinTitle(stats.equippedDiceTheme)
+  val tokenTitle = tokenSkinTitle(stats.equippedTokenStyle)
+
+  val context = LocalContext.current
+  val credentialManager = remember(context) { CredentialManager.create(context) }
+  val scope = rememberCoroutineScope()
+  var isSigningIn by remember { mutableStateOf(false) }
+  var authError by remember { mutableStateOf<String?>(null) }
 
   Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-    Button(
-      onClick = onOpenProfileCustomization,
-      modifier = Modifier
-        .fillMaxWidth()
-        .height(54.dp)
-        .testTag("profile_open_customizer_button"),
-      shape = RoundedCornerShape(18.dp),
-      colors = ButtonDefaults.buttonColors(
-        containerColor = GoldAccent,
-        contentColor = Color(0xFF231900),
-      ),
-    ) {
-      Icon(imageVector = Icons.Rounded.Palette, contentDescription = null)
-      Spacer(modifier = Modifier.width(8.dp))
-      Text(
-        text = "Customize Avatar, Name & Dice Skin",
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.Bold,
-      )
+    if (stats.isAccountBlocked) {
+      Card(
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("profile_blocked_banner"),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.RedPalette.primary.copy(alpha = 0.2f)),
+        border = BorderStroke(1.5.dp, com.example.ui.theme.RedPalette.highlight),
+      ) {
+        Row(
+          modifier = Modifier.padding(14.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Warning,
+            contentDescription = null,
+            tint = com.example.ui.theme.RedPalette.highlight,
+          )
+          Column {
+            Text(
+              text = "Online Account Restricted",
+              style = MaterialTheme.typography.titleSmall,
+              color = com.example.ui.theme.RedPalette.highlight,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = stats.blockedReason.ifBlank { "Online multiplayer and Coin Cups are suspended for this account." },
+              style = MaterialTheme.typography.bodySmall,
+              color = ArenaTextPrimary,
+            )
+          }
+        }
+      }
+    }
+
+    if (currentUser == null) {
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+      ) {
+        Column(
+          modifier = Modifier.padding(14.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Text(
+            text = "Sign in to sync Online Rank, Coins, and verified Admin access.",
+            style = MaterialTheme.typography.bodySmall,
+            color = ArenaTextSecondary,
+          )
+          if (authError != null) {
+            Text(
+              text = authError.orEmpty(),
+              style = MaterialTheme.typography.bodySmall,
+              color = com.example.ui.theme.RedPalette.highlight,
+            )
+          }
+          Button(
+            onClick = {
+              authError = null
+              isSigningIn = true
+              onGoogleSignInClicked(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = { isSigningIn = false },
+                onAuthError = { msg ->
+                  isSigningIn = false
+                  authError = msg
+                },
+                scope = scope,
+                onAuthCancelled = { isSigningIn = false },
+              )
+            },
+            enabled = !isSigningIn,
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(50.dp)
+              .testTag("profile_google_signin_button"),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = GoldAccent,
+              contentColor = Color(0xFF231900),
+            ),
+          ) {
+            if (isSigningIn) {
+              CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                color = Color(0xFF231900),
+                strokeWidth = 2.5.dp,
+              )
+            } else {
+              Icon(imageVector = Icons.AutoMirrored.Rounded.Login, contentDescription = null)
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(
+                text = stringResource(R.string.sign_in_with_google),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+          }
+        }
+      }
+    }
+
+    if (isVerifiedAdmin) {
+      Button(
+        onClick = onOpenAdminConsole,
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(54.dp)
+          .testTag("profile_admin_console_button"),
+        shape = RoundedCornerShape(18.dp),
+        colors = ButtonDefaults.buttonColors(
+          containerColor = Color(0xFF4D2BC2),
+          contentColor = GoldAccent,
+        ),
+        border = BorderStroke(1.5.dp, GoldAccent),
+      ) {
+        Icon(imageVector = Icons.Rounded.AdminPanelSettings, contentDescription = null)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = "Admin Overview & Moderation Console",
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.ExtraBold,
+        )
+      }
     }
 
     Card(
-      modifier = Modifier.fillMaxWidth(),
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("profile_summary_card"),
       shape = RoundedCornerShape(22.dp),
       colors = CardDefaults.cardColors(containerColor = ArenaSurface),
       border = BorderStroke(1.dp, ArenaOutline),
@@ -1525,11 +1920,16 @@ private fun ProfileTabContent(
             )
           }
 
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
             Text(
               text = stats.profileName,
               style = MaterialTheme.typography.titleLarge,
               color = ArenaTextPrimary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
             Surface(
               shape = RoundedCornerShape(8.dp),
@@ -1548,109 +1948,130 @@ private fun ProfileTabContent(
           }
         }
 
-        // Choose Avatar Emblem
-        Text(
-          text = "Choose Emblem",
-          style = MaterialTheme.typography.labelLarge,
-          color = ArenaTextSecondary,
-        )
-        AVATAR_OPTIONS.chunked(6).forEach { rowOptions ->
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+        // Superficial always-visible equipped style strip
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = ArenaSurfaceElevated,
+          border = BorderStroke(1.dp, ArenaOutline),
+          modifier = Modifier.testTag("profile_equipped_style_strip"),
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
-            rowOptions.forEach { option ->
-              val selected = stats.avatarId == option.id
-              val pal = option.color.palette()
-              Box(
-                modifier = Modifier
-                  .size(48.dp)
-                  .clip(CircleShape)
-                  .background(if (selected) pal.primary else ArenaSurfaceElevated)
-                  .border(
-                    width = if (selected) 2.5.dp else 1.dp,
-                    color = if (selected) GoldAccent else ArenaOutline,
-                    shape = CircleShape,
-                  )
-                  .clickable { onUpdateProfile(nameDraft, option.id) }
-                  .testTag("profile_avatar_${option.id}"),
-                contentAlignment = Alignment.Center,
-              ) {
-                Icon(
-                  imageVector = option.icon,
-                  contentDescription = option.title,
-                  tint = if (selected) pal.onPrimary else ArenaTextSecondary,
-                  modifier = Modifier.size(22.dp),
-                )
-              }
-            }
+            Text(
+              text = "EQUIPPED STYLE",
+              style = MaterialTheme.typography.labelSmall,
+              color = GoldAccent,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = "Board: $boardTitle  •  Dice: $diceTitle  •  Pawn: $tokenTitle",
+              style = MaterialTheme.typography.bodySmall,
+              color = ArenaTextPrimary,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+            )
           }
         }
 
-        ProfileBadgeSelectorSection(
-          stats = stats,
-          onEquipBadge = onEquipBadge,
-        )
-
-        // Nickname edit
         Row(
           modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          OutlinedTextField(
-            value = nameDraft,
-            onValueChange = { nameDraft = it.take(16) },
-            label = { Text("Nickname") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(
-              capitalization = KeyboardCapitalization.Words,
-              imeAction = ImeAction.Done,
-            ),
-            keyboardActions = KeyboardActions(
-              onDone = {
-                focusManager.clearFocus()
-                onUpdateProfile(nameDraft, stats.avatarId)
-              },
-            ),
-            colors = OutlinedTextFieldDefaults.colors(
-              focusedBorderColor = GoldAccent,
-              unfocusedBorderColor = ArenaOutline,
-              focusedTextColor = ArenaTextPrimary,
-              unfocusedTextColor = ArenaTextPrimary,
-              focusedLabelColor = GoldAccent,
-              unfocusedLabelColor = ArenaTextSecondary,
-            ),
+          Button(
+            onClick = onOpenProfileCustomization,
             modifier = Modifier
               .weight(1f)
-              .testTag("profile_name_input"),
-          )
-          Button(
-            onClick = {
-              focusManager.clearFocus()
-              onUpdateProfile(nameDraft, stats.avatarId)
-            },
-            modifier = Modifier.height(54.dp),
+              .heightIn(min = 48.dp)
+              .testTag("profile_open_customizer_button"),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(
               containerColor = GoldAccent,
               contentColor = Color(0xFF231900),
             ),
           ) {
-            Text("Save", style = MaterialTheme.typography.labelLarge)
+            Text(
+              text = "Edit Profile & Dice",
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+            )
+          }
+          OutlinedButton(
+            onClick = onOpenTokenCustomization,
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .testTag("profile_open_studio_button"),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
+            colors = ButtonDefaults.outlinedButtonColors(
+              containerColor = ArenaSurfaceElevated,
+              contentColor = GoldAccent,
+            ),
+          ) {
+            Text(
+              text = "Boards & Pawns",
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+            )
           }
         }
       }
     }
 
-    // Career summary row
+    // Online career summary row
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      ProfileStatBox("Matches", "${stats.gamesPlayed}", Modifier.weight(1f))
-      ProfileStatBox("Wins", "${stats.gamesWon}", Modifier.weight(1f))
+      ProfileStatBox("Online Matches", "${stats.gamesPlayed}", Modifier.weight(1f))
+      ProfileStatBox("Online Wins", "${stats.gamesWon}", Modifier.weight(1f))
       ProfileStatBox("Best Streak", "${stats.bestWinStreak}", Modifier.weight(1f))
+    }
+
+    Card(
+      modifier = Modifier.fillMaxWidth(),
+      shape = RoundedCornerShape(18.dp),
+      colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+      border = BorderStroke(1.dp, ArenaOutline),
+    ) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Schedule,
+            contentDescription = null,
+            tint = GoldAccent,
+            modifier = Modifier.size(18.dp),
+          )
+          Column {
+            Text(
+              text = "Playtime: ${SeasonSystem.formatPlayTimeDuration(stats.totalPlayTimeSeconds)}",
+              style = MaterialTheme.typography.labelLarge,
+              color = ArenaTextPrimary,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = "${stats.sessionsPlayed} sessions • ${SeasonSystem.seasonDisplayTitle()} (${SeasonSystem.daysRemainingInSeason()}d left)",
+              style = MaterialTheme.typography.labelSmall,
+              color = ArenaTextSecondary,
+            )
+          }
+        }
+      }
     }
 
     OutlinedButton(
@@ -1669,6 +2090,44 @@ private fun ProfileTabContent(
       Icon(imageVector = Icons.Rounded.Settings, contentDescription = null, tint = GoldAccent)
       Spacer(modifier = Modifier.width(8.dp))
       Text(text = "Audio & Vibration Settings", style = MaterialTheme.typography.labelLarge)
+    }
+
+    OutlinedButton(
+      onClick = onOpenPrivacyPolicy,
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(52.dp)
+        .testTag("profile_privacy_policy_button"),
+      shape = RoundedCornerShape(18.dp),
+      border = BorderStroke(1.dp, ArenaOutline),
+      colors = ButtonDefaults.outlinedButtonColors(
+        containerColor = ArenaSurface,
+        contentColor = ArenaTextPrimary,
+      ),
+    ) {
+      Icon(imageVector = Icons.Rounded.PrivacyTip, contentDescription = null, tint = GoldAccent)
+      Spacer(modifier = Modifier.width(8.dp))
+      Text(text = stringResource(R.string.privacy_policy_button), style = MaterialTheme.typography.labelLarge)
+    }
+
+    if (currentUser != null) {
+      OutlinedButton(
+        onClick = onRequestDeleteAccount,
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(52.dp)
+          .testTag("profile_delete_account_button"),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, com.example.ui.theme.RedPalette.highlight.copy(alpha = 0.7f)),
+        colors = ButtonDefaults.outlinedButtonColors(
+          containerColor = ArenaSurface,
+          contentColor = com.example.ui.theme.RedPalette.highlight,
+        ),
+      ) {
+        Icon(imageVector = Icons.Rounded.DeleteForever, contentDescription = null)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(text = stringResource(R.string.delete_account_button), style = MaterialTheme.typography.labelLarge)
+      }
     }
   }
 }

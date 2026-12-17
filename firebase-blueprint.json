@@ -15,7 +15,7 @@
         },
         "avatarId": {
           "type": "integer",
-          "description": "Selected profile emblem index (0 to 11)."
+          "description": "Selected profile emblem index (0 to 19; indices 12..19 require shop unlock)."
         },
         "trophies": {
           "type": "integer",
@@ -54,6 +54,10 @@
         "bestStreak": {
           "type": "integer",
           "description": "Best consecutive ranked online win streak (>= 0)."
+        },
+        "seasonKey": {
+          "type": "string",
+          "description": "Current UTC YYYY-MM season key for monthly trophy/rank resets."
         },
         "createdAt": {
           "type": "string",
@@ -96,7 +100,7 @@
         },
         "avatarId": {
           "type": "integer",
-          "description": "Selected profile emblem index (0 to 11)."
+          "description": "Selected profile emblem index (0 to 19; indices 12..19 require shop unlock)."
         },
         "coins": {
           "type": "integer",
@@ -136,7 +140,7 @@
         },
         "unlockedItems": {
           "type": "array",
-          "description": "Purchased/quest-unlocked non-starter cosmetic IDs (<= 64)."
+          "description": "Purchased/quest-unlocked non-starter cosmetic IDs (<= 128)."
         },
         "unlockedBadges": {
           "type": "array",
@@ -149,6 +153,44 @@
         "lastLedgerTxId": {
           "type": "string",
           "description": "Document ID of the most recent atomic coin_ledger transaction updating this profile."
+        },
+        "totalPlayTimeSeconds": {
+          "type": "integer",
+          "description": "Cumulative foreground active playtime in seconds."
+        },
+        "sessionsPlayed": {
+          "type": "integer",
+          "description": "Total foreground play sessions recorded."
+        },
+        "onlineNow": {
+          "type": "boolean",
+          "description": "True while the player has an active foreground session."
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last foreground activity timestamp."
+        },
+        "seasonKey": {
+          "type": "string",
+          "description": "Active UTC YYYY-MM season key."
+        },
+        "seasonCarryoverTrophies": {
+          "type": "integer",
+          "description": "Trophies carried into the current monthly season after decay."
+        },
+        "blocked": {
+          "type": "boolean",
+          "description": "Server-enforced admin moderation block flag."
+        },
+        "blockedReason": {
+          "type": "string",
+          "description": "Admin moderation reason if blocked."
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["active", "deleted"],
+          "description": "Profile status; deleted indicates Play Store owner erasure."
         },
         "createdAt": {
           "type": "string",
@@ -198,13 +240,19 @@
         "type": {
           "type": "string",
           "enum": [
+            "DAILY_LOGIN_REWARD",
+            "AD_REWARD_CLAIM",
             "SHOP_PURCHASE",
             "RANDOM_MATCH_REWARD",
             "TOURNAMENT_ENTRY",
             "TOURNAMENT_REFUND",
             "TOURNAMENT_PAYOUT",
             "DAILY_MISSION_CLAIM",
-            "DAILY_GRAND_CHEST"
+            "DAILY_GRAND_CHEST",
+            "ACHIEVEMENT_CLAIM",
+            "RANK_REWARD_CLAIM",
+            "SEASON_BONUS",
+            "ADMIN_COIN_GRANT"
           ],
           "description": "Ledger mutation category."
         },
@@ -579,6 +627,162 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PlayerReport": {
+      "title": "PlayerReport",
+      "description": "User-submitted fair-play or conduct report reviewed by the verified app administrator.",
+      "type": "object",
+      "properties": {
+        "reportId": {
+          "type": "string",
+          "description": "Report document ID."
+        },
+        "reporterUid": {
+          "type": "string",
+          "description": "UID of the reporting player."
+        },
+        "reporterName": {
+          "type": "string",
+          "description": "Display nickname of reporting player."
+        },
+        "reportedUid": {
+          "type": "string",
+          "description": "UID of the reported player."
+        },
+        "reportedName": {
+          "type": "string",
+          "description": "Display nickname of reported player."
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["cheating", "abusive_name", "harassment", "match_throwing", "other"],
+          "description": "Moderation category code."
+        },
+        "details": {
+          "type": "string",
+          "description": "Optional context supplied by reporter."
+        },
+        "sourceContext": {
+          "type": "string",
+          "description": "Screen context where report originated."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "reviewed", "action_taken", "dismissed"],
+          "description": "Admin moderation resolution state."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated update timestamp."
+        }
+      },
+      "required": [
+        "reportId",
+        "reporterUid",
+        "reporterName",
+        "reportedUid",
+        "reportedName",
+        "reason",
+        "details",
+        "sourceContext",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminOperatorRecord": {
+      "title": "AdminOperatorRecord",
+      "description": "Server-provisioned operator authorization record keyed by UID (read-only for owner, client writes denied).",
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": "boolean",
+          "description": "Whether backend admin operator privileges are active."
+        }
+      },
+      "required": ["active"]
+    },
+    "AdminAccessGate": {
+      "title": "AdminAccessGate",
+      "description": "Backend admin verification gate document checked via Source.SERVER.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "True when operator console access is enabled."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated update timestamp."
+        }
+      }
+    },
+    "AdPlacementConfig": {
+      "title": "AdPlacementConfig",
+      "description": "Remote AdMob ad slot toggles and Ad Unit IDs managed strictly by verified admins.",
+      "type": "object",
+      "properties": {
+        "adsEnabled": {
+          "type": "boolean",
+          "description": "Master switch for all AdMob placements."
+        },
+        "hubBannerEnabled": {
+          "type": "boolean",
+          "description": "Play Hub banner placement toggle."
+        },
+        "offlineBannerEnabled": {
+          "type": "boolean",
+          "description": "Offline setup banner placement toggle."
+        },
+        "shopBannerEnabled": {
+          "type": "boolean",
+          "description": "Royal Shop banner placement toggle."
+        },
+        "rewardedCoinsEnabled": {
+          "type": "boolean",
+          "description": "Shop rewarded video coin bonus slot toggle."
+        },
+        "postMatchInterstitialEnabled": {
+          "type": "boolean",
+          "description": "Offline post-match interstitial ad placement toggle."
+        },
+        "bannerAdUnitId": {
+          "type": "string",
+          "description": "AdMob banner ad unit ID."
+        },
+        "rewardedAdUnitId": {
+          "type": "string",
+          "description": "AdMob rewarded video ad unit ID."
+        },
+        "interstitialAdUnitId": {
+          "type": "string",
+          "description": "AdMob interstitial ad unit ID."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated update timestamp."
+        }
+      },
+      "required": [
+        "adsEnabled",
+        "hubBannerEnabled",
+        "offlineBannerEnabled",
+        "shopBannerEnabled",
+        "rewardedCoinsEnabled",
+        "postMatchInterstitialEnabled",
+        "bannerAdUnitId",
+        "rewardedAdUnitId",
+        "interstitialAdUnitId",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -616,7 +820,31 @@
       "schema": {
         "$ref": "#/entities/OnlineTournament"
       },
-      "description": "Coin-invested 4P/8P online knockout tournaments."
+      "description": "Coin-invested 4P to 100P online knockout tournaments."
+    },
+    "/player_reports/{reportId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerReport"
+      },
+      "description": "Fair-play and conduct reports created by players and triaged by the verified admin."
+    },
+    "/admin_operators/{uid}": {
+      "schema": {
+        "$ref": "#/entities/AdminOperatorRecord"
+      },
+      "description": "Server-managed operator authorization records (client writes blocked)."
+    },
+    "/admin_meta/{docId}": {
+      "schema": {
+        "$ref": "#/entities/AdminAccessGate"
+      },
+      "description": "Backend-verified admin console access gate."
+    },
+    "/app_config/{docId}": {
+      "schema": {
+        "$ref": "#/entities/AdPlacementConfig"
+      },
+      "description": "Public read-only AdMob placement configuration writable exclusively by verified admins."
     }
   }
 }

@@ -20,8 +20,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
@@ -33,6 +35,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -68,6 +71,8 @@ import com.example.auth.signOutFromGoogle
 import com.example.data.LeaderboardEntry
 import com.example.data.LeaderboardRepository
 import com.example.data.LudoStats
+import com.example.data.ReportReason
+import com.example.data.SeasonSystem
 import com.example.data.UiState
 import com.example.ui.theme.ArenaOutline
 import com.example.ui.theme.ArenaSurface
@@ -86,6 +91,7 @@ fun GlobalRankTabContent(
   currentUser: FirebaseUser?,
   stats: LudoStats,
   modifier: Modifier = Modifier,
+  onReportPlayer: (reportedUid: String, reportedName: String, reason: ReportReason, details: String, onResult: (Result<String>) -> Unit) -> Unit = { _, _, _, _, cb -> cb(Result.failure(IllegalStateException("Unavailable"))) },
 ) {
   if (currentUser == null) {
     GlobalRankSignInCard(
@@ -117,6 +123,7 @@ fun GlobalRankTabContent(
         stats = stats,
         rankViewModel = rankViewModel,
         modifier = modifier,
+        onReportPlayer = onReportPlayer,
       )
     }
   }
@@ -270,6 +277,7 @@ private fun AuthenticatedGlobalRankContent(
   stats: LudoStats,
   rankViewModel: GlobalRankViewModel,
   modifier: Modifier = Modifier,
+  onReportPlayer: (reportedUid: String, reportedName: String, reason: ReportReason, details: String, onResult: (Result<String>) -> Unit) -> Unit = { _, _, _, _, cb -> cb(Result.failure(IllegalStateException("Unavailable"))) },
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -278,6 +286,9 @@ private fun AuthenticatedGlobalRankContent(
   val leaderboardState by rankViewModel.leaderboardState.collectAsStateWithLifecycle()
   val syncStatus by rankViewModel.syncStatus.collectAsStateWithLifecycle()
   val sortMode by rankViewModel.sortMode.collectAsStateWithLifecycle()
+  var reportTarget by remember { mutableStateOf<LeaderboardEntry?>(null) }
+  var isSubmittingReport by remember { mutableStateOf(false) }
+  var reportError by remember { mutableStateOf<String?>(null) }
 
   LaunchedEffect(
     currentUser.uid,
@@ -286,6 +297,8 @@ private fun AuthenticatedGlobalRankContent(
     stats.quickOnlinePodiums,
     stats.quickOnlineCaptures,
     stats.quickOnlineBestStreak,
+    stats.seasonKey,
+    stats.seasonCarryoverTrophies,
     stats.profileName,
     stats.avatarId,
   ) {
@@ -305,6 +318,65 @@ private fun AuthenticatedGlobalRankContent(
     modifier = modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
+    // Monthly UTC Season Banner
+    Surface(
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("global_rank_season_banner"),
+      shape = RoundedCornerShape(16.dp),
+      color = ArenaSurfaceElevated,
+      border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+    ) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.weight(1f),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.CalendarMonth,
+            contentDescription = null,
+            tint = GoldAccent,
+            modifier = Modifier.size(18.dp),
+          )
+          Column {
+            Text(
+              text = SeasonSystem.seasonDisplayTitle(),
+              style = MaterialTheme.typography.labelLarge,
+              color = GoldAccent,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = "Monthly Trophy Reset • Coins & Career Wins stay safe",
+              style = MaterialTheme.typography.labelSmall,
+              color = ArenaTextSecondary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+        Surface(
+          shape = RoundedCornerShape(8.dp),
+          color = ArenaSurface,
+          border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.4f)),
+        ) {
+          Text(
+            text = "${SeasonSystem.daysRemainingInSeason()}d left",
+            style = MaterialTheme.typography.labelSmall,
+            color = GoldAccent,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+          )
+        }
+      }
+    }
+
     // Player's Current Global Standing Banner
     Card(
       modifier = Modifier
@@ -619,16 +691,52 @@ private fun AuthenticatedGlobalRankContent(
         } else {
           Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             state.data.forEachIndexed { idx, entry ->
+              val isSelf = entry.userId == currentUser.uid
               GlobalRankRowCard(
                 rank = idx + 1,
                 entry = entry,
-                isCurrentUser = entry.userId == currentUser.uid,
+                isCurrentUser = isSelf,
+                onReportClick = if (isSelf) {
+                  null
+                } else {
+                  {
+                    reportError = null
+                    reportTarget = entry
+                  }
+                },
               )
             }
           }
         }
       }
     }
+  }
+
+  reportTarget?.let { target ->
+    ReportPlayerDialog(
+      visible = true,
+      targetName = target.displayName,
+      isBusy = isSubmittingReport,
+      errorMessage = reportError,
+      onSubmit = { reason, details ->
+        isSubmittingReport = true
+        reportError = null
+        onReportPlayer(target.userId, target.displayName, reason, details) { res ->
+          isSubmittingReport = false
+          res.onSuccess {
+            reportTarget = null
+          }.onFailure { err ->
+            reportError = err.localizedMessage ?: "Failed to submit report."
+          }
+        }
+      },
+      onDismiss = {
+        if (!isSubmittingReport) {
+          reportTarget = null
+          reportError = null
+        }
+      },
+    )
   }
 }
 
@@ -637,6 +745,7 @@ private fun GlobalRankRowCard(
   rank: Int,
   entry: LeaderboardEntry,
   isCurrentUser: Boolean,
+  onReportClick: (() -> Unit)? = null,
 ) {
   val rankAccent = when (rank) {
     1 -> GoldAccent
@@ -779,6 +888,21 @@ private fun GlobalRankRowCard(
               style = MaterialTheme.typography.labelMedium,
               color = GoldAccent,
               fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+        if (onReportClick != null) {
+          IconButton(
+            onClick = onReportClick,
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("report_player_${entry.userId}"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Flag,
+              contentDescription = "Report ${entry.displayName}",
+              tint = ArenaTextSecondary,
+              modifier = Modifier.size(18.dp),
             )
           }
         }

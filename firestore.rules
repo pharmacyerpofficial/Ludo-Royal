@@ -10,6 +10,21 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isAdmin() {
+      return isSignedIn() && (
+        (
+          exists(/databases/$(database)/documents/admin_operators/$(request.auth.uid)) &&
+          optBool(get(/databases/$(database)/documents/admin_operators/$(request.auth.uid)).data, 'active') == true
+        ) ||
+        (
+          ('email_verified' in request.auth.token) &&
+          request.auth.token.email_verified == true &&
+          ('email' in request.auth.token) &&
+          request.auth.token.email == 'samirmallathakuriofficial@gmail.com'
+        )
+      );
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -26,6 +41,10 @@ service cloud.firestore {
       return dayKey is string && dayKey.matches('^20[2-9][0-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
     }
 
+    function isValidSeasonKey(seasonKey) {
+      return seasonKey is string && seasonKey.matches('^20[2-9][0-9]-(0[1-9]|1[0-2])$');
+    }
+
     function pad2(n) {
       return n < 10 ? ('0' + string(n)) : string(n);
     }
@@ -34,16 +53,30 @@ service cloud.firestore {
       return string(ts.year()) + '-' + pad2(ts.month()) + '-' + pad2(ts.day());
     }
 
+    function utcSeasonKey(ts) {
+      return string(ts.year()) + '-' + pad2(ts.month());
+    }
+
     function optInt(data, field) {
-      return (field in data && data[field] is int) ? data[field] : 0;
+      return data.get(field, 0);
     }
 
     function optStr(data, field) {
-      return (field in data && data[field] is string) ? data[field] : '';
+      return data.get(field, '');
+    }
+
+    function optBool(data, field) {
+      return data.get(field, false);
     }
 
     function optList(data, field) {
-      return (field in data && data[field] is list) ? data[field] : [];
+      return data.get(field, []);
+    }
+
+    function isCallerBlocked() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             optBool(get(/databases/$(database)/documents/users/$(request.auth.uid)).data, 'blocked') == true;
     }
 
     function dailyLoginSpec(cycleDay) {
@@ -81,40 +114,63 @@ service cloud.firestore {
         'board_emerald': 450,
         'board_sunset_amber': 520,
         'board_crimson': 650,
+        'board_jade_dragon': 820,
         'board_ocean': 950,
         'board_arctic_frost': 1150,
+        'board_velvet_noir': 1250,
         'board_cyber_magenta': 1350,
         'board_cherry_blossom': 1550,
+        'board_cyber_circuit': 1650,
         'board_plasma_violet': 1750,
+        'board_sakura_gold': 2050,
         'board_royal_mahogany': 2200,
         'board_obsidian_marble': 2650,
         'board_galaxy_nebula': 2850,
         'board_midnight': 3100,
+        'board_celestial_gold': 3250,
         'dice_bamboo_carved': 420,
         'dice_teak_amber': 580,
         'dice_jade_carved': 640,
+        'dice_obsidian_flame': 720,
         'dice_ruby': 780,
         'dice_emerald': 980,
+        'dice_cyber_holo': 1080,
         'dice_rose': 1150,
         'dice_cyber_pink': 1350,
         'dice_amethyst': 1480,
+        'dice_pearl_gold': 1520,
         'dice_rosewood_gold': 1600,
         'dice_sapphire': 1850,
+        'dice_jade_imperial': 2050,
         'dice_neon': 2150,
         'dice_lava_ember': 2350,
         'dice_ebony_inlay': 2550,
+        'dice_starlight_prism': 2750,
         'dice_gold': 2900,
         'dice_dark': 3300,
         'token_chess_knight': 450,
+        'token_samurai_helm': 620,
         'token_royal_gem': 700,
         'token_golden_shield': 880,
         'token_star_emblem': 1050,
+        'token_dragon_orb': 1200,
         'token_chess_king': 1450,
         'token_emerald_orb': 1680,
+        'token_cyber_blade': 1750,
         'token_cyber_neon': 1950,
+        'token_celestial_trident': 2250,
         'token_royal_crown': 2500,
         'token_phoenix_crest': 2950,
-        'token_obsidian_gold': 3500
+        'token_astral_monarch': 3150,
+        'token_obsidian_gold': 3500,
+        'avatar_royal_dragon': 500,
+        'avatar_cyber_fox': 680,
+        'avatar_golden_pharaoh': 900,
+        'avatar_emerald_knight': 1150,
+        'avatar_galactic_wizard': 1450,
+        'avatar_phoenix_lord': 1800,
+        'avatar_diamond_sovereign': 2300,
+        'avatar_mythic_emperor': 2800
       };
     }
 
@@ -223,7 +279,7 @@ service cloud.firestore {
              data.displayName.size() <= 24 &&
              data.avatarId is int &&
              data.avatarId >= 0 &&
-             data.avatarId <= 11 &&
+             data.avatarId <= 19 &&
              data.trophies is int &&
              data.trophies >= 0 &&
              data.trophies <= 1000000 &&
@@ -247,6 +303,7 @@ service cloud.firestore {
              data.wins <= data.gamesPlayed &&
              data.bestStreak <= data.wins &&
              data.trophies <= data.gamesPlayed * 22 + data.wins * 55 + data.totalCaptures * 4 &&
+             (!('seasonKey' in data) || (data.seasonKey is string && (data.seasonKey == '' || isValidSeasonKey(data.seasonKey)))) &&
              data.createdAt is timestamp &&
              data.createdAt <= request.time &&
              data.updatedAt is timestamp &&
@@ -262,7 +319,7 @@ service cloud.firestore {
              data.displayName.size() <= 24 &&
              data.avatarId is int &&
              data.avatarId >= 0 &&
-             data.avatarId <= 11 &&
+             data.avatarId <= 19 &&
              data.coins is int &&
              data.coins >= 0 &&
              data.coins <= 10000000 &&
@@ -288,7 +345,7 @@ service cloud.firestore {
              data.equippedTokenStyle.size() >= 1 &&
              data.equippedTokenStyle.size() <= 48 &&
              (!('equippedBadgeId' in data) || (data.equippedBadgeId is string && data.equippedBadgeId.size() <= 48)) &&
-             (!('unlockedItems' in data) || (data.unlockedItems is list && data.unlockedItems.size() <= 64 && (data.unlockedItems.size() == 0 || data.unlockedItems[0] is string))) &&
+             (!('unlockedItems' in data) || (data.unlockedItems is list && data.unlockedItems.size() <= 128 && (data.unlockedItems.size() == 0 || data.unlockedItems[0] is string))) &&
              (!('unlockedBadges' in data) || (data.unlockedBadges is list && data.unlockedBadges.size() <= 32 && (data.unlockedBadges.size() == 0 || data.unlockedBadges[0] is string))) &&
              (!('dailyQuestStreak' in data) || (data.dailyQuestStreak is int && data.dailyQuestStreak >= 0 && data.dailyQuestStreak <= 10000)) &&
              (!('dailyLoginStreak' in data) || (data.dailyLoginStreak is int && data.dailyLoginStreak >= 0 && data.dailyLoginStreak <= 100000)) &&
@@ -297,16 +354,41 @@ service cloud.firestore {
              (!('powerUpShields' in data) || (data.powerUpShields is int && data.powerUpShields >= 0 && data.powerUpShields <= 10000)) &&
              (!('powerUpLuckySixes' in data) || (data.powerUpLuckySixes is int && data.powerUpLuckySixes >= 0 && data.powerUpLuckySixes <= 10000)) &&
              (!('lastLedgerTxId' in data) || (data.lastLedgerTxId is string && data.lastLedgerTxId.size() <= 128)) &&
+             (!('totalPlayTimeSeconds' in data) || (data.totalPlayTimeSeconds is int && data.totalPlayTimeSeconds >= 0 && data.totalPlayTimeSeconds <= 100000000)) &&
+             (!('sessionsPlayed' in data) || (data.sessionsPlayed is int && data.sessionsPlayed >= 0 && data.sessionsPlayed <= 1000000)) &&
+             (!('onlineNow' in data) || data.onlineNow is bool) &&
+             (!('lastActiveAt' in data) || (data.lastActiveAt is timestamp && data.lastActiveAt <= request.time)) &&
+             (!('seasonKey' in data) || (data.seasonKey is string && (data.seasonKey == '' || isValidSeasonKey(data.seasonKey)))) &&
+             (!('seasonCarryoverTrophies' in data) || (data.seasonCarryoverTrophies is int && data.seasonCarryoverTrophies >= 0 && data.seasonCarryoverTrophies <= 1500)) &&
+             (!('blocked' in data) || data.blocked is bool) &&
+             (!('blockedReason' in data) || (data.blockedReason is string && data.blockedReason.size() <= 160)) &&
+             (!('accountStatus' in data) || (data.accountStatus is string && data.accountStatus in ['active', 'deleted'])) &&
              (!('createdAt' in data) || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
              data.updatedAt is timestamp &&
              data.updatedAt <= request.time;
+    }
+
+    function paidAvatarItemForId(avatarId) {
+      return avatarId == 12 ? 'avatar_royal_dragon' : (
+             avatarId == 13 ? 'avatar_cyber_fox' : (
+             avatarId == 14 ? 'avatar_golden_pharaoh' : (
+             avatarId == 15 ? 'avatar_emerald_knight' : (
+             avatarId == 16 ? 'avatar_galactic_wizard' : (
+             avatarId == 17 ? 'avatar_phoenix_lord' : (
+             avatarId == 18 ? 'avatar_diamond_sovereign' : (
+             avatarId == 19 ? 'avatar_mythic_emperor' : '')))))));
     }
 
     function hasEquippedUnlocked(data) {
       let items = optList(data, 'unlockedItems');
       let badges = optList(data, 'unlockedBadges');
       let badgeId = optStr(data, 'equippedBadgeId');
-      return (data.equippedBoardTheme in starterBoardIds() || data.equippedBoardTheme in items) &&
+      let paidAvatarItem = paidAvatarItemForId(data.avatarId);
+      return data.avatarId is int &&
+             data.avatarId >= 0 &&
+             data.avatarId <= 19 &&
+             (data.avatarId <= 11 || (paidAvatarItem != '' && paidAvatarItem in items)) &&
+             (data.equippedBoardTheme in starterBoardIds() || data.equippedBoardTheme in items) &&
              (data.equippedDiceTheme in starterDiceIds() || data.equippedDiceTheme in items) &&
              (data.equippedTokenStyle in starterTokenIds() || data.equippedTokenStyle in items) &&
              (badgeId == '' || badgeId in badges);
@@ -741,6 +823,50 @@ service cloud.firestore {
              isRankRewardLedgerWithLb(beforeUser, data, get(/databases/$(database)/documents/leaderboard/$(userId)).data);
     }
 
+    function isSeasonBonusLedger(txId, data) {
+      return isValidSeasonKey(data.dayKey) &&
+             data.dayKey < utcSeasonKey(request.time) &&
+             txId == ('season_' + data.dayKey) &&
+             data.unlockedItem == '' &&
+             data.unlockedBadge == '' &&
+             data.roomId == '' &&
+             data.tourneyId == '' &&
+             data.questId.matches('^trophies_[0-9]{1,7}$') &&
+             data.proofRoomIds.size() == 0 &&
+             data.delta in [25, 60, 125, 250, 400, 650, 900, 1500];
+    }
+
+    function isAdRewardLedger(txId, data) {
+      let todayKey = utcDayKey(request.time);
+      let yesterdayKey = utcDayKey(request.time - duration.value(24, 'h'));
+      let tomorrowKey = utcDayKey(request.time + duration.value(24, 'h'));
+      let slotSuffix = data.questId == 'slot_1' ? '1' : (data.questId == 'slot_2' ? '2' : '3');
+      return isValidDayKey(data.dayKey) &&
+             data.dayKey in [yesterdayKey, todayKey, tomorrowKey] &&
+             data.questId in ['slot_1', 'slot_2', 'slot_3'] &&
+             txId == ('ad_' + data.dayKey + '_' + slotSuffix) &&
+             data.delta == 25 &&
+             data.unlockedItem == '' &&
+             data.unlockedBadge == '' &&
+             data.roomId == '' &&
+             data.tourneyId == '' &&
+             data.proofRoomIds.size() == 0;
+    }
+
+    function isAdminCoinGrantLedger(txId, data) {
+      return isAdmin() &&
+             txId.matches('^admin_[a-zA-Z0-9_\\-]{3,120}$') &&
+             data.delta != 0 &&
+             data.delta >= -100000 &&
+             data.delta <= 100000 &&
+             data.unlockedItem == '' &&
+             data.unlockedBadge == '' &&
+             data.roomId == '' &&
+             data.tourneyId == '' &&
+             data.dayKey == '' &&
+             data.proofRoomIds.size() == 0;
+    }
+
     function isValidCoinLedgerEntryWithUsers(userId, txId, data, beforeUser, afterUser) {
       return data.txId == txId &&
              data.userId == userId &&
@@ -770,16 +896,23 @@ service cloud.firestore {
              afterUser.lastLedgerTxId == txId &&
              afterUser.coins == data.balanceAfter &&
              (
-               (data.type == 'DAILY_LOGIN_REWARD' && isDailyLoginLedger(txId, beforeUser, afterUser, data)) ||
-               (data.type == 'SHOP_PURCHASE' && isShopPurchaseLedger(beforeUser, data)) ||
-               (data.type == 'RANDOM_MATCH_REWARD' && isRandomMatchLedger(userId, txId, data)) ||
-               (data.type == 'TOURNAMENT_ENTRY' && isTournamentEntryLedger(userId, txId, data)) ||
-               (data.type == 'TOURNAMENT_REFUND' && isTournamentRefundLedger(userId, txId, data)) ||
-               (data.type == 'TOURNAMENT_PAYOUT' && isTournamentPayoutLedger(userId, txId, data)) ||
-               (data.type == 'DAILY_MISSION_CLAIM' && isDailyMissionLedger(userId, txId, beforeUser, data)) ||
-               (data.type == 'DAILY_GRAND_CHEST' && isDailyGrandChestLedger(userId, txId, beforeUser, data)) ||
-               (data.type == 'ACHIEVEMENT_CLAIM' && isAchievementLedger(userId, txId, beforeUser, data)) ||
-               (data.type == 'RANK_REWARD_CLAIM' && isRankRewardLedger(userId, txId, beforeUser, data))
+               (data.type == 'ADMIN_COIN_GRANT' && isAdminCoinGrantLedger(txId, data)) ||
+               (
+                 optBool(beforeUser, 'blocked') == false && (
+                   (data.type == 'DAILY_LOGIN_REWARD' && isDailyLoginLedger(txId, beforeUser, afterUser, data)) ||
+                   (data.type == 'AD_REWARD_CLAIM' && isAdRewardLedger(txId, data)) ||
+                   (data.type == 'SHOP_PURCHASE' && isShopPurchaseLedger(beforeUser, data)) ||
+                   (data.type == 'RANDOM_MATCH_REWARD' && isRandomMatchLedger(userId, txId, data)) ||
+                   (data.type == 'TOURNAMENT_ENTRY' && isTournamentEntryLedger(userId, txId, data)) ||
+                   (data.type == 'TOURNAMENT_REFUND' && isTournamentRefundLedger(userId, txId, data)) ||
+                   (data.type == 'TOURNAMENT_PAYOUT' && isTournamentPayoutLedger(userId, txId, data)) ||
+                   (data.type == 'DAILY_MISSION_CLAIM' && isDailyMissionLedger(userId, txId, beforeUser, data)) ||
+                   (data.type == 'DAILY_GRAND_CHEST' && isDailyGrandChestLedger(userId, txId, beforeUser, data)) ||
+                   (data.type == 'ACHIEVEMENT_CLAIM' && isAchievementLedger(userId, txId, beforeUser, data)) ||
+                   (data.type == 'RANK_REWARD_CLAIM' && isRankRewardLedger(userId, txId, beforeUser, data)) ||
+                   (data.type == 'SEASON_BONUS' && isSeasonBonusLedger(txId, data))
+                 )
+               )
              );
     }
 
@@ -826,6 +959,7 @@ service cloud.firestore {
                    'coins',
                    'unlockedItems',
                    'unlockedBadges',
+                   'avatarId',
                    'equippedBoardTheme',
                    'equippedDiceTheme',
                    'equippedTokenStyle',
@@ -849,16 +983,75 @@ service cloud.firestore {
              );
     }
 
+    function isAdminCoinGrantUserUpdateWithLedger(userId, ledger) {
+      return ledger.userId == userId &&
+             ledger.type == 'ADMIN_COIN_GRANT' &&
+             ledger.balanceAfter == incoming().coins;
+    }
+
+    function isAdminCoinGrantUserUpdate(userId) {
+      let txId = optStr(incoming(), 'lastLedgerTxId');
+      return txId.size() >= 3 &&
+             txId != optStr(existing(), 'lastLedgerTxId') &&
+             existsAfter(/databases/$(database)/documents/users/$(userId)/coin_ledger/$(txId)) &&
+             isAdminCoinGrantUserUpdateWithLedger(
+               userId,
+               getAfter(/databases/$(database)/documents/users/$(userId)/coin_ledger/$(txId)).data
+             );
+    }
+
+    function isOwnerAccountErasureUpdate() {
+      return optStr(incoming(), 'accountStatus') == 'deleted' &&
+             incoming().displayName == 'Deleted Player' &&
+             incoming().avatarId == 0 &&
+             incoming().coins == 0 &&
+             optBool(incoming(), 'onlineNow') == false &&
+             incoming().gamesPlayed == 0 &&
+             incoming().gamesWon == 0 &&
+             incoming().totalCaptures == 0 &&
+             incoming().totalSixes == 0 &&
+             optInt(incoming(), 'totalPlayTimeSeconds') == 0 &&
+             optInt(incoming(), 'sessionsPlayed') == 0 &&
+             incoming().equippedBoardTheme == 'board_classic' &&
+             incoming().equippedDiceTheme == 'dice_ivory' &&
+             incoming().equippedTokenStyle == 'token_classic' &&
+             optStr(incoming(), 'equippedBadgeId') == '' &&
+             optList(incoming(), 'unlockedItems').size() == 0 &&
+             optList(incoming(), 'unlockedBadges').size() == 0 &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'accountStatus',
+               'displayName',
+               'avatarId',
+               'coins',
+               'onlineNow',
+               'gamesPlayed',
+               'gamesWon',
+               'totalCaptures',
+               'totalSixes',
+               'totalPlayTimeSeconds',
+               'sessionsPlayed',
+               'equippedBoardTheme',
+               'equippedDiceTheme',
+               'equippedTokenStyle',
+               'equippedBadgeId',
+               'unlockedItems',
+               'unlockedBadges',
+               'updatedAt'
+             ]);
+    }
+
     match /users/{userId} {
       // Newly registered users can check, create, and read their own profile.
-      // Delete is permanently forbidden to prevent reset-farming starter coins.
-      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
-      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      // Verified admin can read and moderate player profiles.
+      // Hard delete is permanently forbidden to prevent reset-farming starter coins (Play Store deletion uses erasure update).
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
+                       incoming().avatarId <= 11 &&
                        incoming().coins == 250 &&
                        incoming().unlockedItems.size() == 0 &&
                        incoming().unlockedBadges.size() == 0 &&
@@ -869,6 +1062,9 @@ service cloud.firestore {
                        incoming().equippedDiceTheme in starterDiceIds() &&
                        incoming().equippedTokenStyle in starterTokenIds() &&
                        incoming().equippedBadgeId == '' &&
+                       optBool(incoming(), 'blocked') == false &&
+                       optStr(incoming(), 'blockedReason') == '' &&
+                       optStr(incoming(), 'accountStatus') in ['', 'active'] &&
                        incoming().keys().hasAll([
                          'userId',
                          'displayName',
@@ -910,57 +1106,117 @@ service cloud.firestore {
                          'dailyLoginStreak',
                          'lastLoginRewardDayKey',
                          'lastLedgerTxId',
+                         'totalPlayTimeSeconds',
+                         'sessionsPlayed',
+                         'onlineNow',
+                         'lastActiveAt',
+                         'seasonKey',
+                         'seasonCarryoverTrophies',
+                         'blocked',
+                         'blockedReason',
+                         'accountStatus',
                          'createdAt',
                          'updatedAt'
                        ]) &&
                        isValidUserProfile(incoming());
 
+      // Owner Update 1: Non-economy profile, stats, playtime, presence, season, and equip updates
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
+                       optStr(incoming(), 'lastLedgerTxId') == optStr(existing(), 'lastLedgerTxId') &&
+                       optStr(incoming(), 'accountStatus') != 'deleted' &&
                        incoming().userId == existing().userId &&
                        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+                       optBool(incoming(), 'blocked') == optBool(existing(), 'blocked') &&
+                       optStr(incoming(), 'blockedReason') == optStr(existing(), 'blockedReason') &&
+                       incoming().coins == existing().coins &&
+                       optList(incoming(), 'unlockedItems') == optList(existing(), 'unlockedItems') &&
+                       optList(incoming(), 'unlockedBadges') == optList(existing(), 'unlockedBadges') &&
+                       optInt(incoming(), 'dailyLoginStreak') == optInt(existing(), 'dailyLoginStreak') &&
+                       optStr(incoming(), 'lastLoginRewardDayKey') == optStr(existing(), 'lastLoginRewardDayKey') &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName',
+                         'avatarId',
+                         'gamesPlayed',
+                         'gamesWon',
+                         'totalCaptures',
+                         'totalSixes',
+                         'equippedBoardTheme',
+                         'equippedDiceTheme',
+                         'equippedTokenStyle',
+                         'equippedBadgeId',
+                         'dailyQuestStreak',
+                         'totalPlayTimeSeconds',
+                         'sessionsPlayed',
+                         'onlineNow',
+                         'lastActiveAt',
+                         'seasonKey',
+                         'seasonCarryoverTrophies',
+                         'accountStatus',
+                         'updatedAt'
+                       ]) &&
                        isValidUserProfile(incoming()) &&
-                       hasEquippedUnlocked(incoming()) && (
-                         (
-                           optStr(incoming(), 'lastLedgerTxId') == optStr(existing(), 'lastLedgerTxId') &&
-                           // Branch 1: Non-economy profile, stats, and equip updates (cannot alter coins, unlocks, login streak, or ledger pointer)
-                           incoming().coins == existing().coins &&
-                           optList(incoming(), 'unlockedItems') == optList(existing(), 'unlockedItems') &&
-                           optList(incoming(), 'unlockedBadges') == optList(existing(), 'unlockedBadges') &&
-                           optInt(incoming(), 'dailyLoginStreak') == optInt(existing(), 'dailyLoginStreak') &&
-                           optStr(incoming(), 'lastLoginRewardDayKey') == optStr(existing(), 'lastLoginRewardDayKey') &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'displayName',
-                             'avatarId',
-                             'gamesPlayed',
-                             'gamesWon',
-                             'totalCaptures',
-                             'totalSixes',
-                             'equippedBoardTheme',
-                             'equippedDiceTheme',
-                             'equippedTokenStyle',
-                             'equippedBadgeId',
-                             'dailyQuestStreak',
-                             'updatedAt'
-                           ])
-                         ) || (
-                           optStr(incoming(), 'lastLedgerTxId') != optStr(existing(), 'lastLedgerTxId') &&
-                           // Branch 2: Atomic ledger-verified economy update
-                           isAtomicUserEconomyUpdate(userId)
-                         )
-                       );
+                       hasEquippedUnlocked(incoming());
+
+      // Owner Update 2: Atomic ledger-verified economy update
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       !optBool(existing(), 'blocked') &&
+                       optStr(incoming(), 'lastLedgerTxId') != optStr(existing(), 'lastLedgerTxId') &&
+                       incoming().userId == existing().userId &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().coins is int &&
+                       incoming().coins >= 0 &&
+                       incoming().coins <= 10000000 &&
+                       hasEquippedUnlocked(incoming()) &&
+                       isAtomicUserEconomyUpdate(userId);
+
+      // Owner Update 3: Google Play Store owner data erasure
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       optStr(incoming(), 'accountStatus') == 'deleted' &&
+                       incoming().userId == existing().userId &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       optBool(incoming(), 'blocked') == optBool(existing(), 'blocked') &&
+                       optStr(incoming(), 'blockedReason') == optStr(existing(), 'blockedReason') &&
+                       isOwnerAccountErasureUpdate();
+
+      // Admin Update A: Block / Unblock player
+      allow update: if isAdmin() &&
+                       isValidId(userId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['blocked', 'blockedReason', 'updatedAt']) &&
+                       incoming().blocked is bool &&
+                       incoming().blockedReason is string &&
+                       incoming().blockedReason.size() <= 160 &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time;
+
+      // Admin Update B: Atomic ADMIN_COIN_GRANT coin adjustment
+      allow update: if isAdmin() &&
+                       isValidId(userId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'lastLedgerTxId', 'updatedAt']) &&
+                       incoming().coins is int &&
+                       incoming().coins >= 0 &&
+                       incoming().coins <= 10000000 &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isAdminCoinGrantUserUpdate(userId);
 
       allow delete: if false;
 
       match /coin_ledger/{txId} {
-        allow get: if isSignedIn() && isValidId(userId) && isValidId(txId) && request.auth.uid == userId;
-        allow list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId && resource.data.userId == request.auth.uid;
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(txId) && (request.auth.uid == userId || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (isAdmin() || resource.data.userId == request.auth.uid);
 
         allow create: if isSignedIn() &&
                          isValidId(userId) &&
                          isValidId(txId) &&
-                         request.auth.uid == userId &&
+                         (request.auth.uid == userId || (isAdmin() && incoming().type == 'ADMIN_COIN_GRANT')) &&
                          incoming().size() == 14 &&
                          incoming().keys().hasAll([
                            'txId',
@@ -988,10 +1244,11 @@ service cloud.firestore {
       // Signed-in players can read ranked entries (and own missing doc check on sign-up).
       allow get: if isSignedIn() &&
                     isValidId(userId) &&
-                    (request.auth.uid == userId || (resource != null && existing().trophies >= 0));
-      allow list: if isSignedIn() && resource.data.trophies >= 0;
+                    (isAdmin() || request.auth.uid == userId || (resource != null && existing().trophies >= 0));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.trophies >= 0);
 
       allow create: if isSignedIn() &&
+                       !isCallerBlocked() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
@@ -1020,12 +1277,14 @@ service cloud.firestore {
                          'gamesPlayed',
                          'totalCaptures',
                          'bestStreak',
+                         'seasonKey',
                          'createdAt',
                          'updatedAt'
                        ]) &&
                        isValidLeaderboardEntry(incoming());
 
       allow update: if isSignedIn() &&
+                       !isCallerBlocked() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        isValidLeaderboardEntry(incoming()) &&
@@ -1041,6 +1300,7 @@ service cloud.firestore {
                          'gamesPlayed',
                          'totalCaptures',
                          'bestStreak',
+                         'seasonKey',
                          'updatedAt'
                        ]);
 
@@ -1084,12 +1344,13 @@ service cloud.firestore {
     match /online_rooms/{roomId} {
       allow get: if isSignedIn() &&
                     isValidRoomCode(roomId) &&
-                    (resource == null || existing().status == 'waiting' || request.auth.uid in existing().memberUids);
+                    (isAdmin() || resource == null || existing().status == 'waiting' || request.auth.uid in existing().memberUids);
 
       allow list: if isSignedIn() &&
-                     (resource.data.publicListing == true || request.auth.uid in resource.data.memberUids);
+                     (isAdmin() || resource.data.publicListing == true || request.auth.uid in resource.data.memberUids);
 
       allow create: if isSignedIn() &&
+                       !isCallerBlocked() &&
                        isValidRoomCode(roomId) &&
                        incoming().roomCode == roomId &&
                        incoming().hostUid == request.auth.uid &&
@@ -1175,6 +1436,7 @@ service cloud.firestore {
                            existing().status == 'waiting' && (
                              // Action 1: Join a waiting room
                              (
+                               !isCallerBlocked() &&
                                incoming().status == 'waiting' &&
                                !(request.auth.uid in existing().memberUids) &&
                                request.auth.uid in incoming().memberUids &&
@@ -1333,9 +1595,10 @@ service cloud.firestore {
     match /online_tournaments/{tourneyId} {
       allow get: if isSignedIn() && isValidTourneyCode(tourneyId);
       allow list: if isSignedIn() &&
-                     (resource.data.publicListing == true || request.auth.uid in resource.data.participantUids);
+                     (isAdmin() || resource.data.publicListing == true || request.auth.uid in resource.data.participantUids);
 
       allow create: if isSignedIn() &&
+                       !isCallerBlocked() &&
                        isValidTourneyCode(tourneyId) &&
                        incoming().tourneyId == tourneyId &&
                        incoming().hostUid == request.auth.uid &&
@@ -1421,6 +1684,7 @@ service cloud.firestore {
                            existing().status == 'waiting' && (
                              // Action A: Join waiting tournament (atomic entry fee debit required)
                              (
+                               !isCallerBlocked() &&
                                incoming().status == 'waiting' &&
                                !(request.auth.uid in existing().participantUids) &&
                                !(request.auth.uid in existing().refundedUids) &&
@@ -1498,6 +1762,154 @@ service cloud.firestore {
                          )
                        );
 
+      allow delete: if false;
+    }
+
+    function isValidPlayerReport(data) {
+      return isValidId(data.reportId) &&
+             data.reporterUid is string &&
+             data.reporterUid.size() >= 1 &&
+             data.reporterUid.size() <= 128 &&
+             data.reporterName is string &&
+             data.reporterName.size() >= 1 &&
+             data.reporterName.size() <= 24 &&
+             data.reportedUid is string &&
+             data.reportedUid.size() >= 1 &&
+             data.reportedUid.size() <= 128 &&
+             data.reportedName is string &&
+             data.reportedName.size() >= 1 &&
+             data.reportedName.size() <= 24 &&
+             data.reason in ['cheating', 'abusive_name', 'harassment', 'match_throwing', 'other'] &&
+             data.details is string &&
+             data.details.size() <= 240 &&
+             data.sourceContext is string &&
+             data.sourceContext.size() >= 1 &&
+             data.sourceContext.size() <= 32 &&
+             data.status in ['open', 'reviewed', 'action_taken', 'dismissed'] &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /player_reports/{reportId} {
+      allow get: if isSignedIn() &&
+                    isValidId(reportId) &&
+                    (isAdmin() || (resource != null && resource.data.reporterUid == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.reporterUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       !isCallerBlocked() &&
+                       isValidId(reportId) &&
+                       incoming().reportId == reportId &&
+                       incoming().reporterUid == request.auth.uid &&
+                       incoming().reportedUid != request.auth.uid &&
+                       incoming().status == 'open' &&
+                       incoming().keys().hasAll([
+                         'reportId',
+                         'reporterUid',
+                         'reporterName',
+                         'reportedUid',
+                         'reportedName',
+                         'reason',
+                         'details',
+                         'sourceContext',
+                         'status',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'reportId',
+                         'reporterUid',
+                         'reporterName',
+                         'reportedUid',
+                         'reportedName',
+                         'reason',
+                         'details',
+                         'sourceContext',
+                         'status',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       isValidPlayerReport(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(reportId) &&
+                       incoming().reportId == existing().reportId &&
+                       incoming().reporterUid == existing().reporterUid &&
+                       incoming().reportedUid == existing().reportedUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidPlayerReport(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    function isValidAdUnitId(id) {
+      return id is string && id.size() >= 6 && id.size() <= 80;
+    }
+
+    function isValidAdPlacementConfig(data) {
+      return data.keys().hasAll([
+               'adsEnabled',
+               'hubBannerEnabled',
+               'offlineBannerEnabled',
+               'shopBannerEnabled',
+               'rewardedCoinsEnabled',
+               'postMatchInterstitialEnabled',
+               'bannerAdUnitId',
+               'rewardedAdUnitId',
+               'interstitialAdUnitId',
+               'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'adsEnabled',
+               'hubBannerEnabled',
+               'offlineBannerEnabled',
+               'shopBannerEnabled',
+               'rewardedCoinsEnabled',
+               'postMatchInterstitialEnabled',
+               'bannerAdUnitId',
+               'rewardedAdUnitId',
+               'interstitialAdUnitId',
+               'updatedAt'
+             ]) &&
+             data.adsEnabled is bool &&
+             data.hubBannerEnabled is bool &&
+             data.offlineBannerEnabled is bool &&
+             data.shopBannerEnabled is bool &&
+             data.rewardedCoinsEnabled is bool &&
+             data.postMatchInterstitialEnabled is bool &&
+             isValidAdUnitId(data.bannerAdUnitId) &&
+             isValidAdUnitId(data.rewardedAdUnitId) &&
+             isValidAdUnitId(data.interstitialAdUnitId) &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /admin_operators/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
+    match /admin_meta/{docId} {
+      allow get: if isAdmin() && isValidId(docId);
+      allow list: if false;
+      allow create, update: if isAdmin() &&
+                               docId == 'operator_access' &&
+                               incoming().keys().hasOnly(['enabled', 'updatedAt']) &&
+                               (!('enabled' in incoming()) || incoming().enabled is bool) &&
+                               incoming().updatedAt is timestamp &&
+                               incoming().updatedAt <= request.time;
+      allow delete: if false;
+    }
+
+    match /app_config/{docId} {
+      allow get: if docId == 'ad_placements';
+      allow list: if false;
+      allow create, update: if isAdmin() &&
+                               docId == 'ad_placements' &&
+                               isValidAdPlacementConfig(incoming());
       allow delete: if false;
     }
   }

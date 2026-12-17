@@ -6,12 +6,20 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Flare
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.MilitaryTech
+import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Stars
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -23,6 +31,9 @@ internal data class AvatarOption(
   val title: String,
   val icon: ImageVector,
   val color: PlayerColor,
+  val cost: Int = 0,
+  val shopId: String? = null,
+  val subtitle: String = "Starter Emblem",
 )
 
 internal val AVATAR_OPTIONS: List<AvatarOption> = listOf(
@@ -38,6 +49,78 @@ internal val AVATAR_OPTIONS: List<AvatarOption> = listOf(
   AvatarOption(9, "Lion", Icons.Rounded.Pets, PlayerColor.YELLOW),
   AvatarOption(10, "Crown", Icons.Rounded.WorkspacePremium, PlayerColor.PURPLE),
   AvatarOption(11, "Arcade", Icons.Rounded.SportsEsports, PlayerColor.GREEN),
+  AvatarOption(
+    id = 12,
+    title = "Royal Dragon",
+    icon = Icons.Rounded.Whatshot,
+    color = PlayerColor.RED,
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("avatar_royal_dragon"),
+    shopId = "avatar_royal_dragon",
+    subtitle = "Crimson drake flame crest",
+  ),
+  AvatarOption(
+    id = 13,
+    title = "Cyber Fox",
+    icon = Icons.Rounded.Memory,
+    color = PlayerColor.CYAN,
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("avatar_cyber_fox"),
+    shopId = "avatar_cyber_fox",
+    subtitle = "Neon circuit fox insignia",
+  ),
+  AvatarOption(
+    id = 14,
+    title = "Golden Pharaoh",
+    icon = Icons.Rounded.Stars,
+    color = PlayerColor.YELLOW,
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("avatar_golden_pharaoh"),
+    shopId = "avatar_golden_pharaoh",
+    subtitle = "Sun-forged royal sarcophagus crest",
+  ),
+  AvatarOption(
+    id = 15,
+    title = "Emerald Knight",
+    icon = Icons.Rounded.Security,
+    color = PlayerColor.GREEN,
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("avatar_emerald_knight"),
+    shopId = "avatar_emerald_knight",
+    subtitle = "Jade vanguard battle shield",
+  ),
+  AvatarOption(
+    id = 16,
+    title = "Galactic Wizard",
+    icon = Icons.Rounded.NightsStay,
+    color = PlayerColor.PURPLE,
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("avatar_galactic_wizard"),
+    shopId = "avatar_galactic_wizard",
+    subtitle = "Astral crescent nebula sigil",
+  ),
+  AvatarOption(
+    id = 17,
+    title = "Phoenix Lord",
+    icon = Icons.Rounded.Verified,
+    color = PlayerColor.ORANGE,
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("avatar_phoenix_lord"),
+    shopId = "avatar_phoenix_lord",
+    subtitle = "Solar flare reborn crest",
+  ),
+  AvatarOption(
+    id = 18,
+    title = "Diamond Sovereign",
+    icon = Icons.Rounded.MilitaryTech,
+    color = PlayerColor.BLUE,
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("avatar_diamond_sovereign"),
+    shopId = "avatar_diamond_sovereign",
+    subtitle = "High-rank sapphire laurel emblem",
+  ),
+  AvatarOption(
+    id = 19,
+    title = "Mythic Emperor",
+    icon = Icons.Rounded.Flare,
+    color = PlayerColor.PINK,
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("avatar_mythic_emperor"),
+    shopId = "avatar_mythic_emperor",
+    subtitle = "Flagship radiant emperor crown",
+  ),
 )
 
 internal val AVATAR_ICONS: List<Pair<ImageVector, PlayerColor>> =
@@ -217,6 +300,51 @@ internal val DICE_SKIN_OPTIONS: List<DiceSkinOption> = listOf(
     badgeLabel = "Mythic",
     swatchColor = Color(0xFF1E2448),
     accentColor = Color(0xFFFFCA28),
+  ),
+  DiceSkinOption(
+    id = "dice_obsidian_flame",
+    title = "Obsidian Flame",
+    subtitle = "Charred onyx core with blazing crimson pips",
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("dice_obsidian_flame"),
+    badgeLabel = "Forge",
+    swatchColor = Color(0xFF1C1014),
+    accentColor = Color(0xFFFF5252),
+  ),
+  DiceSkinOption(
+    id = "dice_cyber_holo",
+    title = "Cyber Holo Matrix",
+    subtitle = "Electric azure holo cube with prism pips",
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("dice_cyber_holo"),
+    badgeLabel = "Neon",
+    swatchColor = Color(0xFF0A1D38),
+    accentColor = Color(0xFF38BDF8),
+  ),
+  DiceSkinOption(
+    id = "dice_pearl_gold",
+    title = "Mother of Pearl Gold",
+    subtitle = "Lustrous champagne pearl with 24k pips",
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("dice_pearl_gold"),
+    badgeLabel = "Luxury",
+    swatchColor = Color(0xFFF6EFE0),
+    accentColor = Color(0xFFD4A338),
+  ),
+  DiceSkinOption(
+    id = "dice_jade_imperial",
+    title = "Imperial Jade Stone",
+    subtitle = "Carved emerald jade with gilded lotus pips",
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("dice_jade_imperial"),
+    badgeLabel = "Jade",
+    swatchColor = Color(0xFF0E4A39),
+    accentColor = Color(0xFF5EEAD4),
+  ),
+  DiceSkinOption(
+    id = "dice_starlight_prism",
+    title = "Starlight Prism",
+    subtitle = "25-Win Masterwork • Iridescent nebula alloy & star pips",
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("dice_starlight_prism"),
+    badgeLabel = "Mythic",
+    swatchColor = Color(0xFF20134D),
+    accentColor = Color(0xFFE879F9),
   ),
   DiceSkinOption(
     id = "dice_plasma_volt",
@@ -409,6 +537,51 @@ internal val BOARD_SKIN_OPTIONS: List<BoardSkinOption> = listOf(
     accentColor = Color(0xFFFFCA28),
   ),
   BoardSkinOption(
+    id = "board_jade_dragon",
+    title = "Jade Dragon Court",
+    subtitle = "Lacquered emerald bamboo & dragon-gold inlay",
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("board_jade_dragon"),
+    badgeLabel = "Jade",
+    swatchColor = Color(0xFF0E4735),
+    accentColor = Color(0xFF5EEAD4),
+  ),
+  BoardSkinOption(
+    id = "board_velvet_noir",
+    title = "Velvet Noir Club",
+    subtitle = "Tailored charcoal velvet with rose-gold trim",
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("board_velvet_noir"),
+    badgeLabel = "Velvet",
+    swatchColor = Color(0xFF1C1922),
+    accentColor = Color(0xFFF4A29E),
+  ),
+  BoardSkinOption(
+    id = "board_cyber_circuit",
+    title = "Cyber Circuit Grid",
+    subtitle = "Precision sapphire silicon tracks & neon rails",
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("board_cyber_circuit"),
+    badgeLabel = "Neon",
+    swatchColor = Color(0xFF091B3A),
+    accentColor = Color(0xFF38BDF8),
+  ),
+  BoardSkinOption(
+    id = "board_sakura_gold",
+    title = "Sakura & Kintsugi",
+    subtitle = "Ivory blossom porcelain mended with 24k gold seams",
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("board_sakura_gold"),
+    badgeLabel = "Kintsugi",
+    swatchColor = Color(0xFF581D38),
+    accentColor = Color(0xFFFFD54F),
+  ),
+  BoardSkinOption(
+    id = "board_celestial_gold",
+    title = "Celestial Astral Palace",
+    subtitle = "30-Win Legend • Starlit sapphire vault & solar filigree",
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("board_celestial_gold"),
+    badgeLabel = "Mythic",
+    swatchColor = Color(0xFF161342),
+    accentColor = Color(0xFFFFE066),
+  ),
+  BoardSkinOption(
     id = "board_imperial_jade",
     title = "Imperial Jade",
     subtitle = "Rank Exclusive • Reach Gold I (650 Trophies)",
@@ -562,6 +735,46 @@ internal val TOKEN_SKIN_OPTIONS: List<TokenSkinOption> = listOf(
     cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("token_obsidian_gold"),
     swatchColor = Color(0xFF121526),
     accentColor = Color(0xFFFFD54F),
+  ),
+  TokenSkinOption(
+    id = "token_samurai_helm",
+    title = "Samurai Kabuto",
+    subtitle = "Plumed crimson & gold warrior crest",
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("token_samurai_helm"),
+    swatchColor = Color(0xFF2D1216),
+    accentColor = Color(0xFFFFB74D),
+  ),
+  TokenSkinOption(
+    id = "token_dragon_orb",
+    title = "Dragon Spirit Orb",
+    subtitle = "Scaled jade sphere pulsing with ember core",
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("token_dragon_orb"),
+    swatchColor = Color(0xFF0D3D30),
+    accentColor = Color(0xFF5EEAD4),
+  ),
+  TokenSkinOption(
+    id = "token_cyber_blade",
+    title = "Cyber Pulse Blade",
+    subtitle = "Sharp hex reactor core with neon vectors",
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("token_cyber_blade"),
+    swatchColor = Color(0xFF0B1C3C),
+    accentColor = Color(0xFF38BDF8),
+  ),
+  TokenSkinOption(
+    id = "token_celestial_trident",
+    title = "Celestial Trident",
+    subtitle = "25-Win Masterwork • Golden three-pronged sea relic",
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("token_celestial_trident"),
+    swatchColor = Color(0xFF122C52),
+    accentColor = Color(0xFFFFD54F),
+  ),
+  TokenSkinOption(
+    id = "token_astral_monarch",
+    title = "Astral Monarch",
+    subtitle = "30-Win Legend • Starlight halo sovereign seal",
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("token_astral_monarch"),
+    swatchColor = Color(0xFF21114D),
+    accentColor = Color(0xFFE879F9),
   ),
   TokenSkinOption(
     id = "token_platinum_crest",

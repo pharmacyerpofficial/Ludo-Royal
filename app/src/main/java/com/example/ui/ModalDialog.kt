@@ -55,7 +55,7 @@ class ModalDismissGuard {
     lastDismissedAtMs = SystemClock.uptimeMillis()
   }
 
-  fun canOpen(cooldownMs: Long = 280L): Boolean {
+  fun canOpen(cooldownMs: Long = 25L): Boolean {
     if (lastDismissedAtMs < 0L) return true
     return (SystemClock.uptimeMillis() - lastDismissedAtMs) >= cooldownMs
   }
@@ -67,8 +67,7 @@ fun rememberModalDismissGuard(): ModalDismissGuard {
 }
 
 /**
- * In-window Material 3 modal dialog overlay that avoids separate OS Dialog window teardown
- * and absorbs trailing pointer events during dismissal so underlying buttons cannot be re-clicked.
+ * In-window Material 3 modal dialog overlay that avoids separate OS Dialog window teardown.
  */
 @Composable
 fun LudoModalDialog(
@@ -85,23 +84,13 @@ fun LudoModalDialog(
 
   AnimatedVisibility(
     visible = visible,
-    enter = fadeIn(tween(durationMillis = 140)),
-    exit = fadeOut(tween(durationMillis = 180)),
+    enter = fadeIn(tween(durationMillis = 70)),
+    exit = fadeOut(tween(durationMillis = 45)),
   ) {
     Box(
       modifier = Modifier
         .fillMaxSize()
         .background(ArenaBackgroundDeep.copy(alpha = 0.78f))
-        .pointerInput(visible) {
-          if (!visible) {
-            awaitPointerEventScope {
-              while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                event.changes.forEach { it.consume() }
-              }
-            }
-          }
-        }
         .clickable(
           enabled = visible,
           interactionSource = remember { MutableInteractionSource() },
@@ -117,8 +106,8 @@ fun LudoModalDialog(
           .fillMaxWidth()
           .widthIn(max = 420.dp)
           .animateEnterExit(
-            enter = scaleIn(initialScale = 0.94f, animationSpec = tween(140)),
-            exit = scaleOut(targetScale = 0.94f, animationSpec = tween(160)),
+            enter = scaleIn(initialScale = 0.96f, animationSpec = tween(75)),
+            exit = scaleOut(targetScale = 0.96f, animationSpec = tween(45)),
           )
           .clickable(
             interactionSource = remember { MutableInteractionSource() },

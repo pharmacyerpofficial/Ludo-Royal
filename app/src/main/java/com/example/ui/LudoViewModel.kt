@@ -1,9 +1,13 @@
 package com.example.ui
 
+import android.app.Activity
 import android.app.Application
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.credentials.CredentialManager
+import com.example.ads.AdMobManager
+import com.example.auth.deleteFirebaseAuthAccountAndClearCredentials
 import com.example.audio.SoundEngine
 import com.example.bluetooth.BluetoothLudoManager
 import com.example.bluetooth.BluetoothMessage
@@ -12,6 +16,8 @@ import com.example.bluetooth.BluetoothUiState
 import com.example.bluetooth.DiscoveredBluetoothDevice
 import com.example.data.AchievementMetric
 import com.example.data.AchievementSpec
+import com.example.data.AdPlacementConfig
+import com.example.data.AdPlacementRepository
 import com.example.data.CoinEconomyCatalog
 import com.example.data.CoinEconomyRepository
 import com.example.data.DailyLoginCatalog
@@ -20,11 +26,11 @@ import com.example.data.LeaderboardEntry
 import com.example.data.LeaderboardRepository
 import com.example.data.LudoStats
 import com.example.data.LudoStatsRepository
-import com.example.data.RankRewardSpec
 import com.example.data.MatchReplay
 import com.example.data.MatchReplayCodec
 import com.example.data.MatchReplayRepository
 import com.example.data.MatchRewardCalculator
+import com.example.data.ModerationAndAdminRepository
 import com.example.data.OnlineActionSummary
 import com.example.data.OnlineDailyQuestSnapshot
 import com.example.data.OnlineEvent
@@ -32,8 +38,11 @@ import com.example.data.OnlineMatchRepository
 import com.example.data.OnlineRoom
 import com.example.data.OnlineTournament
 import com.example.data.OnlineTournamentRepository
+import com.example.data.RankRewardSpec
 import com.example.data.ReplayEventType
 import com.example.data.ReplayFrame
+import com.example.data.ReportReason
+import com.example.data.SeasonSystem
 import com.example.data.ShopCategory
 import com.example.data.UserProfile
 import com.example.data.UserProfileRepository
@@ -85,6 +94,7 @@ enum class AppScreen {
   ONLINE_LOBBY,
   CUSTOM_RULES,
   GAME,
+  ADMIN_CONSOLE,
 }
 
 enum class HubTab {
@@ -208,6 +218,8 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
   private val onlineRepository = OnlineMatchRepository(application.applicationContext)
   private val onlineTournamentRepository = OnlineTournamentRepository(application.applicationContext)
   private val replayRepository = MatchReplayRepository(application.applicationContext)
+  private val moderationRepository = ModerationAndAdminRepository(application.applicationContext)
+  private val adPlacementRepository = AdPlacementRepository(application.applicationContext)
   val soundEngine = SoundEngine(application.applicationContext)
   val bluetoothManager = BluetoothLudoManager(application.applicationContext)
   private val cloudHydratedUids = mutableSetOf<String>()
@@ -216,6 +228,17 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
   private val _onlineDailyQuests = MutableStateFlow<OnlineDailyQuestSnapshot?>(null)
   private val _economyMessage = MutableStateFlow<String?>(null)
   val economyMessage: StateFlow<String?> = _economyMessage.asStateFlow()
+
+  val adConfig: StateFlow<AdPlacementConfig> = adPlacementRepository.observeAdPlacementConfig()
+    .catch { emit(AdPlacementConfig()) }
+    .stateIn(viewModelScope, SharingStarted.Eagerly, AdPlacementConfig())
+
+  private val _isWatchingRewardedAd = MutableStateFlow(false)
+  val isWatchingRewardedAd: StateFlow<Boolean> = _isWatchingRewardedAd.asStateFlow()
+
+  private val _isBackendAdminVerified = MutableStateFlow(false)
+  val isBackendAdminVerified: StateFlow<Boolean> = _isBackendAdminVerified.asStateFlow()
+  private var adminVerificationJob: Job? = null
 
   private val _onlineTournamentState = MutableStateFlow(OnlineTournamentUiState())
   val onlineTournamentState: StateFlow<OnlineTournamentUiState> = _onlineTournamentState.asStateFlow()
@@ -267,6 +290,8 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         lastLoginRewardDayKey = "",
         claimedAchievementIds = emptySet(),
         claimedRankRewardIds = emptySet(),
+        isAccountBlocked = false,
+        blockedReason = "",
       )
     } else {
       val unlockedItems = LudoStats.DEFAULT_UNLOCKED_ITEMS + cloud.unlockedItems
@@ -307,6 +332,11 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         lastLoginRewardDayKey = cloud.lastLoginRewardDayKey,
         claimedAchievementIds = quests?.claimedAchievementIds ?: emptySet(),
         claimedRankRewardIds = quests?.claimedRankRewardIds ?: emptySet(),
+        rewardedAdsClaimedToday = quests?.takeIf { it.dayKey == todayKey }?.rewardedAdsClaimedToday ?: 0,
+        totalPlayTimeSeconds = maxOf(local.totalPlayTimeSeconds, cloud.totalPlayTimeSeconds),
+        sessionsPlayed = maxOf(local.sessionsPlayed, cloud.sessionsPlayed),
+        isAccountBlocked = cloud.blocked,
+        blockedReason = cloud.blockedReason,
       )
     }
   }.stateIn(viewModelScope, SharingStarted.Eagerly, LudoStats())
@@ -447,24 +477,131 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         }
       }
     }
+    AdMobManager.initialize(application.applicationContext)
+    viewModelScope.launch {
+      adConfig.collect { cfg ->
+        if (cfg.adsEnabled && cfg.postMatchInterstitialEnabled) {
+          AdMobManager.preloadInterstitial(application.applicationContext, cfg.interstitialAdUnitId)
+        }
+      }
+    }
+  }
+
+  private var playtimeHeartbeatJob: Job? = null
+  private var foregroundSessionStartedAtMs: Long = SystemClock.elapsedRealtime()
+  private var isErasingAccount = false
+
+  private fun startPlaytimeTracking(incrementSession: Boolean) {
+    playtimeHeartbeatJob?.cancel()
+    foregroundSessionStartedAtMs = SystemClock.elapsedRealtime()
+    if (incrementSession) {
+      viewModelScope.launch {
+        flushElapsedPlaytime(markOnline = true, incrementSession = true)
+      }
+    }
+    playtimeHeartbeatJob = viewModelScope.launch {
+      while (true) {
+        delay(90_000L)
+        if (appInForeground && !isErasingAccount) {
+          flushElapsedPlaytime(markOnline = true, incrementSession = false)
+        }
+      }
+    }
+  }
+
+  private suspend fun flushElapsedPlaytime(
+    markOnline: Boolean,
+    incrementSession: Boolean,
+  ) {
+    if (isErasingAccount) return
+    val nowMs = SystemClock.elapsedRealtime()
+    val deltaSec = ((nowMs - foregroundSessionStartedAtMs) / 1000L).coerceIn(0L, 3600L)
+    foregroundSessionStartedAtMs = nowMs
+    statsRepository.addPlayTimeAndSession(deltaSeconds = deltaSec, incrementSession = incrementSession)
+    val uid = onlineLocalUid
+    if (uid != null && _cloudProfile.value?.accountStatus != "deleted") {
+      val snapshot = statsRepository.statsFlow.first()
+      userProfileRepository.updatePresenceAndPlaytime(
+        currentUserId = uid,
+        onlineNow = markOnline,
+        totalPlayTimeSeconds = snapshot.totalPlayTimeSeconds,
+        sessionsPlayed = snapshot.sessionsPlayed,
+      )
+    }
+  }
+
+  private fun checkMonthlySeasonRollover() {
+    viewModelScope.launch {
+      val rollover = statsRepository.ensureCurrentSeasonWithRollover()
+      if (rollover.rolledOver) {
+        val summary = if (rollover.bonusCoins > 0) {
+          "New Monthly Season (${SeasonSystem.seasonDisplayTitle(rollover.newSeasonKey)})! " +
+            "Trophies decayed 50% (${rollover.previousTrophies} → ${rollover.newTrophies}, ${rollover.newTierTitle}) " +
+            "with +${rollover.bonusCoins} Season Bonus Coins queued!"
+        } else {
+          "New Monthly Season (${SeasonSystem.seasonDisplayTitle(rollover.newSeasonKey)})! Leaderboard trophies rolled over while Coins & Career Wins stayed safe."
+        }
+        _economyMessage.value = summary
+        val uid = onlineLocalUid
+        if (uid != null && _cloudProfile.value?.accountStatus != "deleted") {
+          val updatedStats = statsRepository.statsFlow.first()
+          userProfileRepository.ensureAndSyncProfile(uid, updatedStats)
+          leaderboardRepository.syncPlayerStats(uid, updatedStats)
+          claimPendingSeasonBonusIfSignedIn(uid)
+        }
+      } else {
+        val uid = onlineLocalUid
+        if (uid != null && _cloudProfile.value != null && _cloudProfile.value?.accountStatus != "deleted") {
+          claimPendingSeasonBonusIfSignedIn(uid)
+        }
+      }
+    }
+  }
+
+  private suspend fun claimPendingSeasonBonusIfSignedIn(uid: String) {
+    val pending = statsRepository.getPendingSeasonBonus() ?: return
+    val (endedSeasonKey, prevTrophies) = pending
+    val claimRes = coinEconomyRepository.claimSeasonBonus(endedSeasonKey, prevTrophies)
+    claimRes.onSuccess { awarded ->
+      statsRepository.clearPendingSeasonBonus(endedSeasonKey)
+      if (awarded > 0) {
+        _cloudProfile.update { cp ->
+          cp?.copy(coins = (cp.coins + awarded).coerceAtMost(10_000_000))
+        }
+        _economyMessage.value =
+          "Season Reward Claimed! +$awarded Bonus Coins from ${SeasonSystem.seasonDisplayTitle(endedSeasonKey)} ($prevTrophies Trophies)."
+      }
+    }
   }
 
   override fun onCleared() {
     super.onCleared()
+    playtimeHeartbeatJob?.cancel()
     stopAllOnlineObservers()
     bluetoothManager.release()
     soundEngine.release()
   }
 
   fun setAppForeground(inForeground: Boolean) {
+    val wasForeground = appInForeground
     appInForeground = inForeground
     soundEngine.isMusicEnabled = inForeground && stats.value.isMusicEnabled
     if (inForeground) {
+      if (!wasForeground || playtimeHeartbeatJob == null) {
+        startPlaytimeTracking(incrementSession = !wasForeground)
+      }
+      checkMonthlySeasonRollover()
       val bt = bluetoothManager.uiState.value
       if (bt.role == BluetoothRole.HOST && bt.connectedGuests.isNotEmpty() && stats.value.isMusicEnabled) {
         broadcastBluetoothMusicSync(forceSnap = true)
       } else if (bt.role == BluetoothRole.GUEST && _gameState.value.isBluetoothMatch) {
         bluetoothManager.sendToHost(BluetoothMessage.ActionRequestSync)
+      }
+    } else if (wasForeground) {
+      playtimeHeartbeatJob?.cancel()
+      playtimeHeartbeatJob = null
+      viewModelScope.launch {
+        flushElapsedPlaytime(markOnline = false, incrementSession = false)
       }
     }
   }
@@ -473,6 +610,12 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     if (uid == null) {
       activeObservedUid = null
       onlineLocalUid = null
+      adminVerificationJob?.cancel()
+      adminVerificationJob = null
+      _isBackendAdminVerified.value = false
+      if (_screen.value == AppScreen.ADMIN_CONSOLE) {
+        _screen.value = AppScreen.PLAY_HUB
+      }
       cloudProfileJob?.cancel()
       cloudProfileJob = null
       topLeaderboardJob?.cancel()
@@ -496,6 +639,17 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     onlineLocalUid = uid
     if (activeObservedUid != uid) {
       activeObservedUid = uid
+      _isBackendAdminVerified.value = false
+      adminVerificationJob?.cancel()
+      adminVerificationJob = viewModelScope.launch {
+        val verified = moderationRepository.verifyBackendAdminAccess().getOrDefault(false)
+        if (onlineLocalUid == uid) {
+          _isBackendAdminVerified.value = verified
+          if (!verified && _screen.value == AppScreen.ADMIN_CONSOLE) {
+            _screen.value = AppScreen.PLAY_HUB
+          }
+        }
+      }
       viewModelScope.launch {
         statsRepository.ensureQuickOnlineStatsOwner(uid)
       }
@@ -578,6 +732,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         if (cloudHydratedUids.add(uid)) {
           statsRepository.mergeCloudProfile(cloudProfile)
         }
+        claimPendingSeasonBonusIfSignedIn(uid)
         refreshOnlineDailyQuests()
       }
     }
@@ -672,6 +827,11 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
             equippedBoardTheme = if (category == ShopCategory.BOARD) outcome.itemId else cp.equippedBoardTheme,
             equippedDiceTheme = if (category == ShopCategory.DICE) outcome.itemId else cp.equippedDiceTheme,
             equippedTokenStyle = if (category == ShopCategory.TOKEN) outcome.itemId else cp.equippedTokenStyle,
+            avatarId = if (category == ShopCategory.AVATAR) {
+              CoinEconomyCatalog.avatarIdForShopItem(outcome.itemId) ?: cp.avatarId
+            } else {
+              cp.avatarId
+            },
           )
         }
         if (outcome.unlockedNow) {
@@ -738,7 +898,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     }
     viewModelScope.launch {
       if (_cloudProfile.value == null) {
-        userProfileRepository.ensureAndSyncProfile(uid, stats.value)?.getOrNull()?.let { created ->
+        userProfileRepository.ensureAndSyncProfile(uid, stats.value).getOrNull()?.let { created ->
           _cloudProfile.value = created
         }
       }
@@ -916,10 +1076,16 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     soundEngine.playUiTap()
     val sanitized = name.trim().ifEmpty { "Player 1" }.take(16)
     val prevProfileName = stats.value.profileName
-    val currentUnlocked = stats.value.unlockedItems
+    val currentUnlocked = CoinEconomyCatalog.STARTER_FREE_ITEMS + stats.value.unlockedItems
+    val requestedAvatar = avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID)
+    val safeAvatarId = if (CoinEconomyCatalog.isAvatarOwned(requestedAvatar, currentUnlocked)) {
+      requestedAvatar
+    } else {
+      stats.value.avatarId.takeIf { CoinEconomyCatalog.isAvatarOwned(it, currentUnlocked) } ?: 0
+    }
     val origin = _profileReturnScreen.value
     viewModelScope.launch {
-      statsRepository.updateProfile(sanitized, avatarId)
+      statsRepository.updateProfile(sanitized, safeAvatarId)
       val diceOption = DICE_SKIN_OPTIONS.firstOrNull { it.id == diceThemeId }
       val uid = onlineLocalUid
       if (diceOption != null && diceThemeId != stats.value.equippedDiceTheme &&
@@ -935,7 +1101,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
           uid,
           stats.value.copy(
             profileName = sanitized,
-            avatarId = avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID),
+            avatarId = safeAvatarId,
             equippedDiceTheme = if (diceOption != null && (diceOption.id in CoinEconomyCatalog.STARTER_FREE_ITEMS || diceOption.id in currentUnlocked)) diceOption.id else stats.value.equippedDiceTheme,
           ),
         )
@@ -1531,6 +1697,14 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       _onlineState.update { it.copy(errorMessage = "Please sign in with Google first.") }
       return
     }
+    if (stats.value.isAccountBlocked) {
+      _onlineState.update {
+        it.copy(
+          errorMessage = "Account restricted: ${stats.value.blockedReason.ifBlank { "Contact support." }}",
+        )
+      }
+      return
+    }
     soundEngine.playUiTap()
     viewModelScope.launch {
       _onlineState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = "Creating Friends room…") }
@@ -1560,6 +1734,14 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     if (_onlineState.value.isBusy || _onlineState.value.activeRoom != null) return
     if (onlineLocalUid == null) {
       _onlineState.update { it.copy(errorMessage = "Please sign in with Google first.") }
+      return
+    }
+    if (stats.value.isAccountBlocked) {
+      _onlineState.update {
+        it.copy(
+          errorMessage = "Account restricted: ${stats.value.blockedReason.ifBlank { "Contact support." }}",
+        )
+      }
       return
     }
     soundEngine.playUiTap()
@@ -1599,6 +1781,14 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     if (_onlineState.value.isBusy || _onlineState.value.activeRoom != null) return
     if (onlineLocalUid == null) {
       _onlineState.update { it.copy(errorMessage = "Please sign in with Google first.") }
+      return
+    }
+    if (stats.value.isAccountBlocked) {
+      _onlineState.update {
+        it.copy(
+          errorMessage = "Account restricted: ${stats.value.blockedReason.ifBlank { "Contact support." }}",
+        )
+      }
       return
     }
     soundEngine.playUiTap()
@@ -1778,6 +1968,14 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       _onlineTournamentState.update { it.copy(errorMessage = "Please sign in with Google first.") }
       return
     }
+    if (stats.value.isAccountBlocked) {
+      _onlineTournamentState.update {
+        it.copy(
+          errorMessage = "Account restricted: ${stats.value.blockedReason.ifBlank { "Contact support." }}",
+        )
+      }
+      return
+    }
     soundEngine.playUiTap()
     val safeSize = bracketSize.coerceIn(
       CoinEconomyCatalog.MIN_TOURNAMENT_PLAYERS,
@@ -1829,6 +2027,14 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     if (_onlineTournamentState.value.isBusy) return
     if (onlineLocalUid == null) {
       _onlineTournamentState.update { it.copy(errorMessage = "Please sign in with Google first.") }
+      return
+    }
+    if (stats.value.isAccountBlocked) {
+      _onlineTournamentState.update {
+        it.copy(
+          errorMessage = "Account restricted: ${stats.value.blockedReason.ifBlank { "Contact support." }}",
+        )
+      }
       return
     }
     soundEngine.playUiTap()
@@ -4633,6 +4839,147 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         dieIndex = dieIndex,
         tokenId = tokenId,
       )
+    }
+  }
+
+  fun openAdminConsole() {
+    if (!_isBackendAdminVerified.value) {
+      _economyMessage.value = "Admin console is restricted to backend-verified operator accounts."
+      return
+    }
+    soundEngine.playUiTap()
+    _screen.value = AppScreen.ADMIN_CONSOLE
+  }
+
+  fun watchRewardedAdForCoins(activity: Activity?) {
+    if (_isWatchingRewardedAd.value) return
+    val uid = onlineLocalUid
+    if (uid == null) {
+      _economyMessage.value = "Sign in with Google first to earn +${AdPlacementConfig.REWARDED_AD_COINS} Coins from video ads."
+      return
+    }
+    val cfg = adConfig.value
+    if (!cfg.adsEnabled || !cfg.rewardedCoinsEnabled) {
+      _economyMessage.value = "Rewarded video ads are currently turned off."
+      return
+    }
+    if (stats.value.rewardedAdsClaimedToday >= AdPlacementConfig.MAX_REWARDED_ADS_PER_DAY) {
+      _economyMessage.value = "Daily limit reached (${AdPlacementConfig.MAX_REWARDED_ADS_PER_DAY}/${AdPlacementConfig.MAX_REWARDED_ADS_PER_DAY} video ad rewards claimed today)."
+      return
+    }
+    soundEngine.playUiTap()
+    _isWatchingRewardedAd.value = true
+    AdMobManager.loadAndShowRewardedAd(
+      activity = activity,
+      adUnitId = cfg.rewardedAdUnitId,
+      onRewardEarned = {
+        viewModelScope.launch {
+          val res = coinEconomyRepository.claimRewardedAdCoins()
+          _isWatchingRewardedAd.value = false
+          res.onSuccess { outcome ->
+            soundEngine.playWinFanfare()
+            _economyMessage.value = "+${outcome.coinsAwarded} Coins earned from video ad! (${outcome.claimsUsedToday}/${outcome.maxClaimsPerDay} today)"
+            refreshOnlineDailyQuests()
+          }.onFailure { err ->
+            _economyMessage.value = err.localizedMessage ?: "Failed to claim ad reward."
+          }
+        }
+      },
+      onUnavailable = { msg ->
+        _isWatchingRewardedAd.value = false
+        _economyMessage.value = msg
+      },
+    )
+  }
+
+  fun maybeShowPostMatchInterstitial(activity: Activity?) {
+    val cfg = adConfig.value
+    if (!cfg.adsEnabled || !cfg.postMatchInterstitialEnabled) return
+    AdMobManager.showInterstitialIfReady(activity, cfg.interstitialAdUnitId)
+  }
+
+  fun closeAdminConsole() {
+    soundEngine.playUiTap()
+    _hubTab.value = HubTab.PROFILE
+    _screen.value = AppScreen.PLAY_HUB
+  }
+
+  fun submitPlayerReport(
+    reportedUid: String,
+    reportedName: String,
+    reason: ReportReason,
+    details: String,
+    sourceContext: String = "leaderboard",
+    onResult: (Result<String>) -> Unit = {},
+  ) {
+    soundEngine.playUiTap()
+    viewModelScope.launch {
+      val result = moderationRepository.submitPlayerReport(
+        reportedUid = reportedUid,
+        reportedName = reportedName,
+        reporterName = stats.value.profileName,
+        reason = reason,
+        details = details,
+        sourceContext = sourceContext,
+      )
+      result.onSuccess {
+        _economyMessage.value = "Report submitted for $reportedName. Thank you for keeping Ludo Royale fair."
+      }
+      onResult(result)
+    }
+  }
+
+  fun eraseAccountDataAndSignOut(
+    credentialManager: CredentialManager,
+    onResult: (Result<Boolean>) -> Unit = {},
+  ) {
+    soundEngine.playUiTap()
+    viewModelScope.launch {
+      isErasingAccount = true
+      try {
+        val uid = onlineLocalUid
+        playtimeHeartbeatJob?.cancel()
+        playtimeHeartbeatJob = null
+        cloudProfileJob?.cancel()
+        cloudProfileJob = null
+        topLeaderboardJob?.cancel()
+        topLeaderboardJob = null
+        onlineOpenTourneysJob?.cancel()
+        onlineOpenTourneysJob = null
+        onlineMyTourneysJob?.cancel()
+        onlineMyTourneysJob = null
+        stopAllOnlineObservers()
+        _cloudProfile.value = null
+        _onlineDailyQuests.value = null
+        _topLeaderboardEntries.value = emptyList()
+        _onlineTournamentState.value = OnlineTournamentUiState()
+        _onlineState.value = OnlineUiState()
+
+        if (uid != null) {
+          cloudHydratedUids.remove(uid)
+          val eraseRes = userProfileRepository.eraseCloudAccountData(uid)
+          if (eraseRes.isFailure) {
+            val err = eraseRes.exceptionOrNull() ?: IllegalStateException("Failed to erase cloud account data.")
+            onResult(Result.failure(err))
+            return@launch
+          }
+        }
+
+        statsRepository.clearAllForAccountDeletion()
+        val authRes = deleteFirebaseAuthAccountAndClearCredentials(credentialManager)
+        onlineLocalUid = null
+        activeObservedUid = null
+        _hubTab.value = HubTab.PLAY
+        _screen.value = AppScreen.PLAY_HUB
+        _economyMessage.value = if (authRes.isSuccess) {
+          "Your account data has been permanently deleted."
+        } else {
+          "Cloud profile & leaderboard deleted, and signed out on this device."
+        }
+        onResult(Result.success(true))
+      } finally {
+        isErasingAccount = false
+      }
     }
   }
 }

@@ -132,7 +132,6 @@ fun BluetoothLobbyScreen(
   onTokensPerPlayerChange: (Int) -> Unit,
   onHostColorSelected: (PlayerColor) -> Unit,
   onStartMatch: () -> Unit,
-  onOpenProfileCustomization: () -> Unit = {},
   btTourneySetup: TournamentSetupState = TournamentSetupState(),
   btTourneyState: TournamentState? = null,
   isSimulatingBtTourneyMatch: Boolean = false,
@@ -271,14 +270,6 @@ fun BluetoothLobbyScreen(
               contentDescription = "Refresh Bluetooth state",
             )
           }
-        }
-
-        if (btState.role == BluetoothRole.NONE) {
-          PlayerLoadoutBannerCard(
-            stats = stats,
-            onClick = onOpenProfileCustomization,
-            modifier = Modifier.testTag("bt_customize_profile_button"),
-          )
         }
 
         // Wireless Match vs Bluetooth Cup Switcher

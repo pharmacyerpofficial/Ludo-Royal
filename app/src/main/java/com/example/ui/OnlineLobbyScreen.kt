@@ -125,7 +125,6 @@ fun OnlineLobbyScreen(
   onPlayerCountChange: (Int) -> Unit,
   onTokensPerPlayerChange: (Int) -> Unit,
   onHostColorSelected: (PlayerColor) -> Unit,
-  onOpenProfileCustomization: () -> Unit = {},
   tourneyState: OnlineTournamentUiState = OnlineTournamentUiState(),
   economyMessage: String? = null,
   onClearEconomyMessage: () -> Unit = {},
@@ -197,14 +196,6 @@ fun OnlineLobbyScreen(
               }
             }
           }
-        }
-
-        if (onlineState.activeRoom == null) {
-          PlayerLoadoutBannerCard(
-            stats = stats,
-            onClick = onOpenProfileCustomization,
-            modifier = Modifier.testTag("online_customize_profile_button"),
-          )
         }
 
         if (currentUser == null) {

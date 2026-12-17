@@ -60,12 +60,40 @@ object LudoLeagueSystem {
   )
 
   fun computeTrophies(stats: LudoStats): Int {
-    val base = stats.quickOnlineWins * 40 +
-      stats.quickOnlinePodiums * 12 +
-      stats.quickOnlinePlayed * 10 +
-      stats.quickOnlineCaptures * 4 +
-      stats.quickOnlineBestStreak * 15
-    return base.coerceAtLeast(0)
+    if (stats.seasonKey.isBlank()) {
+      val base = stats.quickOnlineWins * 40 +
+        stats.quickOnlinePodiums * 12 +
+        stats.quickOnlinePlayed * 10 +
+        stats.quickOnlineCaptures * 4 +
+        stats.quickOnlineBestStreak * 15
+      return base.coerceAtLeast(0)
+    }
+
+    val seasonWins = (stats.quickOnlineWins - stats.seasonBaselineWins).coerceAtLeast(0)
+    val seasonPodiums = (stats.quickOnlinePodiums - stats.seasonBaselinePodiums).coerceAtLeast(0)
+    val seasonPlayed = (stats.quickOnlinePlayed - stats.seasonBaselinePlayed).coerceAtLeast(0)
+    val seasonCaptures = (stats.quickOnlineCaptures - stats.seasonBaselineCaptures).coerceAtLeast(0)
+    val seasonStreak = if (stats.seasonBestStreak > 0 || stats.seasonCarryoverTrophies > 0) {
+      stats.seasonBestStreak.coerceIn(0, seasonWins)
+    } else {
+      (stats.quickOnlineBestStreak - stats.seasonBaselineBestStreak).coerceIn(0, seasonWins)
+    }
+
+    val earnedInSeason = seasonWins * 40 +
+      seasonPodiums * 12 +
+      seasonPlayed * 10 +
+      seasonCaptures * 4 +
+      seasonStreak * 15
+    val total = stats.seasonCarryoverTrophies.coerceAtLeast(0) + earnedInSeason
+    val maxRuleAllowed = (stats.quickOnlinePlayed * 22L + stats.quickOnlineWins * 55L + stats.quickOnlineCaptures * 4L)
+      .coerceAtMost(1_000_000L)
+      .toInt()
+    return total.coerceIn(0, maxRuleAllowed)
+  }
+
+  fun tierForTrophies(trophies: Int): LeagueTier {
+    val idx = TIERS.indexOfLast { trophies >= it.minTrophies }.coerceAtLeast(0)
+    return TIERS[idx]
   }
 
   fun evaluate(stats: LudoStats): LeagueProgress {

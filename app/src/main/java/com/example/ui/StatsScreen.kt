@@ -131,7 +131,7 @@ fun StatsContent(
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = "Play Random Match online to earn Rank Trophies & Coins, or join Coin Cups for prize pots! Friends & Offline matches stay 0 Coins.",
+              text = "Play Online Random Match to earn Rank Trophies & Coins, or join Coin Cups for prize pots!",
               style = MaterialTheme.typography.bodySmall,
               color = ArenaTextSecondary,
             )
@@ -141,7 +141,7 @@ fun StatsContent(
     }
 
     Text(
-      text = "Offline Stats",
+      text = "Online Career Stats",
       style = MaterialTheme.typography.titleMedium,
       color = GoldAccent,
       fontWeight = FontWeight.Bold,
@@ -152,13 +152,13 @@ fun StatsContent(
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       StatMetricCard(
-        label = "Matches Played",
+        label = "Online Matches",
         value = "${stats.gamesPlayed}",
         accent = ArenaTextPrimary,
         modifier = Modifier.weight(1f),
       )
       StatMetricCard(
-        label = "Total Wins",
+        label = "Online Wins",
         value = "${stats.gamesWon}",
         accent = GoldAccent,
         modifier = Modifier.weight(1f),
@@ -170,31 +170,13 @@ fun StatsContent(
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       StatMetricCard(
-        label = "vs AI Win Rate",
-        value = "${stats.vsAiWinRatePercent}%",
-        accent = MintSuccess,
-        modifier = Modifier.weight(1f),
-      )
-      StatMetricCard(
-        label = "Pass & Play",
-        value = "${stats.passAndPlayPlayed}",
-        accent = PlayerColor.GREEN.palette().highlight,
-        modifier = Modifier.weight(1f),
-      )
-    }
-
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      StatMetricCard(
-        label = "Total Captures",
+        label = "Online Captures",
         value = "${stats.totalCaptures}",
         accent = GoldAccent,
         modifier = Modifier.weight(1f),
       )
       StatMetricCard(
-        label = "Sixes Rolled",
+        label = "Online Sixes",
         value = "${stats.totalSixes}",
         accent = PlayerColor.BLUE.palette().highlight,
         modifier = Modifier.weight(1f),
@@ -212,7 +194,7 @@ fun StatsContent(
         modifier = Modifier.weight(1f),
       )
       StatMetricCard(
-        label = "Fastest Victory",
+        label = "Fastest Online Win",
         value = if (stats.fastestWinTurns > 0) "${stats.fastestWinTurns} turns" else "—",
         accent = MintSuccess,
         modifier = Modifier.weight(1f),
@@ -230,33 +212,7 @@ fun StatsContent(
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text(
-          text = "Computer Difficulty Wins",
-          style = MaterialTheme.typography.titleMedium,
-          color = ArenaTextPrimary,
-        )
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          DifficultyStatPill("Easy", stats.easyWins, Modifier.weight(1f))
-          DifficultyStatPill("Medium", stats.mediumWins, Modifier.weight(1f))
-          DifficultyStatPill("Hard", stats.hardWins, Modifier.weight(1f))
-        }
-      }
-    }
-
-    Card(
-      modifier = Modifier.fillMaxWidth(),
-      shape = RoundedCornerShape(22.dp),
-      colors = CardDefaults.cardColors(containerColor = ArenaSurface),
-      border = BorderStroke(1.dp, ArenaOutline),
-    ) {
-      Column(
-        modifier = Modifier.padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        Text(
-          text = "Wins by Color",
+          text = "Online Wins by Color",
           style = MaterialTheme.typography.titleMedium,
           color = ArenaTextPrimary,
         )

@@ -162,3 +162,38 @@ fun signOutFromGoogle(
     }
   }
 }
+
+suspend fun deleteFirebaseAuthAccountAndClearCredentials(
+  credentialManager: CredentialManager,
+): Result<Boolean> = withContext(NonCancellable) {
+  var authDeleted = false
+  var error: Exception? = null
+  try {
+    val currentUser = Firebase.auth.currentUser
+    if (currentUser != null) {
+      currentUser.delete().await()
+      authDeleted = true
+    }
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Exception) {
+    error = e
+    if (BuildConfig.DEBUG) {
+      Log.w(TAG, "FirebaseAuth user delete returned exception: ${e.message}")
+    }
+  } finally {
+    try {
+      credentialManager.clearCredentialState(ClearCredentialStateRequest())
+    } catch (e: Exception) {
+      if (BuildConfig.DEBUG) {
+        Log.w(TAG, "Failed to clear credential state after deletion: ${e.message}")
+      }
+    }
+    Firebase.auth.signOut()
+  }
+  if (error != null && !authDeleted) {
+    Result.failure(error)
+  } else {
+    Result.success(authDeleted)
+  }
+}

@@ -393,6 +393,111 @@ private fun backdropPaletteForTheme(boardThemeId: String): BackdropPalette = whe
     ),
   )
 
+  "board_jade_dragon" -> BackdropPalette(
+    gradientColors = listOf(
+      Color(0xFF0A4D38),
+      Color(0xFF0D3A2D),
+      Color(0xFF092A2A),
+      Color(0xFF0E543D),
+    ),
+    topLeftGlow = Color(0xFF5EEAD4),
+    topRightGlow = Color(0xFFFFD54F),
+    bottomLeftGlow = Color(0xFF2EE59D),
+    bottomRightGlow = Color(0xFFFFCA28),
+    gridTint = Color(0xFF5EEAD4),
+    starTint = Color(0xFFFFD54F),
+    confettiColors = listOf(
+      Color(0xFF5EEAD4),
+      Color(0xFFFFD54F),
+      Color(0xFF2EE59D),
+      Color(0xFFFF8A65),
+    ),
+  )
+
+  "board_velvet_noir" -> BackdropPalette(
+    gradientColors = listOf(
+      Color(0xFF2B222C),
+      Color(0xFF1D1821),
+      Color(0xFF141118),
+      Color(0xFF2F2029),
+    ),
+    topLeftGlow = Color(0xFFF4A29E),
+    topRightGlow = Color(0xFFFFD54F),
+    bottomLeftGlow = Color(0xFFCE93D8),
+    bottomRightGlow = Color(0xFFF48FB1),
+    gridTint = Color(0xFFF4A29E),
+    starTint = Color(0xFFF4A29E),
+    confettiColors = listOf(
+      Color(0xFFF4A29E),
+      Color(0xFFFFD54F),
+      Color(0xFFCE93D8),
+      Color(0xFFE0E0E0),
+    ),
+  )
+
+  "board_cyber_circuit" -> BackdropPalette(
+    gradientColors = listOf(
+      Color(0xFF0B2452),
+      Color(0xFF09193D),
+      Color(0xFF0D2E5E),
+      Color(0xFF081430),
+    ),
+    topLeftGlow = Color(0xFF38BDF8),
+    topRightGlow = Color(0xFF00F5D4),
+    bottomLeftGlow = Color(0xFF60A5FA),
+    bottomRightGlow = Color(0xFFA78BFA),
+    gridTint = Color(0xFF38BDF8),
+    starTint = Color(0xFF00F5D4),
+    confettiColors = listOf(
+      Color(0xFF38BDF8),
+      Color(0xFF00F5D4),
+      Color(0xFF818CF8),
+      Color(0xFFFFCA28),
+    ),
+  )
+
+  "board_sakura_gold" -> BackdropPalette(
+    gradientColors = listOf(
+      Color(0xFF6B2246),
+      Color(0xFF4D1B3B),
+      Color(0xFF3B1A33),
+      Color(0xFF75294C),
+    ),
+    topLeftGlow = Color(0xFFFFB2DD),
+    topRightGlow = Color(0xFFFFD54F),
+    bottomLeftGlow = Color(0xFFFF80AB),
+    bottomRightGlow = Color(0xFFFFE066),
+    gridTint = Color(0xFFFFD6E8),
+    starTint = Color(0xFFFFD54F),
+    confettiColors = listOf(
+      Color(0xFFFFB2DD),
+      Color(0xFFFFD54F),
+      Color(0xFFFF80AB),
+      Color(0xFFFFF8E1),
+    ),
+  )
+
+  "board_celestial_gold" -> BackdropPalette(
+    gradientColors = listOf(
+      Color(0xFF221A63),
+      Color(0xFF17124A),
+      Color(0xFF101B4D),
+      Color(0xFF2B1C6E),
+    ),
+    topLeftGlow = Color(0xFFFFE066),
+    topRightGlow = Color(0xFF60A5FA),
+    bottomLeftGlow = Color(0xFFE879F9),
+    bottomRightGlow = Color(0xFFFFD54F),
+    gridTint = Color(0xFFFFE066),
+    starTint = Color(0xFFFFE066),
+    confettiColors = listOf(
+      Color(0xFFFFE066),
+      Color(0xFF60A5FA),
+      Color(0xFFE879F9),
+      Color(0xFFFFCA28),
+    ),
+  )
+
   else -> BackdropPalette(
     gradientColors = listOf(
       Color(0xFF1F57CC),

@@ -118,12 +118,10 @@ fun WelcomeScreen(
       ) {
         // Hero Showcase Card
         Card(
-          modifier = Modifier
-            .fillMaxWidth()
-            .shadow(16.dp, RoundedCornerShape(28.dp)),
+          modifier = Modifier.fillMaxWidth(),
           shape = RoundedCornerShape(28.dp),
           colors = CardDefaults.cardColors(containerColor = ArenaSurface),
-          elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
+          elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
           border = BorderStroke(1.5.dp, ArenaOutline),
         ) {
           Box(
@@ -235,7 +233,6 @@ fun WelcomeScreen(
           modifier = Modifier
             .fillMaxWidth()
             .height(56.dp)
-            .shadow(8.dp, RoundedCornerShape(18.dp))
             .testTag("welcome_settings_button"),
           shape = RoundedCornerShape(18.dp),
           border = BorderStroke(1.5.dp, ArenaOutline),
@@ -263,7 +260,6 @@ fun WelcomeScreen(
           modifier = Modifier
             .fillMaxWidth()
             .height(54.dp)
-            .shadow(6.dp, RoundedCornerShape(18.dp))
             .testTag("welcome_exit_button"),
           shape = RoundedCornerShape(18.dp),
           border = BorderStroke(1.dp, RedPalette.primary.copy(alpha = 0.5f)),

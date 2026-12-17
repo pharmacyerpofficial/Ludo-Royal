@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.game.AiDifficulty
@@ -19,6 +20,7 @@ import com.example.game.SeatConfig
 import com.example.game.ThreeSixesPenalty
 import com.example.game.WinCondition
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "ludo_royale_prefs")
@@ -27,6 +29,7 @@ enum class ShopCategory {
   BOARD,
   DICE,
   TOKEN,
+  AVATAR,
 }
 
 data class LudoStats(
@@ -65,6 +68,7 @@ data class LudoStats(
   val equippedBadgeId: String = "",
   val claimedAchievementIds: Set<String> = emptySet(),
   val claimedRankRewardIds: Set<String> = emptySet(),
+  val rewardedAdsClaimedToday: Int = 0,
   val redWins: Int = 0,
   val greenWins: Int = 0,
   val yellowWins: Int = 0,
@@ -84,9 +88,25 @@ data class LudoStats(
   val equippedBoardTheme: String = "board_classic",
   val equippedDiceTheme: String = "dice_ivory",
   val equippedTokenStyle: String = "token_classic",
+  // Playtime & monthly season tracking
+  val totalPlayTimeSeconds: Long = 0L,
+  val sessionsPlayed: Int = 0,
+  val seasonKey: String = "",
+  val seasonCarryoverTrophies: Int = 0,
+  val seasonBaselinePlayed: Int = 0,
+  val seasonBaselineWins: Int = 0,
+  val seasonBaselinePodiums: Int = 0,
+  val seasonBaselineCaptures: Int = 0,
+  val seasonBaselineBestStreak: Int = 0,
+  val seasonCurrentStreak: Int = 0,
+  val seasonBestStreak: Int = 0,
+  // Account moderation status synced from backend /users/{uid}
+  val isAccountBlocked: Boolean = false,
+  val blockedReason: String = "",
 ) {
   companion object {
-    const val MAX_AVATAR_ID = 11
+    const val MAX_FREE_AVATAR_ID = 11
+    const val MAX_AVATAR_ID = 19
 
     val DEFAULT_UNLOCKED_ITEMS = CoinEconomyCatalog.STARTER_FREE_ITEMS
   }
@@ -182,6 +202,20 @@ class LudoStatsRepository(private val context: Context) {
     val QUICK_ONLINE_CURRENT_STREAK = intPreferencesKey("quick_online_current_streak")
     val QUICK_ONLINE_BEST_STREAK = intPreferencesKey("quick_online_best_streak")
     val QUICK_ONLINE_OWNER_UID = stringPreferencesKey("quick_online_owner_uid")
+
+    val TOTAL_PLAY_TIME_SECONDS = longPreferencesKey("total_play_time_seconds")
+    val SESSIONS_PLAYED = intPreferencesKey("sessions_played")
+    val SEASON_KEY = stringPreferencesKey("season_key")
+    val SEASON_CARRYOVER_TROPHIES = intPreferencesKey("season_carryover_trophies")
+    val SEASON_BASE_PLAYED = intPreferencesKey("season_base_played")
+    val SEASON_BASE_WINS = intPreferencesKey("season_base_wins")
+    val SEASON_BASE_PODIUMS = intPreferencesKey("season_base_podiums")
+    val SEASON_BASE_CAPTURES = intPreferencesKey("season_base_captures")
+    val SEASON_BASE_STREAK = intPreferencesKey("season_base_streak")
+    val SEASON_CURRENT_STREAK = intPreferencesKey("season_current_streak")
+    val SEASON_BEST_STREAK = intPreferencesKey("season_best_streak")
+    val PENDING_SEASON_BONUS_KEY = stringPreferencesKey("pending_season_bonus_key")
+    val PENDING_SEASON_BONUS_TROPHIES = intPreferencesKey("pending_season_bonus_trophies")
 
     val EQUIPPED_BADGE = stringPreferencesKey("equipped_badge")
 
@@ -288,6 +322,17 @@ class LudoStatsRepository(private val context: Context) {
       equippedBoardTheme = prefs[Keys.EQUIPPED_BOARD] ?: "board_classic",
       equippedDiceTheme = prefs[Keys.EQUIPPED_DICE] ?: "dice_ivory",
       equippedTokenStyle = prefs[Keys.EQUIPPED_TOKEN] ?: "token_classic",
+      totalPlayTimeSeconds = (prefs[Keys.TOTAL_PLAY_TIME_SECONDS] ?: 0L).coerceAtLeast(0L),
+      sessionsPlayed = (prefs[Keys.SESSIONS_PLAYED] ?: 0).coerceAtLeast(0),
+      seasonKey = prefs[Keys.SEASON_KEY] ?: "",
+      seasonCarryoverTrophies = (prefs[Keys.SEASON_CARRYOVER_TROPHIES] ?: 0).coerceAtLeast(0),
+      seasonBaselinePlayed = (prefs[Keys.SEASON_BASE_PLAYED] ?: 0).coerceAtLeast(0),
+      seasonBaselineWins = (prefs[Keys.SEASON_BASE_WINS] ?: 0).coerceAtLeast(0),
+      seasonBaselinePodiums = (prefs[Keys.SEASON_BASE_PODIUMS] ?: 0).coerceAtLeast(0),
+      seasonBaselineCaptures = (prefs[Keys.SEASON_BASE_CAPTURES] ?: 0).coerceAtLeast(0),
+      seasonBaselineBestStreak = (prefs[Keys.SEASON_BASE_STREAK] ?: 0).coerceAtLeast(0),
+      seasonCurrentStreak = (prefs[Keys.SEASON_CURRENT_STREAK] ?: 0).coerceAtLeast(0),
+      seasonBestStreak = (prefs[Keys.SEASON_BEST_STREAK] ?: 0).coerceAtLeast(0),
     )
   }
 
@@ -420,6 +465,12 @@ class LudoStatsRepository(private val context: Context) {
         ShopCategory.BOARD -> prefs[Keys.EQUIPPED_BOARD] = itemId
         ShopCategory.DICE -> prefs[Keys.EQUIPPED_DICE] = itemId
         ShopCategory.TOKEN -> prefs[Keys.EQUIPPED_TOKEN] = itemId
+        ShopCategory.AVATAR -> {
+          val avatarId = CoinEconomyCatalog.avatarIdForShopItem(itemId)
+          if (avatarId != null) {
+            prefs[Keys.AVATAR_ID] = avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID)
+          }
+        }
       }
     }
     return true
@@ -454,6 +505,8 @@ class LudoStatsRepository(private val context: Context) {
     earnedFirstHomeBonus: Boolean = false,
   ): MatchCoinBreakdown {
     players.firstOrNull { it.color in winningColors } ?: return MatchCoinBreakdown()
+    // Offline/local matches never record stats or earn Coins — stats are strictly online-only.
+    if (!isOnlineMatch) return MatchCoinBreakdown()
 
     val localHumanWon = if (localPlayerColor != null) {
       localPlayerColor in winningColors
@@ -465,9 +518,9 @@ class LudoStatsRepository(private val context: Context) {
       localHumanWon -> 1
       else -> players.size.coerceAtLeast(2)
     }
-    val isRankedOnline = isOnlineMatch && isQuickOnlineMatch
+    val isRankedOnline = isQuickOnlineMatch
 
-    // Offline, local, and Friends matches ALWAYS calculate 0 Coins.
+    // Ranked Random Match & Online Coin Cups yield verified Coins; Friends matches stay 0 Coins.
     val expectedOnlineBreakdown = MatchRewardCalculator.calculate(
       isQuickOnline = isRankedOnline,
       rank = effectiveRank,
@@ -493,8 +546,6 @@ class LudoStatsRepository(private val context: Context) {
         }
       }
 
-      val hasBots = players.any { it.isAi }
-      val hasHumans = players.any { !it.isAi }
       if (isRankedOnline) {
         prefs[Keys.QUICK_ONLINE_PLAYED] = (prefs[Keys.QUICK_ONLINE_PLAYED] ?: 0) + 1
         prefs[Keys.QUICK_ONLINE_CAPTURES] = (prefs[Keys.QUICK_ONLINE_CAPTURES] ?: 0) + humanCaptures
@@ -512,6 +563,11 @@ class LudoStatsRepository(private val context: Context) {
           val qBest = prefs[Keys.QUICK_ONLINE_BEST_STREAK] ?: 0
           if (qStreak > qBest) prefs[Keys.QUICK_ONLINE_BEST_STREAK] = qStreak
 
+          val sStreak = (prefs[Keys.SEASON_CURRENT_STREAK] ?: 0) + 1
+          prefs[Keys.SEASON_CURRENT_STREAK] = sStreak
+          val sBest = prefs[Keys.SEASON_BEST_STREAK] ?: 0
+          if (sStreak > sBest) prefs[Keys.SEASON_BEST_STREAK] = sStreak
+
           val streak = (prefs[Keys.CURRENT_STREAK] ?: 0) + 1
           prefs[Keys.CURRENT_STREAK] = streak
           val best = prefs[Keys.BEST_STREAK] ?: 0
@@ -523,53 +579,17 @@ class LudoStatsRepository(private val context: Context) {
           }
         } else {
           prefs[Keys.QUICK_ONLINE_CURRENT_STREAK] = 0
+          prefs[Keys.SEASON_CURRENT_STREAK] = 0
           prefs[Keys.CURRENT_STREAK] = 0
         }
-      } else if (isOnlineMatch) {
+      } else {
         if (localHumanWon) {
           prefs[Keys.GAMES_WON] = (prefs[Keys.GAMES_WON] ?: 0) + 1
-          val fastest = prefs[Keys.FASTEST_WIN_TURNS] ?: 0
-          if (fastest == 0 || totalTurns < fastest) {
-            prefs[Keys.FASTEST_WIN_TURNS] = totalTurns
-          }
-        }
-      } else if (hasBots && hasHumans) {
-        prefs[Keys.VS_AI_PLAYED] = (prefs[Keys.VS_AI_PLAYED] ?: 0) + 1
-        if (localHumanWon) {
-          prefs[Keys.GAMES_WON] = (prefs[Keys.GAMES_WON] ?: 0) + 1
-          prefs[Keys.VS_AI_WINS] = (prefs[Keys.VS_AI_WINS] ?: 0) + 1
-          val topBotDiff = players.filter { it.isAi }.maxOfOrNull { it.difficulty } ?: AiDifficulty.MEDIUM
-          when (topBotDiff) {
-            AiDifficulty.EASY -> prefs[Keys.EASY_WINS] = (prefs[Keys.EASY_WINS] ?: 0) + 1
-            AiDifficulty.MEDIUM -> prefs[Keys.MEDIUM_WINS] = (prefs[Keys.MEDIUM_WINS] ?: 0) + 1
-            AiDifficulty.HARD -> prefs[Keys.HARD_WINS] = (prefs[Keys.HARD_WINS] ?: 0) + 1
-          }
           val streak = (prefs[Keys.CURRENT_STREAK] ?: 0) + 1
           prefs[Keys.CURRENT_STREAK] = streak
           val best = prefs[Keys.BEST_STREAK] ?: 0
           if (streak > best) prefs[Keys.BEST_STREAK] = streak
 
-          val fastest = prefs[Keys.FASTEST_WIN_TURNS] ?: 0
-          if (fastest == 0 || totalTurns < fastest) {
-            prefs[Keys.FASTEST_WIN_TURNS] = totalTurns
-          }
-        } else {
-          prefs[Keys.CURRENT_STREAK] = 0
-        }
-      } else if (hasHumans) {
-        if (localPlayerColor == null) {
-          prefs[Keys.PASS_AND_PLAY_PLAYED] = (prefs[Keys.PASS_AND_PLAY_PLAYED] ?: 0) + 1
-          prefs[Keys.GAMES_WON] = (prefs[Keys.GAMES_WON] ?: 0) + 1
-          val fastest = prefs[Keys.FASTEST_WIN_TURNS] ?: 0
-          if (fastest == 0 || totalTurns < fastest) {
-            prefs[Keys.FASTEST_WIN_TURNS] = totalTurns
-          }
-        } else if (localHumanWon) {
-          prefs[Keys.GAMES_WON] = (prefs[Keys.GAMES_WON] ?: 0) + 1
-          val streak = (prefs[Keys.CURRENT_STREAK] ?: 0) + 1
-          prefs[Keys.CURRENT_STREAK] = streak
-          val best = prefs[Keys.BEST_STREAK] ?: 0
-          if (streak > best) prefs[Keys.BEST_STREAK] = streak
           val fastest = prefs[Keys.FASTEST_WIN_TURNS] ?: 0
           if (fastest == 0 || totalTurns < fastest) {
             prefs[Keys.FASTEST_WIN_TURNS] = totalTurns
@@ -612,6 +632,162 @@ class LudoStatsRepository(private val context: Context) {
       prefs[Keys.CYAN_WINS] = 0
       prefs[Keys.ORANGE_WINS] = 0
       prefs[Keys.PINK_WINS] = 0
+      prefs[Keys.SEASON_KEY] = SeasonSystem.currentUtcSeasonKey()
+      prefs[Keys.SEASON_CARRYOVER_TROPHIES] = 0
+      prefs[Keys.SEASON_BASE_PLAYED] = 0
+      prefs[Keys.SEASON_BASE_WINS] = 0
+      prefs[Keys.SEASON_BASE_PODIUMS] = 0
+      prefs[Keys.SEASON_BASE_CAPTURES] = 0
+      prefs[Keys.SEASON_BASE_STREAK] = 0
+      prefs[Keys.SEASON_CURRENT_STREAK] = 0
+      prefs[Keys.SEASON_BEST_STREAK] = 0
+    }
+  }
+
+  suspend fun clearAllForAccountDeletion() {
+    resetStats()
+    context.dataStore.edit { prefs ->
+      prefs[Keys.PROFILE_NAME] = "Player 1"
+      prefs[Keys.AVATAR_ID] = 0
+      prefs[Keys.EQUIPPED_BOARD] = "board_classic"
+      prefs[Keys.EQUIPPED_DICE] = "dice_ivory"
+      prefs[Keys.EQUIPPED_TOKEN] = "token_classic"
+      prefs[Keys.EQUIPPED_BADGE] = ""
+      prefs[Keys.TOTAL_PLAY_TIME_SECONDS] = 0L
+      prefs[Keys.SESSIONS_PLAYED] = 0
+      prefs[Keys.QUICK_ONLINE_OWNER_UID] = ""
+      prefs[Keys.PENDING_SEASON_BONUS_KEY] = ""
+      prefs[Keys.PENDING_SEASON_BONUS_TROPHIES] = 0
+    }
+  }
+
+  suspend fun addPlayTimeAndSession(deltaSeconds: Long, incrementSession: Boolean) {
+    val safeDelta = deltaSeconds.coerceIn(0L, 7200L)
+    if (safeDelta == 0L && !incrementSession) return
+    context.dataStore.edit { prefs ->
+      if (safeDelta > 0L) {
+        prefs[Keys.TOTAL_PLAY_TIME_SECONDS] = (prefs[Keys.TOTAL_PLAY_TIME_SECONDS] ?: 0L) + safeDelta
+      }
+      if (incrementSession) {
+        prefs[Keys.SESSIONS_PLAYED] = (prefs[Keys.SESSIONS_PLAYED] ?: 0) + 1
+      }
+    }
+  }
+
+  /**
+   * Checks if the UTC calendar month rolled over since the player's last active season.
+   * When a new month begins, applies trophy decay + rank down, records any earned
+   * end-of-season bonus Coins reward to claim on cloud sync, and snapshots baselines.
+   */
+  suspend fun ensureCurrentSeason(
+    currentSeasonKey: String = SeasonSystem.currentUtcSeasonKey(),
+  ): Boolean {
+    return ensureCurrentSeasonWithRollover(currentSeasonKey).rolledOver
+  }
+
+  suspend fun ensureCurrentSeasonWithRollover(
+    currentSeasonKey: String = SeasonSystem.currentUtcSeasonKey(),
+  ): SeasonRolloverResult {
+    var result = SeasonRolloverResult(
+      rolledOver = false,
+      newSeasonKey = currentSeasonKey,
+    )
+    context.dataStore.edit { prefs ->
+      val storedKey = prefs[Keys.SEASON_KEY] ?: ""
+      val played = (prefs[Keys.QUICK_ONLINE_PLAYED] ?: 0).coerceAtLeast(0)
+      val wins = (prefs[Keys.QUICK_ONLINE_WINS] ?: 0).coerceAtLeast(0)
+      val podiums = (prefs[Keys.QUICK_ONLINE_PODIUMS] ?: 0).coerceAtLeast(0)
+      val captures = (prefs[Keys.QUICK_ONLINE_CAPTURES] ?: 0).coerceAtLeast(0)
+      val bestStreak = (prefs[Keys.QUICK_ONLINE_BEST_STREAK] ?: 0).coerceAtLeast(0)
+
+      if (storedKey.isBlank()) {
+        prefs[Keys.SEASON_KEY] = currentSeasonKey
+        prefs[Keys.SEASON_CARRYOVER_TROPHIES] = 0
+        prefs[Keys.SEASON_BASE_PLAYED] = 0
+        prefs[Keys.SEASON_BASE_WINS] = 0
+        prefs[Keys.SEASON_BASE_PODIUMS] = 0
+        prefs[Keys.SEASON_BASE_CAPTURES] = 0
+        prefs[Keys.SEASON_BASE_STREAK] = 0
+        prefs[Keys.SEASON_CURRENT_STREAK] = (prefs[Keys.QUICK_ONLINE_CURRENT_STREAK] ?: 0).coerceAtLeast(0)
+        prefs[Keys.SEASON_BEST_STREAK] = bestStreak
+        result = SeasonRolloverResult(
+          rolledOver = false,
+          previousSeasonKey = currentSeasonKey,
+          newSeasonKey = currentSeasonKey,
+        )
+      } else if (SeasonSystem.shouldRollOverSeason(storedKey, currentSeasonKey)) {
+        val currentStats = LudoStats(
+          quickOnlinePlayed = played,
+          quickOnlineWins = wins,
+          quickOnlinePodiums = podiums,
+          quickOnlineCaptures = captures,
+          quickOnlineBestStreak = bestStreak,
+          seasonKey = storedKey,
+          seasonCarryoverTrophies = (prefs[Keys.SEASON_CARRYOVER_TROPHIES] ?: 0).coerceAtLeast(0),
+          seasonBaselinePlayed = (prefs[Keys.SEASON_BASE_PLAYED] ?: 0).coerceAtLeast(0),
+          seasonBaselineWins = (prefs[Keys.SEASON_BASE_WINS] ?: 0).coerceAtLeast(0),
+          seasonBaselinePodiums = (prefs[Keys.SEASON_BASE_PODIUMS] ?: 0).coerceAtLeast(0),
+          seasonBaselineCaptures = (prefs[Keys.SEASON_BASE_CAPTURES] ?: 0).coerceAtLeast(0),
+          seasonBaselineBestStreak = (prefs[Keys.SEASON_BASE_STREAK] ?: 0).coerceAtLeast(0),
+          seasonBestStreak = (prefs[Keys.SEASON_BEST_STREAK] ?: 0).coerceAtLeast(0),
+        )
+        val prevTrophies = LudoLeagueSystem.computeTrophies(currentStats)
+        val decayedCarryover = SeasonSystem.decayTrophiesForNewMonth(prevTrophies)
+        val bonusCoins = SeasonSystem.seasonEndBonusCoins(prevTrophies)
+        val prevTier = LudoLeagueSystem.tierForTrophies(prevTrophies).title
+        val newTier = LudoLeagueSystem.tierForTrophies(decayedCarryover).title
+
+        prefs[Keys.SEASON_KEY] = currentSeasonKey
+        prefs[Keys.SEASON_CARRYOVER_TROPHIES] = decayedCarryover
+        prefs[Keys.SEASON_BASE_PLAYED] = played
+        prefs[Keys.SEASON_BASE_WINS] = wins
+        prefs[Keys.SEASON_BASE_PODIUMS] = podiums
+        prefs[Keys.SEASON_BASE_CAPTURES] = captures
+        prefs[Keys.SEASON_BASE_STREAK] = bestStreak
+        prefs[Keys.SEASON_CURRENT_STREAK] = 0
+        prefs[Keys.SEASON_BEST_STREAK] = 0
+        if (bonusCoins > 0) {
+          prefs[Keys.PENDING_SEASON_BONUS_KEY] = storedKey
+          prefs[Keys.PENDING_SEASON_BONUS_TROPHIES] = prevTrophies
+        }
+        result = SeasonRolloverResult(
+          rolledOver = true,
+          previousSeasonKey = storedKey,
+          newSeasonKey = currentSeasonKey,
+          previousTrophies = prevTrophies,
+          newTrophies = decayedCarryover,
+          previousTierTitle = prevTier,
+          newTierTitle = newTier,
+          bonusCoins = bonusCoins,
+        )
+      } else {
+        result = SeasonRolloverResult(
+          rolledOver = false,
+          previousSeasonKey = storedKey,
+          newSeasonKey = currentSeasonKey,
+        )
+      }
+    }
+    return result
+  }
+
+  suspend fun getPendingSeasonBonus(): Pair<String, Int>? {
+    val prefs = context.dataStore.data.first()
+    val key = prefs[Keys.PENDING_SEASON_BONUS_KEY].orEmpty()
+    val trophies = prefs[Keys.PENDING_SEASON_BONUS_TROPHIES] ?: 0
+    return if (SeasonSystem.isValidSeasonKey(key) && SeasonSystem.seasonEndBonusCoins(trophies) > 0) {
+      key to trophies
+    } else {
+      null
+    }
+  }
+
+  suspend fun clearPendingSeasonBonus(seasonKey: String) {
+    context.dataStore.edit { prefs ->
+      if ((prefs[Keys.PENDING_SEASON_BONUS_KEY] ?: "") == seasonKey) {
+        prefs[Keys.PENDING_SEASON_BONUS_KEY] = ""
+        prefs[Keys.PENDING_SEASON_BONUS_TROPHIES] = 0
+      }
     }
   }
 
@@ -623,11 +799,40 @@ class LudoStatsRepository(private val context: Context) {
         if (cloud.displayName.isNotBlank() && (prefs[Keys.PROFILE_NAME] ?: "Player 1") == "Player 1") {
           prefs[Keys.PROFILE_NAME] = cloud.displayName.take(16)
         }
-        prefs[Keys.AVATAR_ID] = cloud.avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID)
+        val safeCloudAvatar = if (CoinEconomyCatalog.isAvatarOwned(cloud.avatarId, cloudItems)) {
+          cloud.avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID)
+        } else {
+          0
+        }
+        prefs[Keys.AVATAR_ID] = safeCloudAvatar
         prefs[Keys.GAMES_PLAYED] = cloud.gamesPlayed
         prefs[Keys.GAMES_WON] = cloud.gamesWon
         prefs[Keys.TOTAL_CAPTURES] = cloud.totalCaptures
         prefs[Keys.TOTAL_SIXES] = cloud.totalSixes
+      } else {
+        val currentLocalAvatar = prefs[Keys.AVATAR_ID] ?: 0
+        if (!CoinEconomyCatalog.isAvatarOwned(currentLocalAvatar, cloudItems)) {
+          prefs[Keys.AVATAR_ID] = if (CoinEconomyCatalog.isAvatarOwned(cloud.avatarId, cloudItems)) {
+            cloud.avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID)
+          } else {
+            0
+          }
+        } else if (cloud.avatarId > LudoStats.MAX_FREE_AVATAR_ID && CoinEconomyCatalog.isAvatarOwned(cloud.avatarId, cloudItems)) {
+          prefs[Keys.AVATAR_ID] = cloud.avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID)
+        }
+      }
+      val localPlayTime = prefs[Keys.TOTAL_PLAY_TIME_SECONDS] ?: 0L
+      if (cloud.totalPlayTimeSeconds > localPlayTime) {
+        prefs[Keys.TOTAL_PLAY_TIME_SECONDS] = cloud.totalPlayTimeSeconds
+      }
+      val localSessions = prefs[Keys.SESSIONS_PLAYED] ?: 0
+      if (cloud.sessionsPlayed > localSessions) {
+        prefs[Keys.SESSIONS_PLAYED] = cloud.sessionsPlayed
+      }
+      val storedSeason = prefs[Keys.SEASON_KEY] ?: ""
+      if (storedSeason.isBlank() && cloud.seasonKey.isNotBlank()) {
+        prefs[Keys.SEASON_KEY] = cloud.seasonKey
+        prefs[Keys.SEASON_CARRYOVER_TROPHIES] = cloud.seasonCarryoverTrophies.coerceAtLeast(0)
       }
       if (cloud.equippedBoardTheme in cloudItems) {
         prefs[Keys.EQUIPPED_BOARD] = cloud.equippedBoardTheme
@@ -655,6 +860,14 @@ class LudoStatsRepository(private val context: Context) {
         prefs[Keys.QUICK_ONLINE_SIXES] = 0
         prefs[Keys.QUICK_ONLINE_CURRENT_STREAK] = 0
         prefs[Keys.QUICK_ONLINE_BEST_STREAK] = 0
+        prefs[Keys.SEASON_CARRYOVER_TROPHIES] = 0
+        prefs[Keys.SEASON_BASE_PLAYED] = 0
+        prefs[Keys.SEASON_BASE_WINS] = 0
+        prefs[Keys.SEASON_BASE_PODIUMS] = 0
+        prefs[Keys.SEASON_BASE_CAPTURES] = 0
+        prefs[Keys.SEASON_BASE_STREAK] = 0
+        prefs[Keys.SEASON_CURRENT_STREAK] = 0
+        prefs[Keys.SEASON_BEST_STREAK] = 0
       }
       prefs[Keys.QUICK_ONLINE_OWNER_UID] = uid
     }

@@ -18,6 +18,13 @@ data class ShopPurchaseOutcome(
   val newCoinBalance: Int,
 )
 
+data class RewardedAdClaimResult(
+  val coinsAwarded: Int,
+  val newCoinBalance: Int,
+  val claimsUsedToday: Int,
+  val maxClaimsPerDay: Int = AdPlacementConfig.MAX_REWARDED_ADS_PER_DAY,
+)
+
 class CoinEconomyRepository(
   private val db: FirebaseFirestore,
   private val auth: FirebaseAuth = Firebase.auth,
@@ -37,6 +44,7 @@ class CoinEconomyRepository(
     ShopCategory.BOARD -> "equippedBoardTheme"
     ShopCategory.DICE -> "equippedDiceTheme"
     ShopCategory.TOKEN -> "equippedTokenStyle"
+    ShopCategory.AVATAR -> "avatarId"
   }
 
   suspend fun purchaseOrEquipItem(
@@ -48,6 +56,12 @@ class CoinEconomyRepository(
       val uid = requireUserId()
       val userRef = db.collection("users").document(uid)
       val equipField = equipFieldForCategory(category)
+      val avatarIndexForItem = if (category == ShopCategory.AVATAR) {
+        CoinEconomyCatalog.avatarIdForShopItem(itemId)
+          ?: throw IllegalStateException("Unknown Avatar skin.")
+      } else {
+        null
+      }
 
       val outcome = db.runTransaction { tx ->
         val snap = tx.get(userRef)
@@ -62,15 +76,28 @@ class CoinEconomyRepository(
 
         val alreadyOwned = itemId in CoinEconomyCatalog.STARTER_FREE_ITEMS || itemId in unlocked
         if (alreadyOwned) {
-          val currentlyEquipped = snap.getString(equipField) ?: ""
-          if (currentlyEquipped != itemId) {
-            tx.update(
-              userRef,
-              mapOf(
-                equipField to itemId,
-                "updatedAt" to FieldValue.serverTimestamp(),
-              ),
-            )
+          if (avatarIndexForItem != null) {
+            val currentAvatar = ((snap.get("avatarId") as? Number)?.toInt() ?: 0)
+            if (currentAvatar != avatarIndexForItem) {
+              tx.update(
+                userRef,
+                mapOf(
+                  "avatarId" to avatarIndexForItem,
+                  "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+              )
+            }
+          } else {
+            val currentlyEquipped = snap.getString(equipField) ?: ""
+            if (currentlyEquipped != itemId) {
+              tx.update(
+                userRef,
+                mapOf(
+                  equipField to itemId,
+                  "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+              )
+            }
           }
           return@runTransaction ShopPurchaseOutcome(
             itemId = itemId,
@@ -121,7 +148,7 @@ class CoinEconomyRepository(
           mapOf(
             "coins" to afterCoins,
             "unlockedItems" to nextUnlocked,
-            equipField to itemId,
+            equipField to (avatarIndexForItem ?: itemId),
             "lastLedgerTxId" to txId,
             "updatedAt" to FieldValue.serverTimestamp(),
           ),
@@ -296,6 +323,9 @@ class CoinEconomyRepository(
       }
 
       val grandClaimed = "quest_${dayKey}_${DailyQuestConstants.GRAND_CHEST_CLAIM_ID}" in claimedTxIds
+      val rewardedAdsToday = todayLedgerDocs.count {
+        it.getString("type") == "AD_REWARD_CLAIM" || it.id.startsWith("ad_${dayKey}_")
+      }.coerceIn(0, AdPlacementConfig.MAX_REWARDED_ADS_PER_DAY)
       Result.success(
         OnlineDailyQuestSnapshot(
           dayKey = dayKey,
@@ -304,6 +334,7 @@ class CoinEconomyRepository(
           grandBonusClaimed = grandClaimed,
           claimedAchievementIds = claimedAchievementIds,
           claimedRankRewardIds = claimedRankRewardIds,
+          rewardedAdsClaimedToday = rewardedAdsToday,
         ),
       )
     } catch (e: CancellationException) {
@@ -846,6 +877,150 @@ class CoinEconomyRepository(
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.WRITE, ledgerPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun claimSeasonBonus(
+    endedSeasonKey: String,
+    previousTrophies: Int,
+  ): Result<Int> {
+    val cleanSeasonKey = endedSeasonKey.trim()
+    val bonusCoins = SeasonSystem.seasonEndBonusCoins(previousTrophies)
+    if (!SeasonSystem.isValidSeasonKey(cleanSeasonKey) ||
+      cleanSeasonKey >= SeasonSystem.currentUtcSeasonKey() ||
+      bonusCoins <= 0
+    ) {
+      return Result.success(0)
+    }
+
+    val txId = "season_$cleanSeasonKey"
+    val ledgerPath = "users/${auth.currentUser?.uid ?: "guest"}/coin_ledger/$txId"
+    return try {
+      val uid = requireUserId()
+      val userRef = db.collection("users").document(uid)
+      val ledgerRef = userRef.collection("coin_ledger").document(txId)
+
+      val awarded = db.runTransaction { tx ->
+        if (tx.get(ledgerRef).exists()) {
+          return@runTransaction 0
+        }
+        val userSnap = tx.get(userRef)
+        if (!userSnap.exists()) {
+          return@runTransaction 0
+        }
+        val currentCoins = ((userSnap.get("coins") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+        val afterCoins = (currentCoins + bonusCoins).coerceAtMost(10_000_000)
+
+        tx.set(
+          ledgerRef,
+          mapOf(
+            "txId" to txId,
+            "userId" to uid,
+            "type" to "SEASON_BONUS",
+            "delta" to bonusCoins,
+            "balanceBefore" to currentCoins,
+            "balanceAfter" to afterCoins,
+            "unlockedItem" to "",
+            "unlockedBadge" to "",
+            "roomId" to "",
+            "tourneyId" to "",
+            "questId" to "trophies_${previousTrophies.coerceIn(0, 9999999)}",
+            "dayKey" to cleanSeasonKey,
+            "proofRoomIds" to emptyList<String>(),
+            "createdAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        tx.update(
+          userRef,
+          mapOf(
+            "coins" to afterCoins,
+            "lastLedgerTxId" to txId,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        bonusCoins
+      }.await()
+
+      Result.success(awarded)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, ledgerPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun claimRewardedAdCoins(
+    todayUtc: LocalDate = LocalDate.now(ZoneOffset.UTC),
+  ): Result<RewardedAdClaimResult> {
+    val utcDayKey = DailyLoginCatalog.currentUtcDayKey(todayUtc)
+    val baseLedgerPath = "users/${auth.currentUser?.uid ?: "guest"}/coin_ledger/ad_${utcDayKey}_1"
+    return try {
+      val uid = requireUserId()
+      val userRef = db.collection("users").document(uid)
+
+      val outcome = db.runTransaction { tx ->
+        val userSnap = tx.get(userRef)
+        if (!userSnap.exists()) {
+          throw IllegalStateException("Player profile is syncing; please try again in a moment.")
+        }
+
+        val slotRefs = (1..AdPlacementConfig.MAX_REWARDED_ADS_PER_DAY).map { slot ->
+          slot to userRef.collection("coin_ledger").document("ad_${utcDayKey}_$slot")
+        }
+        val availableSlot = slotRefs.firstOrNull { (_, ref) -> !tx.get(ref).exists() }
+          ?: throw IllegalStateException(
+            "Daily limit reached (${AdPlacementConfig.MAX_REWARDED_ADS_PER_DAY}/${AdPlacementConfig.MAX_REWARDED_ADS_PER_DAY} video ad rewards claimed today).",
+          )
+
+        val (slotNumber, ledgerRef) = availableSlot
+        val txId = ledgerRef.id
+        val rewardCoins = AdPlacementConfig.REWARDED_AD_COINS
+        val currentCoins = ((userSnap.get("coins") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+        val afterCoins = (currentCoins + rewardCoins).coerceAtMost(10_000_000)
+
+        tx.set(
+          ledgerRef,
+          mapOf(
+            "txId" to txId,
+            "userId" to uid,
+            "type" to "AD_REWARD_CLAIM",
+            "delta" to rewardCoins,
+            "balanceBefore" to currentCoins,
+            "balanceAfter" to afterCoins,
+            "unlockedItem" to "",
+            "unlockedBadge" to "",
+            "roomId" to "",
+            "tourneyId" to "",
+            "questId" to "slot_$slotNumber",
+            "dayKey" to utcDayKey,
+            "proofRoomIds" to emptyList<String>(),
+            "createdAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        tx.update(
+          userRef,
+          mapOf(
+            "coins" to afterCoins,
+            "lastLedgerTxId" to txId,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+
+        RewardedAdClaimResult(
+          coinsAwarded = rewardCoins,
+          newCoinBalance = afterCoins,
+          claimsUsedToday = slotNumber,
+          maxClaimsPerDay = AdPlacementConfig.MAX_REWARDED_ADS_PER_DAY,
+        )
+      }.await()
+
+      Result.success(outcome)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, baseLedgerPath)
       Result.failure(e)
     }
   }

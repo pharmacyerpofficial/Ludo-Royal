@@ -65,4 +65,12 @@
     <string name="online_close_room">Close Room</string>
     <string name="token_board_studio_title">Tokens &amp; Boards</string>
     <string name="daily_login_rewards_title">Daily Login Rewards</string>
+    <string name="privacy_policy_title">Privacy Policy &amp; Data Safety</string>
+    <string name="privacy_policy_button">Privacy Policy &amp; Data Safety</string>
+    <string name="close_label">Close</string>
+    <string name="delete_account_button">Delete Account &amp; Cloud Data</string>
+    <string name="delete_account_title">Delete Account &amp; Data?</string>
+    <string name="delete_account_warning">This permanently erases your cloud profile, coins, unlocked cosmetics, leaderboard entry, and local app data, then deletes your signed-in account on this device.</string>
+    <string name="delete_permanently">Delete Permanently</string>
+    <string name="submit_report">Submit Report</string>
 </resources>

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -29,13 +30,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
-import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -54,14 +58,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
@@ -73,14 +78,13 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.AdPlacementConfig
 import com.example.data.LudoStats
 import com.example.game.AiDifficulty
 import com.example.game.LudoRules
 import com.example.game.MatchConfig
 import com.example.game.PlayerColor
 import com.example.game.SeatConfig
-import com.example.ui.theme.ArenaBackground
-import com.example.ui.theme.ArenaBackgroundDeep
 import com.example.ui.theme.ArenaOutline
 import com.example.ui.theme.ArenaSurface
 import com.example.ui.theme.ArenaSurfaceElevated
@@ -88,14 +92,13 @@ import com.example.ui.theme.ArenaTextPrimary
 import com.example.ui.theme.ArenaTextSecondary
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.LudoColorfulBackground
-import com.example.ui.theme.MintSuccess
 import com.example.ui.theme.palette
 
 @Composable
 fun OfflineSetupScreen(
   config: MatchConfig,
   stats: LudoStats = LudoStats(),
-  economyMessage: String? = null,
+  adConfig: AdPlacementConfig = AdPlacementConfig(),
   onBack: () -> Unit,
   onPlayerCountSelected: (Int) -> Unit,
   onTokensPerPlayerSelected: (Int) -> Unit,
@@ -103,16 +106,20 @@ fun OfflineSetupScreen(
   onSeatDifficultyChanged: (Int, AiDifficulty) -> Unit,
   onSeatNameChanged: (Int, String) -> Unit,
   onSeatColorSelected: (Int, PlayerColor) -> Unit,
-  onSelectClassicPreset: () -> Unit,
   onOpenCustomRules: () -> Unit,
   onOpenTournament: () -> Unit = {},
-  onOpenProfileCustomization: () -> Unit = {},
-  onOpenTokenCustomization: (() -> Unit)? = null,
-  onSelectOrPurchaseBoardTheme: ((String, Int, com.example.data.ShopCategory) -> Unit)? = null,
   onStartGame: () -> Unit,
 ) {
   BackHandler(onBack = onBack)
-  var showBoardThemeMenu by remember { mutableStateOf(false) }
+
+  // Always begin cleanly showing 1 player + "+ Add Player" button (tapping Start adds Bot opponent automatically).
+  var visiblePlayers by rememberSaveable { mutableIntStateOf(1) }
+  var showModeDropdown by remember { mutableStateOf(false) }
+  var showTokensMenu by remember { mutableStateOf(false) }
+
+  val effectiveColorCount = visiblePlayers.coerceIn(2, 4)
+  val showTeamBadges = config.rules.teamMode && LudoRules.isTeamModeSupported(effectiveColorCount)
+  val availableColors = PlayerColor.availableForPlayerCount(effectiveColorCount)
 
   Scaffold(
     containerColor = Color.Transparent,
@@ -130,7 +137,10 @@ fun OfflineSetupScreen(
           contentAlignment = Alignment.Center,
         ) {
           Button(
-            onClick = onStartGame,
+            onClick = {
+              onPlayerCountSelected(visiblePlayers.coerceIn(2, 4))
+              onStartGame()
+            },
             modifier = Modifier
               .fillMaxWidth()
               .widthIn(max = 560.dp)
@@ -149,8 +159,9 @@ fun OfflineSetupScreen(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-              text = "Start Game",
+              text = if (visiblePlayers == 1) "Start 1v1 vs Bot" else "Start Game ($visiblePlayers Players)",
               style = MaterialTheme.typography.titleLarge,
+              fontWeight = FontWeight.Bold,
             )
           }
         }
@@ -172,11 +183,11 @@ fun OfflineSetupScreen(
           modifier = Modifier.widthIn(max = 560.dp),
           verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-          // Top Bar
+          // Top Bar: Back (left) | Fixed "Offline ▾" mode picker (center) | Rules button (top right)
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
           ) {
             IconButton(
               onClick = onBack,
@@ -193,130 +204,127 @@ fun OfflineSetupScreen(
                 contentDescription = "Back to main menu",
               )
             }
-            Text(
-              text = "Match Setup",
-              style = MaterialTheme.typography.headlineMedium,
-              color = ArenaTextPrimary,
-            )
-          }
 
-          // Visible Offline Career Stats Strip
-          Surface(
-            modifier = Modifier
-              .fillMaxWidth()
-              .testTag("offline_stats_banner"),
-            shape = RoundedCornerShape(18.dp),
-            color = ArenaSurfaceElevated,
-            border = BorderStroke(1.dp, ArenaOutline),
-          ) {
-            Row(
+            // Fixed top button showing "Offline" — clicking lets user choose Offline or Tournament
+            Box {
+              Surface(
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .clip(RoundedCornerShape(16.dp))
+                  .clickable { showModeDropdown = true }
+                  .testTag("offline_mode_selector_button"),
+                shape = RoundedCornerShape(16.dp),
+                color = GoldAccent,
+                border = BorderStroke(1.dp, Color(0xFF231900).copy(alpha = 0.2f)),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.SportsEsports,
+                    contentDescription = null,
+                    tint = Color(0xFF231900),
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Text(
+                    text = "Offline",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color(0xFF231900),
+                    fontWeight = FontWeight.ExtraBold,
+                  )
+                  Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "Choose offline or tournament mode",
+                    tint = Color(0xFF231900),
+                    modifier = Modifier.size(20.dp),
+                  )
+                }
+              }
+
+              DropdownMenu(
+                expanded = showModeDropdown,
+                onDismissRequest = { showModeDropdown = false },
+                containerColor = ArenaSurfaceElevated,
+              ) {
+                DropdownMenuItem(
+                  text = {
+                    Text(
+                      text = "Offline Match",
+                      color = GoldAccent,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  },
+                  leadingIcon = {
+                    Icon(Icons.Rounded.SportsEsports, contentDescription = null, tint = GoldAccent)
+                  },
+                  trailingIcon = {
+                    Icon(Icons.Rounded.Check, contentDescription = null, tint = GoldAccent)
+                  },
+                  onClick = { showModeDropdown = false },
+                  modifier = Modifier.testTag("mode_option_offline"),
+                )
+                DropdownMenuItem(
+                  text = {
+                    Text(
+                      text = "Tournament",
+                      color = ArenaTextPrimary,
+                      fontWeight = FontWeight.SemiBold,
+                    )
+                  },
+                  leadingIcon = {
+                    Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = GoldAccent)
+                  },
+                  onClick = {
+                    showModeDropdown = false
+                    onOpenTournament()
+                  },
+                  modifier = Modifier.testTag("mode_option_tournament"),
+                )
+              }
+            }
+
+            // Rules button at Top Right
+            Surface(
               modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .clickable { onOpenCustomRules() }
+                .testTag("offline_rules_top_button"),
+              shape = RoundedCornerShape(14.dp),
+              color = ArenaSurfaceElevated,
+              border = BorderStroke(
+                width = 1.dp,
+                color = if (config.rules.isClassicPreset) ArenaOutline else GoldAccent,
+              ),
             ) {
-              OfflineMiniStat("Played", "${stats.gamesPlayed}")
-              OfflineMiniStat("Wins", "${stats.gamesWon}", highlight = true)
-              OfflineMiniStat("vs AI", "${stats.vsAiWinRatePercent}%")
-              OfflineMiniStat("Streak", "${stats.bestWinStreak}", highlight = true)
+              Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Tune,
+                  contentDescription = "Game rules",
+                  tint = GoldAccent,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = "Rules",
+                  style = MaterialTheme.typography.labelLarge,
+                  color = ArenaTextPrimary,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
             }
           }
 
-          PlayerLoadoutBannerCard(
-            stats = stats,
-            displayNameOverride = config.seats.firstOrNull()?.takeIf { !it.isBot }?.name,
-            onClick = onOpenProfileCustomization,
-            modifier = Modifier.testTag("offline_customize_profile_button"),
-          )
-
-          OutlinedButton(
-            onClick = onOpenTournament,
+          // Players Card: starts showing 1 player + "+ Add Player" button
+          Card(
             modifier = Modifier
               .fillMaxWidth()
-              .height(52.dp)
-              .testTag("offline_local_tournament_button"),
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.5.dp, GoldAccent.copy(alpha = 0.8f)),
-            colors = ButtonDefaults.outlinedButtonColors(
-              containerColor = ArenaSurface,
-              contentColor = GoldAccent,
-            ),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.EmojiEvents,
-              contentDescription = "Local Tournament",
-              modifier = Modifier.size(20.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-              text = "Open Local Tournament (4P–8P Bracket)",
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.Bold,
-            )
-          }
-
-          if (onOpenTokenCustomization != null || onSelectOrPurchaseBoardTheme != null) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              if (onSelectOrPurchaseBoardTheme != null) {
-                OutlinedButton(
-                  onClick = { showBoardThemeMenu = true },
-                  modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("offline_board_theme_menu_button"),
-                  shape = RoundedCornerShape(16.dp),
-                  border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
-                  colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = ArenaSurface,
-                    contentColor = GoldAccent,
-                  ),
-                ) {
-                  Icon(imageVector = Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
-                  Spacer(modifier = Modifier.width(6.dp))
-                  Text(
-                    text = "Theme: ${boardSkinTitle(stats.equippedBoardTheme)}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                }
-              }
-              if (onOpenTokenCustomization != null) {
-                OutlinedButton(
-                  onClick = onOpenTokenCustomization,
-                  modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("offline_open_token_board_button"),
-                  shape = RoundedCornerShape(16.dp),
-                  border = BorderStroke(1.dp, ArenaOutline),
-                  colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = ArenaSurface,
-                    contentColor = ArenaTextPrimary,
-                  ),
-                ) {
-                  Text(
-                    text = "Tokens & Dice",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                }
-              }
-            }
-          }
-
-          // Card 1: Players (count pills + clean inline rows)
-          val showTeamBadges = config.rules.teamMode && LudoRules.isTeamModeSupported(config.playerCount)
-          val availableColors = PlayerColor.availableForPlayerCount(config.playerCount)
-          Card(
-            modifier = Modifier.fillMaxWidth(),
+              .testTag("offline_players_card"),
             shape = RoundedCornerShape(22.dp),
             colors = CardDefaults.cardColors(containerColor = ArenaSurface),
             border = BorderStroke(1.dp, ArenaOutline),
@@ -325,52 +333,36 @@ fun OfflineSetupScreen(
               modifier = Modifier.padding(16.dp),
               verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-              Text(
-                text = "Players",
-                style = MaterialTheme.typography.titleMedium,
-                color = ArenaTextPrimary,
-              )
               Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
               ) {
-                listOf(2, 3, 4).forEach { count ->
-                  val selected = config.playerCount == count
-                  Box(
-                    modifier = Modifier
-                      .weight(1f)
-                      .height(48.dp)
-                      .clip(RoundedCornerShape(14.dp))
-                      .background(if (selected) GoldAccent else ArenaSurfaceElevated)
-                      .border(
-                        width = 1.dp,
-                        color = if (selected) GoldAccent else ArenaOutline,
-                        shape = RoundedCornerShape(14.dp),
-                      )
-                      .clickable { onPlayerCountSelected(count) }
-                      .semantics { contentDescription = "$count Players" }
-                      .testTag("player_count_$count"),
-                    contentAlignment = Alignment.Center,
-                  ) {
-                    Text(
-                      text = "$count",
-                      style = MaterialTheme.typography.titleSmall,
-                      fontWeight = FontWeight.Bold,
-                      color = if (selected) Color(0xFF231900) else ArenaTextPrimary,
-                    )
-                  }
-                }
+                Text(
+                  text = "Players",
+                  style = MaterialTheme.typography.titleMedium,
+                  color = ArenaTextPrimary,
+                  fontWeight = FontWeight.Bold,
+                )
+                Text(
+                  text = if (visiblePlayers == 1) "1 Added (Auto Bot 2)" else "$visiblePlayers / 4 Players",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = GoldAccent,
+                )
               }
 
-              HorizontalDivider(color = ArenaOutline.copy(alpha = 0.4f))
-
-              // Clean seat rows without heavy borders
-              Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                config.seats.take(config.playerCount).forEach { seat ->
+              Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                config.seats.take(visiblePlayers).forEach { seat ->
                   SimpleSeatRow(
                     seat = seat,
                     availableColors = availableColors,
                     teamLabel = if (showTeamBadges) "T${(seat.seatIndex % 2) + 1}" else null,
+                    canRemove = visiblePlayers > 1 && seat.seatIndex > 0,
+                    onRemoveSeat = {
+                      val nextCount = (visiblePlayers - 1).coerceAtLeast(1)
+                      visiblePlayers = nextCount
+                      onPlayerCountSelected(nextCount.coerceIn(2, 4))
+                    },
                     onIsBotChanged = { isBot -> onSeatIsBotChanged(seat.seatIndex, isBot) },
                     onDifficultyChanged = { diff -> onSeatDifficultyChanged(seat.seatIndex, diff) },
                     onNameChanged = { name -> onSeatNameChanged(seat.seatIndex, name) },
@@ -379,9 +371,41 @@ fun OfflineSetupScreen(
                 }
               }
 
+              if (visiblePlayers < 4) {
+                OutlinedButton(
+                  onClick = {
+                    val nextCount = (visiblePlayers + 1).coerceIn(2, 4)
+                    visiblePlayers = nextCount
+                    onPlayerCountSelected(nextCount)
+                  },
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("offline_add_player_button"),
+                  shape = RoundedCornerShape(14.dp),
+                  border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.7f)),
+                  colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = ArenaSurfaceElevated,
+                    contentColor = GoldAccent,
+                  ),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Add player",
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(
+                    text = "Add Player (${visiblePlayers + 1}/4)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+              }
+
               HorizontalDivider(color = ArenaOutline.copy(alpha = 0.4f))
 
-              // Quick Tokens per Player selector (1, 2, 3, or 4 pawns)
+              // Tokens Button: clicking opens selector nav menu (1, 2, 3, or 4 tokens)
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -392,179 +416,85 @@ fun OfflineSetupScreen(
                   style = MaterialTheme.typography.titleSmall,
                   color = ArenaTextPrimary,
                 )
-                Text(
-                  text = if (config.rules.tokensPerPlayer == 1) "Quick 1 Pawn" else "${config.rules.tokensPerPlayer} Pawns",
-                  style = MaterialTheme.typography.labelMedium,
-                  color = GoldAccent,
-                )
-              }
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                listOf(1, 2, 3, 4).forEach { tokenCount ->
-                  val selected = config.rules.tokensPerPlayer == tokenCount
-                  Box(
+
+                Box {
+                  OutlinedButton(
+                    onClick = { showTokensMenu = true },
                     modifier = Modifier
-                      .weight(1f)
-                      .height(48.dp)
-                      .clip(RoundedCornerShape(14.dp))
-                      .background(if (selected) GoldAccent else ArenaSurfaceElevated)
-                      .border(
-                        width = 1.dp,
-                        color = if (selected) GoldAccent else ArenaOutline,
-                        shape = RoundedCornerShape(14.dp),
-                      )
-                      .clickable { onTokensPerPlayerSelected(tokenCount) }
-                      .semantics { contentDescription = "$tokenCount Tokens per player" }
-                      .testTag("token_count_$tokenCount"),
-                    contentAlignment = Alignment.Center,
+                      .heightIn(min = 48.dp)
+                      .testTag("offline_tokens_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                      containerColor = ArenaSurfaceElevated,
+                      contentColor = GoldAccent,
+                    ),
                   ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Casino,
+                      contentDescription = null,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                      text = if (tokenCount == 1) "1 (Easy)" else "$tokenCount",
-                      style = MaterialTheme.typography.titleSmall,
+                      text = "${config.rules.tokensPerPlayer} ${if (config.rules.tokensPerPlayer == 1) "Token" else "Tokens"}",
+                      style = MaterialTheme.typography.labelLarge,
                       fontWeight = FontWeight.Bold,
-                      color = if (selected) Color(0xFF231900) else ArenaTextPrimary,
                     )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                      imageVector = Icons.Rounded.KeyboardArrowDown,
+                      contentDescription = "Choose token count",
+                      modifier = Modifier.size(18.dp),
+                    )
+                  }
+
+                  DropdownMenu(
+                    expanded = showTokensMenu,
+                    onDismissRequest = { showTokensMenu = false },
+                    containerColor = ArenaSurfaceElevated,
+                  ) {
+                    listOf(
+                      1 to "1 Token (Quick)",
+                      2 to "2 Tokens",
+                      3 to "3 Tokens",
+                      4 to "4 Tokens (Classic)",
+                    ).forEach { (tokenCount, label) ->
+                      val isSelected = config.rules.tokensPerPlayer == tokenCount
+                      DropdownMenuItem(
+                        text = {
+                          Text(
+                            text = label,
+                            color = if (isSelected) GoldAccent else ArenaTextPrimary,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                          )
+                        },
+                        trailingIcon = if (isSelected) {
+                          { Icon(Icons.Rounded.Check, contentDescription = null, tint = GoldAccent) }
+                        } else {
+                          null
+                        },
+                        onClick = {
+                          showTokensMenu = false
+                          onTokensPerPlayerSelected(tokenCount)
+                        },
+                        modifier = Modifier.testTag("token_count_$tokenCount"),
+                      )
+                    }
                   }
                 }
               }
             }
           }
 
-          // Card 2: Compact Rules Bar (Classic / Custom toggle + concise 1-line summary)
-          val isClassic = config.rules.isClassicPreset
-          Card(
-            modifier = Modifier
-              .fillMaxWidth()
-              .clip(RoundedCornerShape(22.dp))
-              .clickable { onOpenCustomRules() }
-              .testTag("active_rules_summary_card"),
-            shape = RoundedCornerShape(22.dp),
-            colors = CardDefaults.cardColors(containerColor = ArenaSurface),
-            border = BorderStroke(1.dp, ArenaOutline),
-          ) {
-            Column(
-              modifier = Modifier.padding(16.dp),
-              verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-              ) {
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                  Icon(
-                    imageVector = Icons.Rounded.Tune,
-                    contentDescription = null,
-                    tint = GoldAccent,
-                    modifier = Modifier.size(20.dp),
-                  )
-                  Text(
-                    text = "Rules",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = ArenaTextPrimary,
-                  )
-                }
-
-                // Compact Classic | Custom segmented pill
-                Row(
-                  modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(ArenaSurfaceElevated)
-                    .border(1.dp, ArenaOutline, RoundedCornerShape(12.dp))
-                    .padding(3.dp),
-                  horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                  Box(
-                    modifier = Modifier
-                      .height(48.dp)
-                      .clip(RoundedCornerShape(10.dp))
-                      .background(if (isClassic) MintSuccess.copy(alpha = 0.22f) else Color.Transparent)
-                      .clickable { onSelectClassicPreset() }
-                      .padding(horizontal = 14.dp)
-                      .testTag("preset_classic"),
-                    contentAlignment = Alignment.Center,
-                  ) {
-                    Text(
-                      text = "Classic",
-                      style = MaterialTheme.typography.labelLarge,
-                      color = if (isClassic) MintSuccess else ArenaTextSecondary,
-                    )
-                  }
-                  Box(
-                    modifier = Modifier
-                      .height(48.dp)
-                      .clip(RoundedCornerShape(10.dp))
-                      .background(if (!isClassic) GoldAccent.copy(alpha = 0.22f) else Color.Transparent)
-                      .clickable { onOpenCustomRules() }
-                      .padding(horizontal = 14.dp)
-                      .testTag("preset_custom"),
-                    contentAlignment = Alignment.Center,
-                  ) {
-                    Text(
-                      text = "Custom",
-                      style = MaterialTheme.typography.labelLarge,
-                      color = if (!isClassic) GoldAccent else ArenaTextSecondary,
-                    )
-                  }
-                }
-              }
-
-              // Clean single-line rule summary + arrow to customize
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .testTag("edit_rules_button"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-              ) {
-                val summaryLine = remember(config.rules, config.playerCount) {
-                  if (config.rules.isClassicPreset) {
-                    "Classic Board • 4 tokens • 1 die • 6 to start • Safe stars"
-                  } else {
-                    config.rules.summaryTags(config.playerCount).take(4).joinToString(" • ")
-                  }
-                }
-                Text(
-                  text = summaryLine,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = ArenaTextSecondary,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                  modifier = Modifier.weight(1f),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Icon(
-                  imageVector = Icons.Rounded.ChevronRight,
-                  contentDescription = "Customize rules",
-                  tint = ArenaTextSecondary,
-                  modifier = Modifier.size(18.dp),
-                )
-              }
-            }
-          }
+          AdBannerSection(
+            placementLabel = "Match Setup",
+            adUnitId = adConfig.bannerAdUnitId,
+            visible = adConfig.adsEnabled && adConfig.offlineBannerEnabled,
+            testTag = "offline_ad_banner",
+          )
         }
       }
-    }
-
-    if (onSelectOrPurchaseBoardTheme != null) {
-      BoardThemeSelectorDialog(
-        visible = showBoardThemeMenu,
-        stats = stats,
-        economyMessage = economyMessage,
-        onSelectOrPurchaseBoardTheme = onSelectOrPurchaseBoardTheme,
-        onOpenThemeStudio = onOpenTokenCustomization?.let { openStudio ->
-          {
-            showBoardThemeMenu = false
-            openStudio()
-          }
-        },
-        onDismiss = { showBoardThemeMenu = false },
-      )
     }
   }
 }
@@ -574,6 +504,8 @@ private fun SimpleSeatRow(
   seat: SeatConfig,
   availableColors: List<PlayerColor>,
   teamLabel: String?,
+  canRemove: Boolean,
+  onRemoveSeat: () -> Unit,
   onIsBotChanged: (Boolean) -> Unit,
   onDifficultyChanged: (AiDifficulty) -> Unit,
   onNameChanged: (String) -> Unit,
@@ -592,7 +524,7 @@ private fun SimpleSeatRow(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    // 1. Tap circle to pick color (swaps if taken)
+    // 1. Tap circle to pick color
     Box {
       Box(
         modifier = Modifier
@@ -696,7 +628,7 @@ private fun SimpleSeatRow(
       }
     }
 
-    // 2. Clean borderless inline name (shows subtle underline only when focused)
+    // 2. Clean borderless inline name
     Column(
       modifier = Modifier
         .weight(1f)
@@ -742,7 +674,7 @@ private fun SimpleSeatRow(
       }
     }
 
-    // 3. Clean Role Pill (Human / Easy / Med / Hard)
+    // 3. Clean Role Pill (Human / Bot)
     Box {
       val roleLabel = if (!seat.isBot) "Human" else "Bot • ${seat.difficulty.label}"
       Surface(
@@ -805,26 +737,21 @@ private fun SimpleSeatRow(
         }
       }
     }
-  }
-}
 
-@Composable
-private fun OfflineMiniStat(
-  label: String,
-  value: String,
-  highlight: Boolean = false,
-) {
-  Column(horizontalAlignment = Alignment.CenterHorizontally) {
-    Text(
-      text = value,
-      style = MaterialTheme.typography.titleMedium,
-      color = if (highlight) GoldAccent else ArenaTextPrimary,
-      fontWeight = FontWeight.Bold,
-    )
-    Text(
-      text = label,
-      style = MaterialTheme.typography.labelSmall,
-      color = ArenaTextSecondary,
-    )
+    if (canRemove) {
+      IconButton(
+        onClick = onRemoveSeat,
+        modifier = Modifier
+          .size(48.dp)
+          .testTag("offline_remove_player_${seat.seatIndex}"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Close,
+          contentDescription = "Remove player ${seat.seatIndex + 1}",
+          tint = ArenaTextSecondary,
+          modifier = Modifier.size(18.dp),
+        )
+      }
+    }
   }
 }

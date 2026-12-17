@@ -16,6 +16,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -263,6 +264,51 @@ private fun boardThemePalette(themeId: String): BoardThemePalette = when (themeI
     frameBg = Color(0xFF1A1652),
     frameBorder = Color(0xFFA78BFA),
   )
+  "board_jade_dragon" -> BoardThemePalette(
+    paper = Color(0xFF0E4735),
+    gridLine = Color(0xFF5EEAD4),
+    starTint = Color(0xFF16614A),
+    starIcon = Color(0xFFFFD54F),
+    hexBackdrop = Color(0xFF093225),
+    frameBg = Color(0xFF07261C),
+    frameBorder = Color(0xFF5EEAD4),
+  )
+  "board_velvet_noir" -> BoardThemePalette(
+    paper = Color(0xFF1C1922),
+    gridLine = Color(0xFF7A565E),
+    starTint = Color(0xFF2C2534),
+    starIcon = Color(0xFFF4A29E),
+    hexBackdrop = Color(0xFF141118),
+    frameBg = Color(0xFF0E0C12),
+    frameBorder = Color(0xFFF4A29E),
+  )
+  "board_cyber_circuit" -> BoardThemePalette(
+    paper = Color(0xFF091B3A),
+    gridLine = Color(0xFF2563EB),
+    starTint = Color(0xFF132E61),
+    starIcon = Color(0xFF38BDF8),
+    hexBackdrop = Color(0xFF07132A),
+    frameBg = Color(0xFF050E20),
+    frameBorder = Color(0xFF38BDF8),
+  )
+  "board_sakura_gold" -> BoardThemePalette(
+    paper = Color(0xFFFFF7FA),
+    gridLine = Color(0xFFD4A338),
+    starTint = Color(0xFFFFE4EE),
+    starIcon = Color(0xFFD49B1A),
+    hexBackdrop = Color(0xFFFFEEF5),
+    frameBg = Color(0xFF581D38),
+    frameBorder = Color(0xFFFFD54F),
+  )
+  "board_celestial_gold" -> BoardThemePalette(
+    paper = Color(0xFF161342),
+    gridLine = Color(0xFFB5922E),
+    starTint = Color(0xFF262068),
+    starIcon = Color(0xFFFFE066),
+    hexBackdrop = Color(0xFF100D30),
+    frameBg = Color(0xFF0B0924),
+    frameBorder = Color(0xFFFFE066),
+  )
   else -> BoardThemePalette(
     paper = BoardPaper,
     gridLine = BoardGridLine,
@@ -292,6 +338,11 @@ internal fun boardThemeArenaColors(themeId: String): Pair<Color, Color> = when (
   "board_arctic_frost" -> Color(0xFF155E8C) to Color(0xFF13487A)
   "board_cherry_blossom" -> Color(0xFF8C2455) to Color(0xFF3E2975)
   "board_galaxy_nebula" -> Color(0xFF2D2378) to Color(0xFF184D8C)
+  "board_jade_dragon" -> Color(0xFF0A4D38) to Color(0xFF092A2A)
+  "board_velvet_noir" -> Color(0xFF2B222C) to Color(0xFF141118)
+  "board_cyber_circuit" -> Color(0xFF0B2452) to Color(0xFF081430)
+  "board_sakura_gold" -> Color(0xFF6B2246) to Color(0xFF3B1A33)
+  "board_celestial_gold" -> Color(0xFF221A63) to Color(0xFF101B4D)
   "board_midnight" -> Color(0xFF1F2E70) to Color(0xFF131D4F)
   else -> ArenaBackground to ArenaBackgroundDeep
 }
@@ -371,6 +422,9 @@ fun LudoBoardCanvas(
       .filter { it.isFinished }
       .groupBy { it.color }
       .mapValues { (_, list) -> list.mapIndexed { idx, t -> t.id to idx }.toMap() }
+  }
+  val finishedColors = remember(tokens) {
+    tokens.filterValues { list -> list.isNotEmpty() && list.all { it.isFinished } }.keys
   }
 
   val cellNormUnit = if (layout == BoardLayout.HEX_6) BoardGeometry.HEX_CELL_NORM else (1f / 15f)
@@ -481,7 +535,6 @@ fun LudoBoardCanvas(
           cornerRadius = corner,
         )
       }
-      .shadow(16.dp, RoundedCornerShape(22.dp))
       .clip(RoundedCornerShape(22.dp))
       .background(
         Brush.verticalGradient(
@@ -577,7 +630,12 @@ fun LudoBoardCanvas(
         }
       },
   ) {
-    Canvas(modifier = Modifier.fillMaxSize()) {
+    // Layer 1: Static board geometry & typography cached in its own RenderNode (never re-drawn on 60fps pulse frames)
+    Canvas(
+      modifier = Modifier
+        .fillMaxSize()
+        .graphicsLayer(),
+    ) {
       val boardSize = size.width
       val cell = boardSize * cellNormUnit
 
@@ -591,10 +649,7 @@ fun LudoBoardCanvas(
           boardTheme = boardTheme,
           playerBySlot = playerBySlot,
           slotColors = slotColors,
-          tokens = tokens,
-          blockedTrackSquares = blockedTrackSquares,
-          currentTurnColor = currentTurnColor,
-          pulseProgress = pulseProgress,
+          finishedColors = finishedColors,
           textMeasurer = textMeasurer,
           densityScale = density.density,
         )
@@ -605,13 +660,73 @@ fun LudoBoardCanvas(
           rules = rules,
           boardTheme = boardTheme,
           playerByColor = playerByColor,
-          tokens = tokens,
-          blockedTrackSquares = blockedTrackSquares,
-          currentTurnColor = currentTurnColor,
-          pulseProgress = pulseProgress,
+          finishedColors = finishedColors,
           textMeasurer = textMeasurer,
           densityScale = density.density,
         )
+      }
+    }
+
+    // Layer 2: Lightweight animated overlay (active-turn highlight, blocked rings, capture burst, and tokens)
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      val boardSize = size.width
+      val cell = boardSize * cellNormUnit
+
+      if (layout == BoardLayout.CLASSIC_4) {
+        for (slot in 0..3) {
+          val assigned = playerBySlot[slot] ?: continue
+          if (assigned.color == currentTurnColor) {
+            val (ox, oy) = BoardGeometry.yardOriginForSlot(slot)
+            val yardTopLeft = Offset(ox * cell, oy * cell)
+            val yardSize = Size(6f * cell, 6f * cell)
+            drawRect(
+              color = Color.White.copy(alpha = 0.14f + pulseProgress * 0.14f),
+              topLeft = yardTopLeft,
+              size = yardSize,
+            )
+            drawRect(
+              color = GoldAccent.copy(alpha = 0.55f + pulseProgress * 0.35f),
+              topLeft = yardTopLeft,
+              size = yardSize,
+              style = Stroke(width = 3f),
+            )
+          }
+        }
+        blockedTrackSquares.forEach { idx ->
+          val (col, row) = BoardGeometry.MAIN_TRACK_CELLS[idx]
+          drawRoundRect(
+            color = GoldAccent,
+            topLeft = Offset(col * cell + 2f, row * cell + 2f),
+            size = Size(cell - 4f, cell - 4f),
+            cornerRadius = CornerRadius(cell * 0.18f, cell * 0.18f),
+            style = Stroke(width = cell * 0.08f),
+          )
+        }
+      } else {
+        playerByColor[currentTurnColor]?.let {
+          val (nx, ny) = BoardGeometry.hexYardCenterNormalized(currentTurnColor)
+          val center = Offset(nx * boardSize, ny * boardSize)
+          drawCircle(
+            color = GoldAccent.copy(alpha = 0.28f + pulseProgress * 0.28f),
+            radius = cell * 1.72f,
+            center = center,
+            style = Stroke(width = cell * 0.14f),
+          )
+        }
+        blockedTrackSquares.forEach { idx ->
+          val frame = BoardGeometry.hexTrackCellFrame(idx)
+          val center = Offset(frame.centerX * boardSize, frame.centerY * boardSize)
+          val deg = (frame.angleRad * 180.0 / PI).toFloat()
+          rotate(degrees = deg, pivot = center) {
+            drawRoundRect(
+              color = GoldAccent,
+              topLeft = Offset(center.x - cell * 0.45f, center.y - cell * 0.45f),
+              size = Size(cell * 0.90f, cell * 0.90f),
+              cornerRadius = CornerRadius(cell * 0.18f, cell * 0.18f),
+              style = Stroke(width = cell * 0.08f),
+            )
+          }
+        }
       }
 
       // Capture burst (coordinates are normalized 0..1)
@@ -673,10 +788,7 @@ private fun DrawScope.drawClassicFourPlayerBoard(
   boardTheme: BoardThemePalette,
   playerBySlot: Map<Int, PlayerConfig>,
   slotColors: Map<Int, PlayerColor>,
-  tokens: Map<PlayerColor, List<TokenState>>,
-  blockedTrackSquares: Set<Int>,
-  currentTurnColor: PlayerColor,
-  pulseProgress: Float,
+  finishedColors: Set<PlayerColor>,
   textMeasurer: TextMeasurer,
   densityScale: Float,
 ) {
@@ -720,16 +832,6 @@ private fun DrawScope.drawClassicFourPlayerBoard(
         )
       }
     }
-
-    if (idx in blockedTrackSquares) {
-      drawRoundRect(
-        color = GoldAccent,
-        topLeft = Offset(col * cell + 2f, row * cell + 2f),
-        size = Size(cell - 4f, cell - 4f),
-        cornerRadius = CornerRadius(cell * 0.18f, cell * 0.18f),
-        style = Stroke(width = cell * 0.08f),
-      )
-    }
   }
 
   // 2. 4 colored home stretch arms mapped by boardSlot
@@ -745,8 +847,7 @@ private fun DrawScope.drawClassicFourPlayerBoard(
   for (slot in 0..3) {
     val assigned = playerBySlot[slot]
     val slotColor = slotColors[slot] ?: PlayerColor.CLASSIC_COLORS[slot]
-    val playerTokens = if (assigned != null) tokens[assigned.color].orEmpty() else emptyList()
-    val isPlayerDone = assigned != null && playerTokens.isNotEmpty() && playerTokens.all { it.isFinished }
+    val isPlayerDone = assigned != null && assigned.color in finishedColors
     drawHomeYard(
       boardSlot = slot,
       color = slotColor,
@@ -756,8 +857,6 @@ private fun DrawScope.drawClassicFourPlayerBoard(
       isPlayerDone = isPlayerDone,
       cell = cell,
       trayColor = boardTheme.paper,
-      isActiveTurn = assigned != null && assigned.color == currentTurnColor,
-      pulse = pulseProgress,
       textMeasurer = textMeasurer,
       densityScale = densityScale,
     )
@@ -777,10 +876,7 @@ private fun DrawScope.drawHexSixPlayerBoard(
   rules: LudoRules,
   boardTheme: BoardThemePalette,
   playerByColor: Map<PlayerColor, PlayerConfig>,
-  tokens: Map<PlayerColor, List<TokenState>>,
-  blockedTrackSquares: Set<Int>,
-  currentTurnColor: PlayerColor,
-  pulseProgress: Float,
+  finishedColors: Set<PlayerColor>,
   textMeasurer: TextMeasurer,
   densityScale: Float,
 ) {
@@ -823,19 +919,6 @@ private fun DrawScope.drawHexSixPlayerBoard(
         drawCircle(color = Color.White.copy(alpha = 0.7f), radius = cell * 0.18f, center = center)
       }
     }
-
-    if (idx in blockedTrackSquares) {
-      val deg = (frame.angleRad * 180.0 / PI).toFloat()
-      rotate(degrees = deg, pivot = center) {
-        drawRoundRect(
-          color = GoldAccent,
-          topLeft = Offset(center.x - cell * 0.45f, center.y - cell * 0.45f),
-          size = Size(cell * 0.90f, cell * 0.90f),
-          cornerRadius = CornerRadius(cell * 0.18f, cell * 0.18f),
-          style = Stroke(width = cell * 0.08f),
-        )
-      }
-    }
   }
 
   // 2. 6 colored home stretch lanes (5 squares each)
@@ -853,8 +936,7 @@ private fun DrawScope.drawHexSixPlayerBoard(
   // 4. 6 circular home yards positioned between arms adjacent to their start square
   PlayerColor.ALL_COLORS.forEach { color ->
     val assigned = playerByColor[color]
-    val playerTokens = tokens[color].orEmpty()
-    val isPlayerDone = assigned != null && playerTokens.isNotEmpty() && playerTokens.all { it.isFinished }
+    val isPlayerDone = assigned != null && color in finishedColors
     drawHexHomeYard(
       color = color,
       player = assigned,
@@ -864,8 +946,6 @@ private fun DrawScope.drawHexSixPlayerBoard(
       boardSize = boardSize,
       cell = cell,
       trayColor = boardTheme.paper,
-      isActiveTurn = color == currentTurnColor,
-      pulse = pulseProgress,
       textMeasurer = textMeasurer,
       densityScale = densityScale,
     )
@@ -947,8 +1027,6 @@ private fun DrawScope.drawHexHomeYard(
   boardSize: Float,
   cell: Float,
   trayColor: Color,
-  isActiveTurn: Boolean,
-  pulse: Float,
   textMeasurer: TextMeasurer,
   densityScale: Float,
 ) {
@@ -957,14 +1035,6 @@ private fun DrawScope.drawHexHomeYard(
   val pal = color.palette()
   val isAssigned = player != null
   val yardRadius = cell * 1.56f
-
-  if (isActiveTurn && isAssigned) {
-    drawCircle(
-      color = GoldAccent.copy(alpha = 0.32f + pulse * 0.30f),
-      radius = yardRadius + cell * 0.16f,
-      center = center,
-    )
-  }
 
   drawCircle(
     color = if (isAssigned) pal.primary else pal.primary.copy(alpha = 0.42f),
@@ -1042,20 +1112,11 @@ private fun DrawScope.drawHexHomeYard(
     val pillTop = clampedCenterY - pillH * 0.5f
 
     drawRoundRect(
-      color = if (isActiveTurn) Color(0xFF141834) else pal.deep.copy(alpha = 0.90f),
+      color = pal.deep.copy(alpha = 0.90f),
       topLeft = Offset(pillLeft, pillTop),
       size = Size(pillW, pillH),
       cornerRadius = CornerRadius(pillH * 0.5f, pillH * 0.5f),
     )
-    if (isActiveTurn) {
-      drawRoundRect(
-        color = GoldAccent,
-        topLeft = Offset(pillLeft, pillTop),
-        size = Size(pillW, pillH),
-        cornerRadius = CornerRadius(pillH * 0.5f, pillH * 0.5f),
-        style = Stroke(width = 2.0f),
-      )
-    }
 
     drawText(
       textLayoutResult = measured,
@@ -1121,8 +1182,6 @@ private fun DrawScope.drawHomeYard(
   isPlayerDone: Boolean,
   cell: Float,
   trayColor: Color,
-  isActiveTurn: Boolean,
-  pulse: Float,
   textMeasurer: TextMeasurer,
   densityScale: Float,
 ) {
@@ -1155,14 +1214,6 @@ private fun DrawScope.drawHomeYard(
     size = yardSize,
     style = Stroke(width = 2f),
   )
-
-  if (isActiveTurn && isAssigned) {
-    drawRect(
-      color = Color.White.copy(alpha = 0.16f + pulse * 0.14f),
-      topLeft = yardTopLeft,
-      size = yardSize,
-    )
-  }
 
   val trayMargin = cell * 0.85f
   val traySize = 6f * cell - trayMargin * 2f
@@ -1255,20 +1306,11 @@ private fun DrawScope.drawHomeYard(
     val pillTop = stripCenterY - pillH / 2f
 
     drawRoundRect(
-      color = if (isActiveTurn) Color(0xFF141834) else pal.deep.copy(alpha = 0.88f),
+      color = pal.deep.copy(alpha = 0.88f),
       topLeft = Offset(pillLeft, pillTop),
       size = Size(pillW, pillH),
       cornerRadius = CornerRadius(pillH * 0.5f, pillH * 0.5f),
     )
-    if (isActiveTurn) {
-      drawRoundRect(
-        color = GoldAccent,
-        topLeft = Offset(pillLeft, pillTop),
-        size = Size(pillW, pillH),
-        cornerRadius = CornerRadius(pillH * 0.5f, pillH * 0.5f),
-        style = Stroke(width = 2.2f),
-      )
-    }
 
     drawText(
       textLayoutResult = measured,
@@ -1451,6 +1493,11 @@ internal fun DrawScope.drawTokenPiece(
     "token_golden_shield" -> drawGoldenShieldPiece(center, radius * 0.94f, pal, isMoving)
     "token_emerald_orb" -> drawEmeraldOrbPiece(center, radius * 0.93f, pal, isMoving)
     "token_phoenix_crest" -> drawPhoenixCrestPiece(center, radius * 0.95f, pal, isMoving)
+    "token_samurai_helm" -> drawSamuraiHelmPiece(center, radius * 0.94f, pal, isMoving)
+    "token_dragon_orb" -> drawDragonOrbPiece(center, radius * 0.94f, pal, isMoving)
+    "token_cyber_blade" -> drawCyberBladePiece(center, radius * 0.94f, pal, isMoving)
+    "token_celestial_trident" -> drawCelestialTridentPiece(center, radius * 0.94f, pal, isMoving)
+    "token_astral_monarch" -> drawAstralMonarchPiece(center, radius * 0.95f, pal, isMoving)
     else -> drawClassicDiscPiece(center, radius * 0.88f, pal, isMoving)
   }
 }
@@ -2632,6 +2679,207 @@ private fun DrawScope.drawPhoenixCrestPiece(
   )
 }
 
+private fun DrawScope.drawSamuraiHelmPiece(
+  center: Offset,
+  r: Float,
+  pal: PlayerPalette,
+  isMoving: Boolean,
+) {
+  drawOval(
+    color = Color.Black.copy(alpha = if (isMoving) 0.44f else 0.30f),
+    topLeft = Offset(center.x - r * 0.96f, center.y - r * 0.66f + r * (if (isMoving) 0.38f else 0.22f)),
+    size = Size(r * 1.92f, r * 1.62f),
+  )
+  val liftY = if (isMoving) -r * 0.12f else 0f
+  val cap = Offset(center.x, center.y + liftY)
+  drawCircle(color = pal.deep, radius = r * 1.02f, center = Offset(center.x, center.y + r * 0.12f))
+  drawCircle(
+    brush = Brush.radialGradient(
+      colors = listOf(pal.highlight, pal.primary, pal.deep),
+      center = Offset(cap.x - r * 0.2f, cap.y - r * 0.2f),
+      radius = r * 1.1f,
+    ),
+    radius = r,
+    center = cap,
+  )
+  val horns = Path().apply {
+    moveTo(cap.x - r * 0.68f, cap.y - r * 0.50f)
+    lineTo(cap.x - r * 0.22f, cap.y - r * 0.10f)
+    lineTo(cap.x, cap.y - r * 0.44f)
+    lineTo(cap.x + r * 0.22f, cap.y - r * 0.10f)
+    lineTo(cap.x + r * 0.68f, cap.y - r * 0.50f)
+    lineTo(cap.x + r * 0.36f, cap.y + r * 0.18f)
+    lineTo(cap.x - r * 0.36f, cap.y + r * 0.18f)
+    close()
+  }
+  drawPath(path = horns, color = GoldAccent)
+  drawPath(
+    path = horns,
+    color = Color.White.copy(alpha = 0.85f),
+    style = Stroke(width = r * 0.07f, join = StrokeJoin.Round),
+  )
+  drawRoundRect(
+    color = Color(0xFF1E1924),
+    topLeft = Offset(cap.x - r * 0.46f, cap.y + r * 0.14f),
+    size = Size(r * 0.92f, r * 0.34f),
+    cornerRadius = CornerRadius(r * 0.14f, r * 0.14f),
+  )
+}
+
+private fun DrawScope.drawDragonOrbPiece(
+  center: Offset,
+  r: Float,
+  pal: PlayerPalette,
+  isMoving: Boolean,
+) {
+  drawOval(
+    color = Color.Black.copy(alpha = if (isMoving) 0.44f else 0.32f),
+    topLeft = Offset(center.x - r * 0.96f, center.y - r * 0.66f + r * (if (isMoving) 0.38f else 0.22f)),
+    size = Size(r * 1.92f, r * 1.62f),
+  )
+  val liftY = if (isMoving) -r * 0.12f else 0f
+  val cap = Offset(center.x, center.y + liftY)
+  drawCircle(color = Color(0xFF062C22), radius = r * 1.02f, center = Offset(center.x, center.y + r * 0.12f))
+  drawCircle(
+    brush = Brush.radialGradient(
+      colors = listOf(Color(0xFF5EEAD4), Color(0xFF0E6B52), pal.deep),
+      center = Offset(cap.x - r * 0.2f, cap.y - r * 0.2f),
+      radius = r * 1.15f,
+    ),
+    radius = r,
+    center = cap,
+  )
+  drawCircle(
+    color = GoldAccent,
+    radius = r * 0.88f,
+    center = cap,
+    style = Stroke(width = r * 0.12f),
+  )
+  drawCircle(
+    brush = Brush.radialGradient(
+      colors = listOf(Color(0xFFFFF8DC), GoldAccent, pal.primary),
+      center = cap,
+      radius = r * 0.48f,
+    ),
+    radius = r * 0.44f,
+    center = cap,
+  )
+}
+
+private fun DrawScope.drawCyberBladePiece(
+  center: Offset,
+  r: Float,
+  pal: PlayerPalette,
+  isMoving: Boolean,
+) {
+  drawOval(
+    color = Color.Black.copy(alpha = if (isMoving) 0.44f else 0.32f),
+    topLeft = Offset(center.x - r * 0.96f, center.y - r * 0.66f + r * (if (isMoving) 0.38f else 0.22f)),
+    size = Size(r * 1.92f, r * 1.62f),
+  )
+  val liftY = if (isMoving) -r * 0.12f else 0f
+  val cap = Offset(center.x, center.y + liftY)
+  val hex = Path().apply {
+    for (i in 0 until 6) {
+      val a = i * (PI / 3.0)
+      val x = cap.x + (cos(a) * r).toFloat()
+      val y = cap.y + (sin(a) * r).toFloat()
+      if (i == 0) moveTo(x, y) else lineTo(x, y)
+    }
+    close()
+  }
+  drawPath(path = hex, color = Color(0xFF091630))
+  drawPath(
+    path = hex,
+    color = Color(0xFF38BDF8),
+    style = Stroke(width = r * 0.14f, join = StrokeJoin.Round),
+  )
+  val blade = Path().apply {
+    moveTo(cap.x, cap.y - r * 0.68f)
+    lineTo(cap.x + r * 0.56f, cap.y)
+    lineTo(cap.x, cap.y + r * 0.68f)
+    lineTo(cap.x - r * 0.56f, cap.y)
+    close()
+  }
+  drawPath(
+    path = blade,
+    brush = Brush.verticalGradient(
+      colors = listOf(Color.White, pal.highlight, pal.primary),
+      startY = cap.y - r * 0.68f,
+      endY = cap.y + r * 0.68f,
+    ),
+  )
+}
+
+private fun DrawScope.drawCelestialTridentPiece(
+  center: Offset,
+  r: Float,
+  pal: PlayerPalette,
+  isMoving: Boolean,
+) {
+  drawOval(
+    color = Color.Black.copy(alpha = if (isMoving) 0.44f else 0.32f),
+    topLeft = Offset(center.x - r * 0.96f, center.y - r * 0.66f + r * (if (isMoving) 0.38f else 0.22f)),
+    size = Size(r * 1.92f, r * 1.62f),
+  )
+  val liftY = if (isMoving) -r * 0.12f else 0f
+  val cap = Offset(center.x, center.y + liftY)
+  drawCircle(color = Color(0xFF0C1D38), radius = r * 1.02f, center = Offset(center.x, center.y + r * 0.12f))
+  drawCircle(
+    brush = Brush.radialGradient(
+      colors = listOf(pal.highlight, pal.primary, Color(0xFF0E2952)),
+      center = Offset(cap.x - r * 0.2f, cap.y - r * 0.2f),
+      radius = r * 1.15f,
+    ),
+    radius = r,
+    center = cap,
+  )
+  drawCircle(color = GoldAccent, radius = r * 0.90f, center = cap, style = Stroke(width = r * 0.10f))
+  val forkStroke = r * 0.14f
+  drawLine(GoldAccent, Offset(cap.x, cap.y - r * 0.58f), Offset(cap.x, cap.y + r * 0.56f), strokeWidth = forkStroke, cap = StrokeCap.Round)
+  drawLine(GoldAccent, Offset(cap.x - r * 0.40f, cap.y - r * 0.42f), Offset(cap.x - r * 0.32f, cap.y + r * 0.10f), strokeWidth = forkStroke, cap = StrokeCap.Round)
+  drawLine(GoldAccent, Offset(cap.x + r * 0.40f, cap.y - r * 0.42f), Offset(cap.x + r * 0.32f, cap.y + r * 0.10f), strokeWidth = forkStroke, cap = StrokeCap.Round)
+  drawLine(GoldAccent, Offset(cap.x - r * 0.32f, cap.y + r * 0.10f), Offset(cap.x + r * 0.32f, cap.y + r * 0.10f), strokeWidth = forkStroke, cap = StrokeCap.Round)
+  drawCircle(color = Color.White, radius = r * 0.14f, center = Offset(cap.x, cap.y - r * 0.58f))
+}
+
+private fun DrawScope.drawAstralMonarchPiece(
+  center: Offset,
+  r: Float,
+  pal: PlayerPalette,
+  isMoving: Boolean,
+) {
+  drawOval(
+    color = Color.Black.copy(alpha = if (isMoving) 0.46f else 0.34f),
+    topLeft = Offset(center.x - r * 0.96f, center.y - r * 0.66f + r * (if (isMoving) 0.38f else 0.22f)),
+    size = Size(r * 1.92f, r * 1.62f),
+  )
+  val liftY = if (isMoving) -r * 0.12f else 0f
+  val cap = Offset(center.x, center.y + liftY)
+  drawCircle(
+    brush = Brush.radialGradient(
+      colors = listOf(Color(0xFFE879F9).copy(alpha = 0.55f), Color.Transparent),
+      center = cap,
+      radius = r * 1.24f,
+    ),
+    radius = r * 1.24f,
+    center = cap,
+  )
+  drawCircle(
+    brush = Brush.radialGradient(
+      colors = listOf(Color(0xFF3E1C78), Color(0xFF1A0D3D)),
+      center = cap,
+      radius = r,
+    ),
+    radius = r,
+    center = cap,
+  )
+  drawCircle(color = GoldAccent, radius = r * 0.88f, center = cap, style = Stroke(width = r * 0.12f))
+  drawCircle(color = pal.primary, radius = r * 0.62f, center = cap)
+  drawStarSymbol(center = cap, outerRadius = r * 0.50f, color = Color(0xFFFFE066))
+  drawCircle(color = Color.White, radius = r * 0.16f, center = cap)
+}
+
 private fun DrawScope.drawBoardThemeTexture(
   boardThemeId: String,
   boardSize: Float,
@@ -2945,6 +3193,101 @@ private fun DrawScope.drawBoardThemeTexture(
         style = Stroke(width = (boardSize * 0.0055f).coerceAtLeast(1.5f)),
       )
     }
+    "board_jade_dragon" -> {
+      drawRect(
+        brush = Brush.radialGradient(
+          colors = listOf(Color(0xFF5EEAD4).copy(alpha = 0.16f), Color(0xFF062118).copy(alpha = 0.32f)),
+          center = Offset(boardSize * 0.5f, boardSize * 0.5f),
+          radius = boardSize * 0.72f,
+        ),
+        size = Size(boardSize, boardSize),
+      )
+      drawRect(
+        color = Color(0xFFFFD54F).copy(alpha = 0.32f),
+        topLeft = Offset(3f, 3f),
+        size = Size(boardSize - 6f, boardSize - 6f),
+        style = Stroke(width = (boardSize * 0.0055f).coerceAtLeast(1.5f)),
+      )
+    }
+    "board_velvet_noir" -> {
+      drawRect(
+        brush = Brush.radialGradient(
+          colors = listOf(Color(0xFFF4A29E).copy(alpha = 0.14f), Color(0xFF0B090E).copy(alpha = 0.35f)),
+          center = Offset(boardSize * 0.5f, boardSize * 0.5f),
+          radius = boardSize * 0.74f,
+        ),
+        size = Size(boardSize, boardSize),
+      )
+      drawRect(
+        color = Color(0xFFF4A29E).copy(alpha = 0.34f),
+        topLeft = Offset(3f, 3f),
+        size = Size(boardSize - 6f, boardSize - 6f),
+        style = Stroke(width = (boardSize * 0.0055f).coerceAtLeast(1.5f)),
+      )
+    }
+    "board_cyber_circuit" -> {
+      drawRect(
+        brush = Brush.radialGradient(
+          colors = listOf(Color(0xFF38BDF8).copy(alpha = 0.16f), Color(0xFF050E20).copy(alpha = 0.25f)),
+          center = Offset(boardSize * 0.5f, boardSize * 0.5f),
+          radius = boardSize * 0.74f,
+        ),
+        size = Size(boardSize, boardSize),
+      )
+      drawRect(
+        color = Color(0xFF38BDF8).copy(alpha = 0.36f),
+        topLeft = Offset(2f, 2f),
+        size = Size(boardSize - 4f, boardSize - 4f),
+        style = Stroke(width = (boardSize * 0.006f).coerceAtLeast(1.5f)),
+      )
+    }
+    "board_sakura_gold" -> {
+      drawRect(
+        brush = Brush.radialGradient(
+          colors = listOf(Color.White.copy(alpha = 0.45f), Color(0xFFFFC2DC).copy(alpha = 0.18f)),
+          center = Offset(boardSize * 0.5f, boardSize * 0.5f),
+          radius = boardSize * 0.72f,
+        ),
+        size = Size(boardSize, boardSize),
+      )
+      drawLine(
+        color = Color(0xFFD4A338).copy(alpha = 0.32f),
+        start = Offset(0f, boardSize * 0.26f),
+        end = Offset(boardSize * 0.74f, boardSize * 0.90f),
+        strokeWidth = (boardSize * 0.0045f).coerceAtLeast(1.2f),
+      )
+      drawRect(
+        color = Color(0xFFFFD54F).copy(alpha = 0.38f),
+        topLeft = Offset(3f, 3f),
+        size = Size(boardSize - 6f, boardSize - 6f),
+        style = Stroke(width = (boardSize * 0.0055f).coerceAtLeast(1.5f)),
+      )
+    }
+    "board_celestial_gold" -> {
+      drawRect(
+        brush = Brush.radialGradient(
+          colors = listOf(Color(0xFFFFE066).copy(alpha = 0.16f), Color(0xFF4C1D95).copy(alpha = 0.18f), Color.Transparent),
+          center = Offset(boardSize * 0.5f, boardSize * 0.5f),
+          radius = boardSize * 0.76f,
+        ),
+        size = Size(boardSize, boardSize),
+      )
+      for (i in 0 until 12) {
+        val sx = ((i * 43 + 17) % 100) / 100f * boardSize
+        val sy = ((i * 67 + 23) % 100) / 100f * boardSize
+        drawCircle(
+          color = Color(0xFFFFE066).copy(alpha = 0.48f),
+          radius = (boardSize * 0.0048f).coerceAtLeast(1.2f),
+          center = Offset(sx, sy),
+        )
+      }
+      drawRect(
+        color = Color(0xFFFFE066).copy(alpha = 0.38f),
+        topLeft = Offset(3f, 3f),
+        size = Size(boardSize - 6f, boardSize - 6f),
+        style = Stroke(width = (boardSize * 0.006f).coerceAtLeast(1.5f)),
+      )
+    }
   }
 }
 
@@ -3065,7 +3408,8 @@ internal fun DrawScope.drawBoardThemeMiniPreview(themeId: String) {
         style = Stroke(width = w * 0.036f),
       )
     }
-    "board_crimson", "board_ocean", "board_obsidian_marble", "board_imperial_jade", "board_conqueror_palace" -> {
+    "board_crimson", "board_ocean", "board_obsidian_marble", "board_imperial_jade", "board_conqueror_palace",
+    "board_jade_dragon", "board_velvet_noir", "board_cyber_circuit", "board_sakura_gold", "board_celestial_gold" -> {
       drawCircle(
         color = theme.frameBorder.copy(alpha = 0.88f),
         radius = unit * 0.65f,

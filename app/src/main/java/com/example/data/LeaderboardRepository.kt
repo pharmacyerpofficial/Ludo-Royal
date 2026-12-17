@@ -103,6 +103,7 @@ data class LeaderboardEntry(
   val gamesPlayed: Int = 0,
   val totalCaptures: Int = 0,
   val bestStreak: Int = 0,
+  val seasonKey: String = "",
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -189,6 +190,8 @@ class LeaderboardRepository(
       val clampedTrophies = league.trophies.coerceIn(0, maxAllowedTrophies)
       val leagueTitle = league.currentTier.title.ifBlank { "Bronze III" }.take(32)
       val leagueFamily = league.currentTier.family.name
+      val seasonKey = stats.seasonKey.takeIf { SeasonSystem.isValidSeasonKey(it) }
+        ?: SeasonSystem.currentUtcSeasonKey()
 
       db.runTransaction { tx ->
         val existing = tx.get(docRef)
@@ -204,6 +207,7 @@ class LeaderboardRepository(
             "gamesPlayed" to clampedGames,
             "totalCaptures" to clampedCaptures,
             "bestStreak" to clampedStreak,
+            "seasonKey" to seasonKey,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
           )
@@ -218,6 +222,7 @@ class LeaderboardRepository(
           val existingGames = (existing.get("gamesPlayed") as? Number)?.toInt() ?: -1
           val existingCaptures = (existing.get("totalCaptures") as? Number)?.toInt() ?: -1
           val existingStreak = (existing.get("bestStreak") as? Number)?.toInt() ?: -1
+          val existingSeason = existing.getString("seasonKey") ?: ""
           if (existingName == effectiveName &&
             existingAvatar == clampedAvatar &&
             existingTrophies == clampedTrophies &&
@@ -226,7 +231,8 @@ class LeaderboardRepository(
             existingWins == clampedWins &&
             existingGames == clampedGames &&
             existingCaptures == clampedCaptures &&
-            existingStreak == clampedStreak
+            existingStreak == clampedStreak &&
+            existingSeason == seasonKey
           ) {
             return@runTransaction
           }
@@ -240,6 +246,7 @@ class LeaderboardRepository(
             "gamesPlayed" to clampedGames,
             "totalCaptures" to clampedCaptures,
             "bestStreak" to clampedStreak,
+            "seasonKey" to seasonKey,
             "updatedAt" to FieldValue.serverTimestamp(),
           )
           tx.update(docRef, updatePayload)

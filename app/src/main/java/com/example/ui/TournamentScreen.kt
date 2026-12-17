@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -35,11 +36,13 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -115,10 +118,10 @@ fun TournamentScreen(
   onSimulateMatch: (String) -> Unit,
   onOpenReplay: () -> Unit,
   stats: LudoStats = LudoStats(),
-  onOpenProfileCustomization: () -> Unit = {},
-  onOpenOnlineCoinCup: () -> Unit = {},
+  onOpenOfflineSetup: () -> Unit = {},
 ) {
   BackHandler(onBack = onBack)
+  var showModeDropdown by remember { mutableStateOf(false) }
 
   Scaffold(
     containerColor = Color.Transparent,
@@ -236,7 +239,60 @@ fun TournamentScreen(
               }
             }
 
-            if (activeTournament != null) {
+            if (activeTournament == null) {
+              Box {
+                Surface(
+                  modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { showModeDropdown = true }
+                    .testTag("tournament_mode_selector_button"),
+                  shape = RoundedCornerShape(14.dp),
+                  color = GoldAccent,
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    Text(
+                      text = "Tournament",
+                      style = MaterialTheme.typography.labelLarge,
+                      color = Color(0xFF231900),
+                      fontWeight = FontWeight.ExtraBold,
+                    )
+                    Icon(
+                      imageVector = Icons.Rounded.KeyboardArrowDown,
+                      contentDescription = "Switch between Offline Match and Tournament",
+                      tint = Color(0xFF231900),
+                      modifier = Modifier.size(18.dp),
+                    )
+                  }
+                }
+
+                DropdownMenu(
+                  expanded = showModeDropdown,
+                  onDismissRequest = { showModeDropdown = false },
+                  containerColor = ArenaSurfaceElevated,
+                ) {
+                  DropdownMenuItem(
+                    text = { Text("Offline Match", color = ArenaTextPrimary, fontWeight = FontWeight.SemiBold) },
+                    leadingIcon = { Icon(Icons.Rounded.SportsEsports, contentDescription = null, tint = GoldAccent) },
+                    onClick = {
+                      showModeDropdown = false
+                      onOpenOfflineSetup()
+                    },
+                    modifier = Modifier.testTag("tournament_switch_offline_option"),
+                  )
+                  DropdownMenuItem(
+                    text = { Text("Tournament", color = GoldAccent, fontWeight = FontWeight.Bold) },
+                    leadingIcon = { Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = GoldAccent) },
+                    trailingIcon = { Icon(Icons.Rounded.Check, contentDescription = null, tint = GoldAccent) },
+                    onClick = { showModeDropdown = false },
+                  )
+                }
+              }
+            } else {
               OutlinedButton(
                 onClick = onResetTournament,
                 modifier = Modifier
@@ -257,12 +313,6 @@ fun TournamentScreen(
           }
 
           if (activeTournament == null) {
-            PlayerLoadoutBannerCard(
-              stats = stats,
-              displayNameOverride = setup.participants.firstOrNull()?.takeIf { !it.isBot }?.name,
-              onClick = onOpenProfileCustomization,
-              modifier = Modifier.testTag("tournament_customize_profile_button"),
-            )
             TournamentSetupContent(
               setup = setup,
               onParticipantCountSelected = onParticipantCountSelected,

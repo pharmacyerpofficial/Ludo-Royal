@@ -140,8 +140,15 @@ fun GameScreen(
   onExitToMenu: () -> Unit,
   onToggleMute: () -> Unit,
   onOpenRules: () -> Unit,
+  onOfflineMatchCompleted: () -> Unit = {},
 ) {
   var showBoardThemesDialog by remember { mutableStateOf(false) }
+
+  LaunchedEffect(gameState.phase) {
+    if (gameState.phase == TurnPhase.GAME_OVER && !gameState.isRemoteMatch) {
+      onOfflineMatchCompleted()
+    }
+  }
 
   BackHandler {
     when {
@@ -728,14 +735,6 @@ private fun PlayerHudCard(
 
   val homeCount = tokens.count { it.isFinished }
   val teamTag = if (teamMode) "T${player.teamId + 1} • " else ""
-  val cardRollClickable = isCurrentTurn && canHumanRoll && !isRolling
-  val cardInteraction = remember { MutableInteractionSource() }
-  val cardPressed by cardInteraction.collectIsPressedAsState()
-  val cardPressScale by animateFloatAsState(
-    targetValue = if (cardPressed) 0.96f else 1f,
-    animationSpec = spring(stiffness = Spring.StiffnessHigh),
-    label = "hudCardPressScale",
-  )
 
   Surface(
     modifier = modifier
@@ -745,27 +744,10 @@ private fun PlayerHudCard(
           compact -> 60.dp
           else -> 72.dp
         },
-      )
-      .graphicsLayer {
-        scaleX = cardPressScale
-        scaleY = cardPressScale
-      }
-      .clip(RoundedCornerShape(16.dp))
-      .then(
-        if (cardRollClickable) {
-          Modifier.clickable(
-            interactionSource = cardInteraction,
-            indication = LocalIndication.current,
-            role = Role.Button,
-            onClick = onRollDice,
-          )
-        } else {
-          Modifier
-        },
       ),
     shape = RoundedCornerShape(16.dp),
     color = containerColor,
-    shadowElevation = if (isCurrentTurn) 10.dp else 4.dp,
+    shadowElevation = if (isCurrentTurn) 6.dp else 2.dp,
     border = BorderStroke(if (isCurrentTurn) 2.dp else 1.dp, borderColor),
   ) {
     if (isDoubleDice) {
@@ -1053,16 +1035,6 @@ private fun PlayerDiceBox(
         width = if (isCurrentTurn) 1.8.dp else 1.dp,
         color = borderColor,
         shape = boxShape,
-      )
-      .then(
-        if (isCurrentTurn && canHumanRoll && !isRolling) {
-          Modifier.clickable(
-            role = Role.Button,
-            onClick = onRollDice,
-          )
-        } else {
-          Modifier
-        },
       )
       .testTag("dice_box_${playerColor.name.lowercase()}"),
     contentAlignment = Alignment.Center,
@@ -1361,19 +1333,16 @@ fun AnimatedDieButton(
 
         // Glowing turn highlight halo when ready for human tap or selected choice
         if ((isReadyToRoll && !isRolling) || isSelected) {
-          val haloAlpha = if (isSelected) 0.55f else 0.42f * glowPulse
+          val haloAlpha = if (isSelected) 0.42f else 0.30f * glowPulse
           val haloRadius = size.minDimension * (0.64f + 0.08f * glowPulse)
           drawCircle(
-            brush = Brush.radialGradient(
-              colors = listOf(
-                GoldAccent.copy(alpha = haloAlpha),
-                accentColor.copy(alpha = 0.32f * glowPulse),
-                Color.Transparent,
-              ),
-              center = center,
-              radius = haloRadius * 1.25f,
-            ),
-            radius = haloRadius * 1.25f,
+            color = accentColor.copy(alpha = 0.22f * glowPulse),
+            radius = haloRadius * 1.2f,
+            center = center,
+          )
+          drawCircle(
+            color = GoldAccent.copy(alpha = haloAlpha),
+            radius = haloRadius * 0.84f,
             center = center,
           )
         }
@@ -1383,15 +1352,7 @@ fun AnimatedDieButton(
           val burstRadius = size.minDimension * (0.50f + 0.38f * sixAnim)
           val burstAlpha = (1f - sixAnim).coerceIn(0f, 1f)
           drawCircle(
-            brush = Brush.radialGradient(
-              colors = listOf(
-                GoldAccent.copy(alpha = 0.62f * burstAlpha),
-                GoldAccent.copy(alpha = 0.18f * burstAlpha),
-                Color.Transparent,
-              ),
-              center = center,
-              radius = burstRadius,
-            ),
+            color = GoldAccent.copy(alpha = 0.28f * burstAlpha),
             radius = burstRadius,
             center = center,
           )
@@ -1403,11 +1364,6 @@ fun AnimatedDieButton(
           )
         }
       }
-      .graphicsLayer {
-        translationY = -totalLiftDp.dp.toPx() - 1.dp.toPx()
-        scaleX = totalScale
-        scaleY = totalScale
-      }
       .clickable(
         enabled = clickable,
         interactionSource = dieInteraction,
@@ -1415,6 +1371,11 @@ fun AnimatedDieButton(
         role = Role.Button,
         onClick = onClick,
       )
+      .graphicsLayer {
+        translationY = -totalLiftDp.dp.toPx() - 1.dp.toPx()
+        scaleX = totalScale
+        scaleY = totalScale
+      }
       .semantics {
         contentDescription = when {
           isRolling -> "Rolling dice"
@@ -2019,6 +1980,46 @@ internal fun diceThemeColors(diceThemeId: String): DiceThemeColors {
       onePip = Color(0xFFFFD54F),
       glowRim = Color(0xFFFF5722),
       materialStyle = DiceMaterialStyle.NEON_CIRCUIT,
+    )
+    "dice_obsidian_flame" -> DiceThemeColors(
+      baseFace = Color(0xFF1C1014),
+      lip = Color(0xFF7F1D1D),
+      standardPip = Color(0xFFFF5252),
+      onePip = Color(0xFFFFCA28),
+      glowRim = Color(0xFFFF5252),
+      materialStyle = DiceMaterialStyle.NEON_CIRCUIT,
+    )
+    "dice_cyber_holo" -> DiceThemeColors(
+      baseFace = Color(0xFF0A1D38),
+      lip = Color(0xFF0284C7),
+      standardPip = Color(0xFF38BDF8),
+      onePip = Color(0xFF00F5D4),
+      glowRim = Color(0xFF38BDF8),
+      materialStyle = DiceMaterialStyle.NEON_CIRCUIT,
+    )
+    "dice_pearl_gold" -> DiceThemeColors(
+      baseFace = Color(0xFFF6EFE0),
+      lip = Color(0xFFD4A338),
+      standardPip = Color(0xFF7C5313),
+      onePip = Color(0xFFB71C1C),
+      glowRim = Color(0xFFFFD54F),
+      materialStyle = DiceMaterialStyle.METALLIC,
+    )
+    "dice_jade_imperial" -> DiceThemeColors(
+      baseFace = Color(0xFF0E4A39),
+      lip = Color(0xFF062C22),
+      standardPip = Color(0xFFFFE066),
+      onePip = Color(0xFF5EEAD4),
+      glowRim = Color(0xFF5EEAD4),
+      materialStyle = DiceMaterialStyle.METALLIC,
+    )
+    "dice_starlight_prism" -> DiceThemeColors(
+      baseFace = Color(0xFF20134D),
+      lip = Color(0xFF4C1D95),
+      standardPip = Color(0xFFE879F9),
+      onePip = Color(0xFFFFE066),
+      glowRim = Color(0xFFE879F9),
+      materialStyle = DiceMaterialStyle.METALLIC,
     )
     else -> DiceThemeColors(
       baseFace = Color(0xFFFFFCF5),

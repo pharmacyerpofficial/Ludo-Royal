@@ -30,12 +30,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.LastPage
+import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.FirstPage
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.LastPage
-import androidx.compose.material.icons.rounded.ListAlt
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -432,7 +432,7 @@ private fun ReplayTopBar(
       ),
     ) {
       Icon(
-        imageVector = Icons.Rounded.ListAlt,
+        imageVector = Icons.AutoMirrored.Rounded.ListAlt,
         contentDescription = "Open move log",
         modifier = Modifier.size(16.dp),
       )
@@ -699,7 +699,7 @@ private fun ReplayTransportDock(
             contentColor = ArenaTextPrimary,
           ),
         ) {
-          Icon(imageVector = Icons.Rounded.LastPage, contentDescription = "Jump to end")
+          Icon(imageVector = Icons.AutoMirrored.Rounded.LastPage, contentDescription = "Jump to end")
         }
 
         Surface(

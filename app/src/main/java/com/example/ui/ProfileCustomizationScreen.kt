@@ -111,6 +111,7 @@ fun ProfileCustomizationScreen(
   onBack: () -> Unit,
   onSaveLoadout: (playerName: String, avatarId: Int, diceThemeId: String) -> Unit,
   onUnlockAndEquipDice: (diceId: String, cost: Int) -> Unit,
+  onUnlockAndEquipAvatar: (avatarShopId: String, cost: Int) -> Unit = { _, _ -> },
   onEquipBadge: (String) -> Unit,
   onOpenTokenCustomization: (() -> Unit)? = null,
 ) {
@@ -575,21 +576,37 @@ fun ProfileCustomizationScreen(
                 ) {
                   rowOptions.forEach { option ->
                     val isSelected = draftAvatarId == option.id
+                    val isOwned = option.shopId == null ||
+                      option.shopId in stats.unlockedItems ||
+                      option.cost == 0
+                    val canAfford = !isOwned && stats.isBackendEconomySynced && stats.coins >= option.cost
                     val optionPal = option.color.palette()
                     Surface(
                       modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 74.dp)
+                        .heightIn(min = 82.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable(role = Role.Button) {
-                          draftAvatarId = option.id
+                        .clickable(enabled = isOwned || canAfford, role = Role.Button) {
+                          if (isOwned) {
+                            draftAvatarId = option.id
+                          } else if (option.shopId != null && canAfford) {
+                            onUnlockAndEquipAvatar(option.shopId, option.cost)
+                          }
                         }
                         .testTag("profile_custom_avatar_${option.id}"),
                       shape = RoundedCornerShape(16.dp),
-                      color = if (isSelected) optionPal.primary.copy(alpha = 0.2f) else ArenaSurfaceElevated,
+                      color = when {
+                        isSelected -> optionPal.primary.copy(alpha = 0.2f)
+                        !isOwned -> ArenaSurfaceElevated.copy(alpha = 0.72f)
+                        else -> ArenaSurfaceElevated
+                      },
                       border = BorderStroke(
                         width = if (isSelected) 2.dp else 1.dp,
-                        color = if (isSelected) GoldAccent else ArenaOutline,
+                        color = when {
+                          isSelected -> GoldAccent
+                          !isOwned && canAfford -> GoldAccent.copy(alpha = 0.55f)
+                          else -> ArenaOutline
+                        },
                       ),
                     ) {
                       Column(
@@ -597,7 +614,7 @@ fun ProfileCustomizationScreen(
                           .fillMaxWidth()
                           .padding(vertical = 8.dp, horizontal = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                       ) {
                         Box(
                           modifier = Modifier
@@ -609,7 +626,11 @@ fun ProfileCustomizationScreen(
                           Icon(
                             imageVector = option.icon,
                             contentDescription = option.title,
-                            tint = if (isSelected) optionPal.onPrimary else optionPal.highlight,
+                            tint = when {
+                              isSelected -> optionPal.onPrimary
+                              isOwned -> optionPal.highlight
+                              else -> ArenaTextSecondary
+                            },
                             modifier = Modifier.size(20.dp),
                           )
                         }
@@ -621,6 +642,25 @@ fun ProfileCustomizationScreen(
                           maxLines = 1,
                           overflow = TextOverflow.Ellipsis,
                         )
+                        if (!isOwned) {
+                          Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                          ) {
+                            Icon(
+                              imageVector = if (canAfford) Icons.Rounded.MonetizationOn else Icons.Rounded.Lock,
+                              contentDescription = if (canAfford) "Unlock for ${option.cost} Coins" else "Locked",
+                              tint = if (canAfford) GoldAccent else ArenaTextSecondary,
+                              modifier = Modifier.size(11.dp),
+                            )
+                            Text(
+                              text = "${option.cost}",
+                              style = MaterialTheme.typography.labelSmall,
+                              color = if (canAfford) GoldAccent else ArenaTextSecondary,
+                              fontWeight = FontWeight.Bold,
+                            )
+                          }
+                        }
                       }
                     }
                   }
@@ -921,11 +961,14 @@ internal fun PlayerLoadoutBannerCard(
   val avatar = avatarOptionFor(stats.avatarId)
   val avatarPal = avatar.color.palette()
   val effectiveName = displayNameOverride?.trim()?.ifEmpty { stats.profileName } ?: stats.profileName
+  val boardTitle = boardSkinTitle(stats.equippedBoardTheme)
   val diceTitle = diceSkinTitle(stats.equippedDiceTheme)
+  val tokenTitle = tokenSkinTitle(stats.equippedTokenStyle)
 
   Card(
     modifier = modifier
       .fillMaxWidth()
+      .heightIn(min = 64.dp)
       .clip(RoundedCornerShape(18.dp))
       .clickable(role = Role.Button, onClick = onClick),
     shape = RoundedCornerShape(18.dp),
@@ -937,7 +980,7 @@ internal fun PlayerLoadoutBannerCard(
         .fillMaxWidth()
         .padding(horizontal = 14.dp, vertical = 10.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Box(
         modifier = Modifier
@@ -955,35 +998,80 @@ internal fun PlayerLoadoutBannerCard(
         )
       }
 
-      Column(modifier = Modifier.weight(1f)) {
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Text(
+            text = effectiveName,
+            style = MaterialTheme.typography.titleSmall,
+            color = ArenaTextPrimary,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+          Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = ArenaSurfaceElevated,
+          ) {
+            Text(
+              text = stats.rankTitle,
+              style = MaterialTheme.typography.labelSmall,
+              color = GoldAccent,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+            )
+          }
+        }
         Text(
-          text = effectiveName,
-          style = MaterialTheme.typography.titleSmall,
-          color = ArenaTextPrimary,
-          fontWeight = FontWeight.Bold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-          text = "${avatar.title} • $diceTitle",
-          style = MaterialTheme.typography.bodySmall,
+          text = "$boardTitle • $diceTitle • $tokenTitle",
+          style = MaterialTheme.typography.labelSmall,
           color = ArenaTextSecondary,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
       }
 
-      Box(
-        modifier = Modifier
-          .size(34.dp)
-          .clip(RoundedCornerShape(9.dp))
-          .background(ArenaSurfaceElevated)
-          .border(1.dp, GoldAccent.copy(alpha = 0.5f), RoundedCornerShape(9.dp))
-          .padding(4.dp),
-        contentAlignment = Alignment.Center,
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
       ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-          drawDieFace(value = 5, diceThemeId = stats.equippedDiceTheme)
+        Box(
+          modifier = Modifier
+            .size(30.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(ArenaSurfaceElevated)
+            .border(1.dp, GoldAccent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+            .padding(3.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Canvas(modifier = Modifier.fillMaxSize()) {
+            drawDieFace(value = 5, diceThemeId = stats.equippedDiceTheme)
+          }
+        }
+        Box(
+          modifier = Modifier
+            .size(30.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(ArenaSurfaceElevated)
+            .border(1.dp, GoldAccent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+            .padding(3.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Canvas(modifier = Modifier.fillMaxSize()) {
+            drawTokenPiece(
+              center = center,
+              radius = size.minDimension * 0.44f,
+              color = com.example.game.PlayerColor.RED,
+              tokenStyleId = stats.equippedTokenStyle,
+            )
+          }
         }
       }
 
@@ -992,7 +1080,7 @@ internal fun PlayerLoadoutBannerCard(
         color = GoldAccent.copy(alpha = 0.16f),
       ) {
         Text(
-          text = "Customize",
+          text = "Style",
           style = MaterialTheme.typography.labelMedium,
           color = GoldAccent,
           fontWeight = FontWeight.Bold,

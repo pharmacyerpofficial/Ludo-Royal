@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -9,11 +10,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
+import com.example.ads.AdMobManager
 import com.example.data.AchievementsCatalog
+import com.example.data.AdPlacementConfig
 import com.example.data.CoinEconomyCatalog
 import com.example.data.DailyLoginCatalog
 import com.example.data.DailyMissionType
 import com.example.data.DailyQuestConstants
+import com.example.data.LudoLeagueSystem
 import com.example.data.LudoStats
 import com.example.data.LudoStatsRepository
 import com.example.data.MatchReplay
@@ -28,6 +32,8 @@ import com.example.data.OnlineTournamentParticipant
 import com.example.data.ProfileBadge
 import com.example.data.ReplayEventType
 import com.example.data.ReplayFrame
+import com.example.data.ReportReason
+import com.example.data.SeasonSystem
 import com.example.data.ShopCategory
 import com.example.data.UserProfile
 import com.example.game.AiDifficulty
@@ -89,7 +95,7 @@ class ExampleRobolectricTest {
     assertEquals(0, before.coins)
     assertFalse(before.isBackendEconomySynced)
 
-    // Offline human win -> local stats increment, 0 Coins, 0 trophies
+    // Offline human win -> zero offline stats saved, 0 Coins, 0 trophies
     val offlineBreakdown = repo.recordMatchResult(
       players = offlinePlayers,
       winningColors = listOf(PlayerColor.RED),
@@ -103,8 +109,10 @@ class ExampleRobolectricTest {
     val afterOfflineWin = repo.statsFlow.first()
     assertEquals(0, afterOfflineWin.coins)
     assertEquals(0, afterOfflineWin.leagueTrophies)
-    assertEquals(1, afterOfflineWin.gamesPlayed)
-    assertEquals(1, afterOfflineWin.gamesWon)
+    assertEquals(0, afterOfflineWin.gamesPlayed)
+    assertEquals(0, afterOfflineWin.gamesWon)
+    assertEquals(0, afterOfflineWin.vsAiPlayed)
+    assertEquals(0, afterOfflineWin.passAndPlayPlayed)
 
     // Friends / Private online room win -> 0 Coins, 0 trophies, 0 ranked stats
     val onlineTwoHumans = listOf(
@@ -450,7 +458,7 @@ class ExampleRobolectricTest {
     assertEquals(9, afterProfile.avatarId)
 
     repo.updateProfile(name = "Ace", avatarId = 99)
-    assertEquals(11, repo.statsFlow.first().avatarId)
+    assertEquals(LudoStats.MAX_AVATAR_ID, repo.statsFlow.first().avatarId)
 
     // Paid dice skin cannot be equipped unless present in cloud unlocks
     assertFalse(repo.equipCosmeticLocally("dice_ruby", ShopCategory.DICE, cloudUnlockedItems = emptySet()))
@@ -849,10 +857,37 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("welcome_play_button").performClick()
     composeTestRule.waitForIdle()
 
-    // Enter Offline Setup -> check Local Tournament card -> launch match
+    // Enter Offline Setup -> verify clean UI (no offline stats card, no loadout card), mode switcher, top-right Rules, 1-player start + add, and tokens dropdown
     composeTestRule.onNodeWithTag("menu_offline_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("offline_local_tournament_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("offline_stats_banner").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("offline_customize_profile_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("offline_mode_selector_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("offline_rules_top_button").assertIsDisplayed()
+
+    // Switch Offline <-> Tournament from top mode button
+    composeTestRule.onNodeWithTag("offline_mode_selector_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("mode_option_tournament").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("tournament_screen").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("tournament_mode_selector_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("tournament_switch_offline_option").performClick()
+    composeTestRule.waitForIdle()
+
+    // Initially shows 1 player + "+ Add Player" button; tapping add reveals Player 2
+    composeTestRule.onNodeWithTag("seat_card_0").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("seat_card_1").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("offline_add_player_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("seat_card_1").performScrollTo().assertIsDisplayed()
+
+    // Tokens selector button opens navigation/dropdown choices
+    composeTestRule.onNodeWithTag("offline_tokens_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("token_count_2").performClick()
+    composeTestRule.waitForIdle()
 
     // Start offline match
     composeTestRule.onNodeWithTag("start_game_button").performClick()
@@ -881,4 +916,234 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("pause_board_themes_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("pause_rules_button").assertIsDisplayed()
   }
+
+  @Test
+  fun `monthly season reset decays trophies and rank down while preserving career wins`() = runBlocking {
+    assertEquals(0, SeasonSystem.decayTrophiesForNewMonth(15))
+    assertEquals(50, SeasonSystem.decayTrophiesForNewMonth(100))
+    assertEquals(750, SeasonSystem.decayTrophiesForNewMonth(1510))
+    assertEquals(1500, SeasonSystem.decayTrophiesForNewMonth(6000))
+    assertTrue(SeasonSystem.shouldRollOverSeason("2026-11", "2026-12"))
+    assertFalse(SeasonSystem.shouldRollOverSeason("2026-12", "2026-12"))
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = LudoStatsRepository(context)
+    repo.resetStats()
+
+    val startSeason = repo.statsFlow.first().seasonKey.ifBlank { SeasonSystem.currentUtcSeasonKey() }
+    val nextSeason = java.time.YearMonth.parse(startSeason).plusMonths(1).toString()
+
+    // Current season does not roll over yet; earn high trophies via online matches
+    assertFalse(repo.ensureCurrentSeason(startSeason))
+    val onlineTwoHumans = listOf(
+      PlayerConfig(seatIndex = 0, color = PlayerColor.RED, name = "Champ", isAi = false),
+      PlayerConfig(seatIndex = 1, color = PlayerColor.GREEN, name = "Opponent", isAi = false),
+    )
+    repeat(10) {
+      repo.recordMatchResult(
+        players = onlineTwoHumans,
+        winningColors = listOf(PlayerColor.RED),
+        totalTurns = 18,
+        humanCaptures = 3,
+        humanSixes = 4,
+        isOnlineMatch = true,
+        isQuickOnlineMatch = true,
+        localPlayerColor = PlayerColor.RED,
+        localPlayerRank = 1,
+      )
+    }
+
+    val beforeRollover = repo.statsFlow.first()
+    val beforeTrophies = LudoLeagueSystem.computeTrophies(beforeRollover)
+    assertTrue(beforeTrophies >= 500)
+    assertEquals(10, beforeRollover.quickOnlineWins)
+
+    // Rolling over into next UTC month resets trophies & rank down while preserving career online wins
+    assertTrue(repo.ensureCurrentSeason(nextSeason))
+    val afterRollover = repo.statsFlow.first()
+    val afterTrophies = LudoLeagueSystem.computeTrophies(afterRollover)
+    assertEquals(nextSeason, afterRollover.seasonKey)
+    assertEquals(SeasonSystem.decayTrophiesForNewMonth(beforeTrophies), afterTrophies)
+    assertTrue(afterTrophies < beforeTrophies)
+    assertEquals(10, afterRollover.quickOnlineWins)
+    assertEquals(10, afterRollover.gamesWon)
+  }
+
+  @Test
+  fun `playtime accumulation formatting and local erasure for account deletion behave properly`() = runBlocking {
+    assertEquals("45s", SeasonSystem.formatPlayTimeDuration(45))
+    assertEquals("2m 5s", SeasonSystem.formatPlayTimeDuration(125))
+    assertEquals("1h 1m", SeasonSystem.formatPlayTimeDuration(3660))
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = LudoStatsRepository(context)
+    repo.clearAllForAccountDeletion()
+    repo.updateProfile("Tester", 4)
+    repo.addPlayTimeAndSession(deltaSeconds = 320L, incrementSession = true)
+    repo.addPlayTimeAndSession(deltaSeconds = 80L, incrementSession = true)
+
+    val recorded = repo.statsFlow.first()
+    assertEquals(400L, recorded.totalPlayTimeSeconds)
+    assertEquals(2, recorded.sessionsPlayed)
+    assertEquals("Tester", recorded.profileName)
+
+    repo.clearAllForAccountDeletion()
+    val erased = repo.statsFlow.first()
+    assertEquals(0L, erased.totalPlayTimeSeconds)
+    assertEquals(0, erased.sessionsPlayed)
+    assertEquals("Player 1", erased.profileName)
+    assertEquals(0, erased.avatarId)
+    assertEquals(0, erased.gamesPlayed)
+  }
+
+  @Test
+  fun `profile displays play store privacy dialog and strictly hides admin console when unsigned`() {
+    assertEquals(ReportReason.CHEATING, ReportReason.fromCode("cheating"))
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("welcome_play_button").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("nav_profile").performClick()
+    composeTestRule.waitForIdle()
+
+    // Admin console & delete account remain hidden for unauthenticated sessions
+    composeTestRule.onNodeWithTag("profile_admin_console_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("profile_delete_account_button").assertDoesNotExist()
+
+    // Privacy Policy & Data Safety modal is always accessible
+    composeTestRule.onNodeWithTag("profile_privacy_policy_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("privacy_policy_close_button").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+  }
+
+  @Test
+  fun `season rollover computes end-of-season bonus coins and stores pending bonus until cleared`() = runBlocking {
+    assertEquals(0, SeasonSystem.seasonEndBonusCoins(15))
+    assertEquals(25, SeasonSystem.seasonEndBonusCoins(20))
+    assertEquals(60, SeasonSystem.seasonEndBonusCoins(300))
+    assertEquals(125, SeasonSystem.seasonEndBonusCoins(650))
+    assertEquals(250, SeasonSystem.seasonEndBonusCoins(1180))
+    assertEquals(400, SeasonSystem.seasonEndBonusCoins(1950))
+    assertEquals(650, SeasonSystem.seasonEndBonusCoins(3150))
+    assertEquals(900, SeasonSystem.seasonEndBonusCoins(4100))
+    assertEquals(1500, SeasonSystem.seasonEndBonusCoins(4700))
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = LudoStatsRepository(context)
+    repo.resetStats()
+
+    val startSeason = repo.statsFlow.first().seasonKey.ifBlank { SeasonSystem.currentUtcSeasonKey() }
+    val nextSeason = java.time.YearMonth.parse(startSeason).plusMonths(1).toString()
+
+    val onlineTwoHumans = listOf(
+      PlayerConfig(seatIndex = 0, color = PlayerColor.RED, name = "Champ", isAi = false),
+      PlayerConfig(seatIndex = 1, color = PlayerColor.GREEN, name = "Opponent", isAi = false),
+    )
+    repeat(6) {
+      repo.recordMatchResult(
+        players = onlineTwoHumans,
+        winningColors = listOf(PlayerColor.RED),
+        totalTurns = 16,
+        humanCaptures = 3,
+        humanSixes = 4,
+        isOnlineMatch = true,
+        isQuickOnlineMatch = true,
+        localPlayerColor = PlayerColor.RED,
+        localPlayerRank = 1,
+      )
+    }
+
+    val beforeRolloverTrophies = LudoLeagueSystem.computeTrophies(repo.statsFlow.first())
+    val rollover = repo.ensureCurrentSeasonWithRollover(nextSeason)
+    assertTrue(rollover.rolledOver)
+    assertEquals(startSeason, rollover.previousSeasonKey)
+    assertEquals(nextSeason, rollover.newSeasonKey)
+    assertEquals(beforeRolloverTrophies, rollover.previousTrophies)
+    assertEquals(SeasonSystem.seasonEndBonusCoins(beforeRolloverTrophies), rollover.bonusCoins)
+
+    val pending = repo.getPendingSeasonBonus()
+    assertEquals(startSeason, pending?.first)
+    assertEquals(beforeRolloverTrophies, pending?.second)
+
+    repo.clearPendingSeasonBonus(startSeason)
+    assertEquals(null, repo.getPendingSeasonBonus())
+  }
+
+  @Test
+  fun `simplified hub and profile keep superficial equipped style strip visible with deep customizer buttons`() {
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("welcome_play_button").performClick()
+    composeTestRule.waitForIdle()
+
+    // Play tab no longer shows lobby customizer card and starts selected
+    composeTestRule.onNodeWithTag("nav_play").assertIsSelected()
+    composeTestRule.onNodeWithTag("play_customize_profile_card").assertDoesNotExist()
+
+    // Stats tab shows Online Career Stats only (no Offline Stats section) and nav_stats is selected
+    composeTestRule.onNodeWithTag("nav_stats").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("nav_stats").assertIsSelected()
+    composeTestRule.onNode(hasText("Offline Stats")).assertDoesNotExist()
+    composeTestRule.onNode(hasText("Online Career Stats")).performScrollTo().assertIsDisplayed()
+
+    // Profile tab shows Google Sign-In + simplified summary card + superficial style strip + deep studio buttons
+    composeTestRule.onNodeWithTag("nav_profile").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("nav_profile").assertIsSelected()
+    composeTestRule.onNodeWithTag("profile_google_signin_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("profile_summary_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("profile_equipped_style_strip").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("profile_open_customizer_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("profile_open_studio_button").performScrollTo().assertIsDisplayed()
+
+    // Opening deep customizer still works smoothly
+    composeTestRule.onNodeWithTag("profile_open_customizer_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("profile_custom_preview_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("profile_custom_name_input").assertIsDisplayed()
+  }
+
+  @Test
+  fun `paid skins across all categories paid avatars and ad placement config behave correctly`() = runBlocking {
+    // New paid skins across boards, dice, tokens, and avatars are priced in CoinEconomyCatalog
+    assertEquals(820, CoinEconomyCatalog.costOf("board_jade_dragon"))
+    assertEquals(3250, CoinEconomyCatalog.costOf("board_celestial_gold"))
+    assertEquals(720, CoinEconomyCatalog.costOf("dice_obsidian_flame"))
+    assertEquals(2750, CoinEconomyCatalog.costOf("dice_starlight_prism"))
+    assertEquals(620, CoinEconomyCatalog.costOf("token_samurai_helm"))
+    assertEquals(3150, CoinEconomyCatalog.costOf("token_astral_monarch"))
+    assertEquals(500, CoinEconomyCatalog.costOf("avatar_royal_dragon"))
+    assertEquals(2800, CoinEconomyCatalog.costOf("avatar_mythic_emperor"))
+
+    assertEquals(ShopCategory.AVATAR, CoinEconomyCatalog.categoryOf("avatar_royal_dragon"))
+    assertEquals(12, CoinEconomyCatalog.avatarIdForShopItem("avatar_royal_dragon"))
+    assertEquals("avatar_mythic_emperor", CoinEconomyCatalog.paidAvatarItemForId(19))
+
+    // Free avatars 0..11 are always owned; paid avatars 12..19 require corresponding unlocked item
+    assertTrue(CoinEconomyCatalog.isAvatarOwned(0, emptySet()))
+    assertTrue(CoinEconomyCatalog.isAvatarOwned(11, emptySet()))
+    assertFalse(CoinEconomyCatalog.isAvatarOwned(12, emptySet()))
+    assertTrue(CoinEconomyCatalog.isAvatarOwned(12, setOf("avatar_royal_dragon")))
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = LudoStatsRepository(context)
+    repo.resetStats()
+    assertFalse(repo.equipCosmeticLocally("avatar_royal_dragon", ShopCategory.AVATAR, cloudUnlockedItems = emptySet()))
+    assertTrue(repo.equipCosmeticLocally("avatar_royal_dragon", ShopCategory.AVATAR, cloudUnlockedItems = setOf("avatar_royal_dragon")))
+    assertEquals(12, repo.statsFlow.first().avatarId)
+
+    // AdPlacementConfig defaults, unit ID sanitization, and Robolectric AdMob guard
+    val defaultAds = AdPlacementConfig()
+    assertTrue(defaultAds.adsEnabled)
+    assertEquals(25, AdPlacementConfig.REWARDED_AD_COINS)
+    assertEquals(3, AdPlacementConfig.MAX_REWARDED_ADS_PER_DAY)
+    assertEquals(
+      AdPlacementConfig.DEFAULT_TEST_BANNER_ID,
+      AdPlacementConfig.sanitizeAdUnitId("   ", AdPlacementConfig.DEFAULT_TEST_BANNER_ID),
+    )
+    assertTrue(AdMobManager.isRobolectricEnvironment())
+  }
 }
+
