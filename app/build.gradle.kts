@@ -16,8 +16,24 @@ android {
     applicationId = "com.aistudio.ludoroyale.kvnxqp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    val resolvedVersionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull()
+      ?: System.getenv("APP_VERSION_CODE")?.toIntOrNull()
+      ?: 1
+    val resolvedVersionName = (project.findProperty("appVersionName") as? String)?.takeIf { it.isNotBlank() }
+      ?: System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
+      ?: "1.0"
+    versionCode = resolvedVersionCode
+    versionName = resolvedVersionName
+
+    val resolvedAdMobAppId = (project.findProperty("ADMOB_APP_ID") as? String)?.takeIf { it.isNotBlank() }
+      ?: System.getenv("ADMOB_APP_ID")?.takeIf { it.isNotBlank() }
+      ?: "ca-app-pub-3940256099942544~3347511713"
+    manifestPlaceholders["ADMOB_APP_ID"] = resolvedAdMobAppId
+    buildConfigField(
+      "boolean",
+      "ADMOB_USING_TEST_IDS",
+      (resolvedAdMobAppId == "ca-app-pub-3940256099942544~3347511713").toString(),
+    )
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -135,7 +151,7 @@ dependencies {
   implementation(libs.play.services.ads)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
-  // implementation(libs.okhttp)
+  implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

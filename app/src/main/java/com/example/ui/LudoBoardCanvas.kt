@@ -380,11 +380,43 @@ fun LudoBoardCanvas(
   )
 
   val burstAnim = remember { Animatable(0f) }
+  val shakeAnim = remember { Animatable(0f) }
   LaunchedEffect(captureBurst?.id) {
     if (captureBurst != null) {
       burstAnim.snapTo(0f)
       burstAnim.animateTo(1f, tween(durationMillis = 480, easing = FastOutSlowInEasing))
     }
+  }
+  LaunchedEffect(captureBurst?.id) {
+    if (captureBurst != null) {
+      shakeAnim.snapTo(0f)
+      shakeAnim.animateTo(1f, tween(durationMillis = 360))
+    }
+  }
+
+  var previousMovingTokens by remember { mutableStateOf<Pair<PlayerColor, List<Int>>?>(null) }
+  var landedHighlightCoords by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+  val landRippleAnim = remember { Animatable(1f) }
+  LaunchedEffect(activeMovingTokens, tokens) {
+    val prev = previousMovingTokens
+    if (prev != null && activeMovingTokens == null) {
+      val landedToken = tokens[prev.first]?.firstOrNull { it.id in prev.second }
+      if (landedToken != null && landedToken.progress >= 0) {
+        val norm = BoardGeometry.tokenCenterNormalized(
+          color = landedToken.color,
+          tokenId = landedToken.id,
+          progress = landedToken.progress,
+          layout = layout,
+          tokensPerPlayer = rules.tokensPerPlayer,
+          finishedSlotIndex = 0,
+          boardSlot = landedToken.boardSlot,
+        )
+        landedHighlightCoords = norm
+        landRippleAnim.snapTo(0f)
+        landRippleAnim.animateTo(1f, tween(durationMillis = 300, easing = FastOutSlowInEasing))
+      }
+    }
+    previousMovingTokens = activeMovingTokens
   }
 
   val playerByColor = remember(players) { players.associateBy { it.color } }
@@ -513,6 +545,12 @@ fun LudoBoardCanvas(
       .graphicsLayer {
         cameraDistance = 18f * density.density
         rotationX = 4.5f
+        val sp = shakeAnim.value
+        if (sp > 0f && sp < 1f) {
+          val amp = (1f - sp) * 8.dp.toPx()
+          translationX = (sin(sp * 6.0 * PI) * amp).toFloat()
+          translationY = (cos(sp * 5.0 * PI) * amp * 0.45).toFloat()
+        }
       }
       .drawBehind {
         // Subtle 3D extruded cabinet base thickness underneath the tilted board
@@ -746,6 +784,20 @@ fun LudoBoardCanvas(
           radius = radius * 0.65f,
           center = burstCenter,
           style = Stroke(width = cell * 0.08f),
+        )
+      }
+
+      // Finite landing shockwave ripple after token step arrives
+      val landCoords = landedHighlightCoords
+      val rippleProgress = landRippleAnim.value
+      if (landCoords != null && rippleProgress > 0f && rippleProgress < 1f) {
+        val rippleAlpha = (1f - rippleProgress).coerceIn(0f, 1f) * 0.75f
+        val rippleCenter = Offset(landCoords.first * boardSize, landCoords.second * boardSize)
+        drawCircle(
+          color = GoldAccent.copy(alpha = rippleAlpha),
+          radius = cell * (0.28f + rippleProgress * 0.55f),
+          center = rippleCenter,
+          style = Stroke(width = cell * 0.09f),
         )
       }
 

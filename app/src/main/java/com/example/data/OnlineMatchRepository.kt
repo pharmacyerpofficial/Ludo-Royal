@@ -64,7 +64,14 @@ data class OnlineRoom(
   val tournamentId: String = "",
   val tournamentMatchId: String = "",
   val seq: Int = 0,
+  val botCount: Int = 0,
+  val botBackfillUsed: Boolean = false,
+  val rematchRoomCode: String = "",
+  val createdAtMs: Long = 0L,
   val updatedAtMs: Long = 0L,
+  val presenceByUid: Map<String, Long> = emptyMap(),
+  val graceDeadlineByUid: Map<String, Long> = emptyMap(),
+  val disconnectedUids: List<String> = emptyList(),
 ) {
   val isQuickMatch: Boolean
     get() = matchMode == "random" || matchMode == "quick"
@@ -150,12 +157,16 @@ data class OnlineEvent(
 class OnlineMatchRepository(
   private val db: FirebaseFirestore,
   private val auth: FirebaseAuth = Firebase.auth,
+  private val backendApi: BackendApiClient = BackendApiClient(),
 ) {
   constructor(context: Context) : this(
     FirebaseFirestore.getInstance(
       context.applicationContext.getString(R.string.firestore_database_id),
     ),
   )
+
+  val isTrustedBackendConfigured: Boolean
+    get() = backendApi.isConfigured()
 
   private fun requireUserId(): String {
     return auth.currentUser?.uid
@@ -698,12 +709,19 @@ class OnlineMatchRepository(
   suspend fun startMatch(
     room: OnlineRoom,
     hostTokenStyle: String? = null,
+    backfillBots: Boolean = false,
   ): Result<MatchConfig> {
     val docRef = db.collection("online_rooms").document(room.roomCode)
     return try {
       val uid = requireUserId()
       check(room.hostUid == uid) { "Only host can start match." }
-      check(room.memberUids.size >= 2) { "At least 2 online players are needed to start." }
+      if (backfillBots) {
+        check(room.isQuickMatch && room.memberUids.isNotEmpty()) {
+          "Bot backfill requires an active quick match room."
+        }
+      } else {
+        check(room.memberUids.size >= 2) { "At least 2 online players are needed to start." }
+      }
 
       val usedColors = mutableSetOf<PlayerColor>()
       val finalizedMembers = room.members.take(4).map { m ->
@@ -717,15 +735,24 @@ class OnlineMatchRepository(
         m.copy(color = c, tokenStyle = updatedTokenStyle)
       }
 
-      docRef.update(
-        mapOf(
-          "status" to "playing",
-          "publicListing" to false,
-          "members" to finalizedMembers.map(::encodeMember),
-          "seq" to 0,
-          "updatedAt" to FieldValue.serverTimestamp(),
-        ),
-      ).await()
+      if (backendApi.isConfigured()) {
+        if (hostTokenStyle != null) {
+          runCatching {
+            docRef.update("members", finalizedMembers.map(::encodeMember)).await()
+          }
+        }
+        backendApi.startMatch(room.roomCode, backfillBots = backfillBots).getOrThrow()
+      } else {
+        docRef.update(
+          mapOf(
+            "status" to "playing",
+            "publicListing" to false,
+            "members" to finalizedMembers.map(::encodeMember),
+            "seq" to 0,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        ).await()
+      }
 
       Result.success(room.copy(status = "playing", publicListing = false, members = finalizedMembers).buildMatchConfig())
     } catch (e: CancellationException) {
@@ -736,16 +763,78 @@ class OnlineMatchRepository(
     }
   }
 
+  suspend fun rollBackendDice(roomCode: String): Result<BackendMatchActionResponse> =
+    backendApi.rollDice(roomCode)
+
+  suspend fun selectBackendDie(roomCode: String, dieIndex: Int): Result<BackendMatchActionResponse> =
+    backendApi.selectDie(roomCode, dieIndex)
+
+  suspend fun moveBackendToken(
+    roomCode: String,
+    dieIndex: Int,
+    tokenId: Int,
+    promotionName: String = "",
+  ): Result<BackendMatchActionResponse> =
+    backendApi.moveToken(roomCode, dieIndex, tokenId, promotionName)
+
+  suspend fun skipBackendTurn(roomCode: String): Result<BackendMatchActionResponse> =
+    backendApi.skipTurn(roomCode)
+
+  suspend fun forfeitBackendMatch(roomCode: String): Result<BackendMatchActionResponse> =
+    backendApi.forfeitMatch(roomCode)
+
+  suspend fun sendHeartbeat(roomCode: String): Result<Unit> =
+    backendApi.heartbeatRoom(roomCode)
+
+  suspend fun markDisconnected(roomCode: String, targetUid: String = ""): Result<Long> =
+    backendApi.markPlayerDisconnected(roomCode, targetUid)
+
+  suspend fun claimDisconnectForfeit(roomCode: String, targetUid: String): Result<BackendMatchActionResponse> =
+    backendApi.claimDisconnectForfeit(roomCode, targetUid)
+
+  suspend fun createOrJoinRematch(
+    roomCode: String,
+    playerName: String,
+    avatarId: Int,
+    tokenStyle: String,
+  ): Result<String> = backendApi.createOrJoinRematch(roomCode, playerName, avatarId, tokenStyle)
+
+  suspend fun findActiveRejoinableRoom(): OnlineRoom? {
+    val uid = auth.currentUser?.uid ?: return null
+    val nowMs = System.currentTimeMillis()
+    return runCatching {
+      db.collection("online_rooms")
+        .whereArrayContains("memberUids", uid)
+        .limit(10)
+        .get()
+        .await()
+        .documents
+        .mapNotNull(::parseRoomStatic)
+        .firstOrNull { room ->
+          room.status == "playing" && (room.updatedAtMs == 0L || nowMs - room.updatedAtMs <= STALE_ACTIVE_ROOM_MS)
+        }
+    }.getOrNull()
+  }
+
+  /**
+   * Aborts/closes a waiting or abandoned room without declaring winners or stats.
+   * Competitive settlement ("finished") is strictly backend-only.
+   */
   suspend fun finishOrCloseRoom(
     roomCode: String,
-    finishStatus: String,
-    winnerUids: List<String> = emptyList(),
-    standingsUids: List<String> = winnerUids,
-    firstOpeningUid: String = "",
-    firstHomeUid: String = "",
-    dayKey: String = MatchRewardCalculator.currentDayKey(),
-    actionSummaryByUid: Map<String, OnlineActionSummary> = emptyMap(),
+    finishStatus: String = "closed",
+    @Suppress("UNUSED_PARAMETER") winnerUids: List<String> = emptyList(),
+    @Suppress("UNUSED_PARAMETER") standingsUids: List<String> = emptyList(),
+    @Suppress("UNUSED_PARAMETER") firstOpeningUid: String = "",
+    @Suppress("UNUSED_PARAMETER") firstHomeUid: String = "",
+    @Suppress("UNUSED_PARAMETER") dayKey: String = MatchRewardCalculator.currentDayKey(),
+    @Suppress("UNUSED_PARAMETER") actionSummaryByUid: Map<String, OnlineActionSummary> = emptyMap(),
   ): Result<Unit> {
+    if (finishStatus == "finished") {
+      return Result.failure(
+        IllegalStateException("Online match results must be settled by the trusted backend."),
+      )
+    }
     val docRef = db.collection("online_rooms").document(roomCode)
     return try {
       val uid = requireUserId()
@@ -755,26 +844,17 @@ class OnlineMatchRepository(
         val room = parseRoomStatic(snap) ?: return@runTransaction
         if (room.hostUid != uid) return@runTransaction
         if (room.status in setOf("finished", "closed")) return@runTransaction
-        val targetStatus = if (room.status == "waiting") "closed" else finishStatus
-
-        val encodedSummary = actionSummaryByUid.mapValues { (_, summary) ->
-          mapOf(
-            "sixes" to summary.sixes.coerceIn(0, 50),
-            "captures" to summary.captures.coerceIn(0, 25),
-            "homes" to summary.homes.coerceIn(0, 8),
-          )
-        }
         tx.update(
           docRef,
           mapOf(
-            "status" to targetStatus,
+            "status" to "closed",
             "publicListing" to false,
-            "winnerUids" to if (targetStatus == "closed") emptyList() else winnerUids.take(4),
-            "standingsUids" to if (targetStatus == "closed") emptyList() else standingsUids.take(4),
-            "firstOpeningUid" to if (targetStatus == "closed") "" else firstOpeningUid.take(128),
-            "firstHomeUid" to if (targetStatus == "closed") "" else firstHomeUid.take(128),
-            "dayKey" to if (targetStatus == "closed") "" else dayKey.take(12),
-            "actionSummaryByUid" to if (targetStatus == "closed") emptyMap<String, Any>() else encodedSummary,
+            "winnerUids" to emptyList<String>(),
+            "standingsUids" to emptyList<String>(),
+            "firstOpeningUid" to "",
+            "firstHomeUid" to "",
+            "dayKey" to "",
+            "actionSummaryByUid" to emptyMap<String, Any>(),
             "updatedAt" to FieldValue.serverTimestamp(),
           ),
         )
@@ -957,8 +1037,28 @@ class OnlineMatchRepository(
       val tournamentId = (data["tournamentId"] as? String).orEmpty()
       val tournamentMatchId = (data["tournamentMatchId"] as? String).orEmpty()
       val seq = ((data["seq"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
-      val updatedAtMs = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-        ?.toDate()?.time ?: 0L
+      val botCount = ((data["botCount"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+      val botBackfillUsed = (data["botBackfillUsed"] as? Boolean) == true
+      val rematchRoomCode = (data["rematchRoomCode"] as? String).orEmpty()
+      val createdAtMs = (data["createdAtMs"] as? Number)?.toLong()
+        ?: doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.toDate()?.time
+        ?: 0L
+      val updatedAtMs = (data["updatedAtMs"] as? Number)?.toLong()
+        ?: doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.toDate()?.time
+        ?: 0L
+      val presenceByUid = (data["presenceByUid"] as? Map<*, *>).orEmpty()
+        .mapNotNull { (k, v) ->
+          val key = k as? String ?: return@mapNotNull null
+          val ts = (v as? Number)?.toLong() ?: return@mapNotNull null
+          key to ts
+        }.toMap()
+      val graceDeadlineByUid = (data["graceDeadlineByUid"] as? Map<*, *>).orEmpty()
+        .mapNotNull { (k, v) ->
+          val key = k as? String ?: return@mapNotNull null
+          val ts = (v as? Number)?.toLong() ?: return@mapNotNull null
+          key to ts
+        }.toMap()
+      val disconnectedUids = (data["disconnectedUids"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
 
       return OnlineRoom(
         roomCode = roomCode,
@@ -982,7 +1082,14 @@ class OnlineMatchRepository(
         tournamentId = tournamentId,
         tournamentMatchId = tournamentMatchId,
         seq = seq,
+        botCount = botCount,
+        botBackfillUsed = botBackfillUsed,
+        rematchRoomCode = rematchRoomCode,
+        createdAtMs = createdAtMs,
         updatedAtMs = updatedAtMs,
+        presenceByUid = presenceByUid,
+        graceDeadlineByUid = graceDeadlineByUid,
+        disconnectedUids = disconnectedUids,
       )
     }
 

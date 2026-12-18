@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -106,6 +109,9 @@ import com.google.firebase.auth.FirebaseUser
 
 private enum class AdminSubTab {
   PLAYERS,
+  AD_ANALYTICS,
+  SEASON,
+  LIVEOPS,
   TOURNAMENTS,
   REPORTS,
   ADS,
@@ -128,6 +134,7 @@ fun AdminConsoleScreen(
     when {
       coinTarget != null -> coinTarget = null
       blockTarget != null -> blockTarget = null
+      uiState.selectedPlayerDetail != null -> adminViewModel.closePlayerDetails()
       else -> onBack()
     }
   }
@@ -408,7 +415,9 @@ fun AdminConsoleScreen(
 
               item(key = "admin_tabs_row") {
                 Row(
-                  modifier = Modifier.fillMaxWidth(),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                   horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                   val playersSelected = activeSubTab == AdminSubTab.PLAYERS.ordinal
@@ -420,12 +429,9 @@ fun AdminConsoleScreen(
                         text = "Players (${snapshot.players.size})",
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                       )
                     },
-                    modifier = Modifier
-                      .weight(1f)
-                      .testTag("admin_tab_players"),
+                    modifier = Modifier.testTag("admin_tab_players"),
                     colors = FilterChipDefaults.filterChipColors(
                       containerColor = ArenaSurface,
                       labelColor = ArenaTextSecondary,
@@ -440,6 +446,84 @@ fun AdminConsoleScreen(
                     ),
                   )
 
+                  val adAnalyticsSelected = activeSubTab == AdminSubTab.AD_ANALYTICS.ordinal
+                  FilterChip(
+                    selected = adAnalyticsSelected,
+                    onClick = { activeSubTab = AdminSubTab.AD_ANALYTICS.ordinal },
+                    label = {
+                      Text(
+                        text = "Ad Analytics",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                      )
+                    },
+                    modifier = Modifier.testTag("admin_tab_ad_analytics"),
+                    colors = FilterChipDefaults.filterChipColors(
+                      containerColor = ArenaSurface,
+                      labelColor = ArenaTextSecondary,
+                      selectedContainerColor = GoldAccent,
+                      selectedLabelColor = Color(0xFF231900),
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                      enabled = true,
+                      selected = adAnalyticsSelected,
+                      borderColor = ArenaOutline,
+                      selectedBorderColor = GoldAccent,
+                    ),
+                  )
+
+                  val seasonSelected = activeSubTab == AdminSubTab.SEASON.ordinal
+                  FilterChip(
+                    selected = seasonSelected,
+                    onClick = { activeSubTab = AdminSubTab.SEASON.ordinal },
+                    label = {
+                      Text(
+                        text = "Season",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                      )
+                    },
+                    modifier = Modifier.testTag("admin_tab_season"),
+                    colors = FilterChipDefaults.filterChipColors(
+                      containerColor = ArenaSurface,
+                      labelColor = ArenaTextSecondary,
+                      selectedContainerColor = GoldAccent,
+                      selectedLabelColor = Color(0xFF231900),
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                      enabled = true,
+                      selected = seasonSelected,
+                      borderColor = ArenaOutline,
+                      selectedBorderColor = GoldAccent,
+                    ),
+                  )
+
+                  val liveOpsSelected = activeSubTab == AdminSubTab.LIVEOPS.ordinal
+                  FilterChip(
+                    selected = liveOpsSelected,
+                    onClick = { activeSubTab = AdminSubTab.LIVEOPS.ordinal },
+                    label = {
+                      Text(
+                        text = "LiveOps",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                      )
+                    },
+                    modifier = Modifier.testTag("admin_tab_liveops"),
+                    colors = FilterChipDefaults.filterChipColors(
+                      containerColor = ArenaSurface,
+                      labelColor = ArenaTextSecondary,
+                      selectedContainerColor = GoldAccent,
+                      selectedLabelColor = Color(0xFF231900),
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                      enabled = true,
+                      selected = liveOpsSelected,
+                      borderColor = ArenaOutline,
+                      selectedBorderColor = GoldAccent,
+                    ),
+                  )
+
                   val tourneysSelected = activeSubTab == AdminSubTab.TOURNAMENTS.ordinal
                   FilterChip(
                     selected = tourneysSelected,
@@ -449,12 +533,9 @@ fun AdminConsoleScreen(
                         text = "Cups (${snapshot.tournaments.size})",
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                       )
                     },
-                    modifier = Modifier
-                      .weight(1f)
-                      .testTag("admin_tab_tournaments"),
+                    modifier = Modifier.testTag("admin_tab_tournaments"),
                     colors = FilterChipDefaults.filterChipColors(
                       containerColor = ArenaSurface,
                       labelColor = ArenaTextSecondary,
@@ -478,12 +559,9 @@ fun AdminConsoleScreen(
                         text = "Reports (${snapshot.stats.openReportsCount})",
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                       )
                     },
-                    modifier = Modifier
-                      .weight(1f)
-                      .testTag("admin_tab_reports"),
+                    modifier = Modifier.testTag("admin_tab_reports"),
                     colors = FilterChipDefaults.filterChipColors(
                       containerColor = ArenaSurface,
                       labelColor = ArenaTextSecondary,
@@ -504,10 +582,9 @@ fun AdminConsoleScreen(
                     onClick = { activeSubTab = AdminSubTab.ADS.ordinal },
                     label = {
                       Text(
-                        text = "Ads",
+                        text = "Ads Config",
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                       )
                     },
                     modifier = Modifier.testTag("admin_tab_ads"),
@@ -568,10 +645,44 @@ fun AdminConsoleScreen(
                       rank = index + 1,
                       player = player,
                       isBusy = uiState.isActionBusy,
+                      onOpenDetails = { adminViewModel.openPlayerDetails(player.uid) },
                       onGiveCoins = { coinTarget = player },
                       onToggleBlock = { blockTarget = player },
                     )
                   }
+                }
+              } else if (activeSubTab == AdminSubTab.AD_ANALYTICS.ordinal) {
+                item(key = "admin_ad_analytics_panel") {
+                  AdminAdAnalyticsSection(
+                    rows = uiState.adAnalyticsRows,
+                    sortBy = uiState.adSortBy,
+                    filterBy = uiState.adFilterBy,
+                    onSelectSortAndFilter = adminViewModel::setAdAnalyticsSortAndFilter,
+                    onOpenPlayerDetails = adminViewModel::openPlayerDetails,
+                  )
+                }
+              } else if (activeSubTab == AdminSubTab.SEASON.ordinal) {
+                item(key = "admin_coc_season_panel") {
+                  AdminCoCSeasonSection(
+                    config = uiState.seasonConfig,
+                    archivedSeasons = uiState.archivedSeasons,
+                    selectedSeasonRankings = uiState.selectedSeasonRankings,
+                    auditLogs = uiState.auditLogs,
+                    isBusy = uiState.isActionBusy,
+                    onSaveConfig = adminViewModel::saveCoCSeasonConfig,
+                    onRunSeasonRollover = adminViewModel::runSeasonRollover,
+                    onLoadSeasonRankings = adminViewModel::loadSeasonRankings,
+                  )
+                }
+              } else if (activeSubTab == AdminSubTab.LIVEOPS.ordinal) {
+                item(key = "admin_liveops_panel") {
+                  AdminLiveOpsSection(
+                    bannerConfig = uiState.liveOpsBanner,
+                    players = snapshot.players,
+                    isBusy = uiState.isActionBusy,
+                    onSaveBanner = adminViewModel::saveLiveOpsBanner,
+                    onSendNotification = adminViewModel::sendLiveOpsNotification,
+                  )
                 }
               } else if (activeSubTab == AdminSubTab.TOURNAMENTS.ordinal) {
                 if (snapshot.tournaments.isEmpty()) {
@@ -666,6 +777,48 @@ fun AdminConsoleScreen(
           }
         }
       }
+    }
+
+    if (uiState.selectedPlayerDetail != null || uiState.isLoadingPlayerDetail) {
+      val overviewPlayers = (uiState.overview as? UiState.Success)?.data?.players.orEmpty()
+      AdminPlayerDetailsDialog(
+        detail = uiState.selectedPlayerDetail,
+        isLoading = uiState.isLoadingPlayerDetail,
+        isBusy = uiState.isActionBusy,
+        onAdjustTrophies = adminViewModel::adjustPlayerTrophies,
+        onSetAdRestriction = adminViewModel::setPlayerAdRestriction,
+        onOpenCoinsGrant = { targetUid ->
+          coinTarget = overviewPlayers.firstOrNull { it.uid == targetUid }
+            ?: uiState.selectedPlayerDetail?.let { d ->
+              AdminPlayerSummary(
+                uid = d.uid,
+                displayName = d.displayName,
+                avatarId = d.avatarId,
+                coins = d.coins,
+                gamesPlayed = d.gamesPlayed,
+                gamesWon = d.gamesWon,
+                onlineGamesPlayed = d.onlineGamesPlayed,
+                onlineWins = d.onlineWins,
+                trophies = d.trophies,
+                leagueTitle = d.leagueTitle,
+                totalPlayTimeSeconds = d.totalPlayTimeSeconds,
+                sessionsPlayed = d.sessionsPlayed,
+                avgSessionSeconds = 0L,
+                onlineNow = false,
+                lastActiveAtMs = 0L,
+                isOnlineRecentlyActive = false,
+                seasonKey = "",
+                blocked = d.blocked,
+                blockedReason = d.blockedReason,
+                accountStatus = d.accountStatus,
+              )
+            }
+        },
+        onToggleBlock = { targetUid ->
+          blockTarget = overviewPlayers.firstOrNull { it.uid == targetUid }
+        },
+        onDismiss = adminViewModel::closePlayerDetails,
+      )
     }
 
     coinTarget?.let { target ->
@@ -855,6 +1008,7 @@ private fun AdminPlayerCard(
   rank: Int,
   player: AdminPlayerSummary,
   isBusy: Boolean,
+  onOpenDetails: () -> Unit,
   onGiveCoins: () -> Unit,
   onToggleBlock: () -> Unit,
 ) {
@@ -864,6 +1018,7 @@ private fun AdminPlayerCard(
   Card(
     modifier = Modifier
       .fillMaxWidth()
+      .clickable(onClick = onOpenDetails)
       .testTag("admin_player_card_${player.uid}"),
     shape = RoundedCornerShape(18.dp),
     colors = CardDefaults.cardColors(
@@ -924,12 +1079,12 @@ private fun AdminPlayerCard(
             }
           }
           Text(
-            text = "${player.leagueTitle} • ${player.trophies} Trophies • ${player.coins} Coins",
+            text = "${player.leagueTitle} • ${player.trophies} Trophies • ${player.coins} Coins • Value ${player.playerValueScore}",
             style = MaterialTheme.typography.labelSmall,
             color = GoldAccent,
           )
           Text(
-            text = "Playtime: ${SeasonSystem.formatPlayTimeDuration(player.totalPlayTimeSeconds)} (${player.sessionsPlayed} sessions, avg ${SeasonSystem.formatPlayTimeDuration(player.avgSessionSeconds)})",
+            text = "Playtime: ${SeasonSystem.formatPlayTimeDuration(player.totalPlayTimeSeconds)} (${player.sessionsPlayed} sessions) • Ads: ${player.totalAdsWatched}",
             style = MaterialTheme.typography.labelSmall,
             color = ArenaTextSecondary,
           )
@@ -938,6 +1093,13 @@ private fun AdminPlayerCard(
             style = MaterialTheme.typography.labelSmall,
             color = ArenaTextSecondary,
           )
+          if (player.adRestrictedNow) {
+            Text(
+              text = "Ad Watch Paused: ${player.adRestrictionReason.ifBlank { "Active cooldown" }}",
+              style = MaterialTheme.typography.labelSmall,
+              color = GoldAccent,
+            )
+          }
           if (player.blocked && player.blockedReason.isNotBlank()) {
             Text(
               text = "Reason: ${player.blockedReason}",
@@ -950,8 +1112,25 @@ private fun AdminPlayerCard(
 
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
+        OutlinedButton(
+          onClick = onOpenDetails,
+          enabled = !isBusy,
+          modifier = Modifier
+            .weight(1f)
+            .height(48.dp)
+            .testTag("admin_player_details_${player.uid}"),
+          shape = RoundedCornerShape(12.dp),
+          border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.7f)),
+          colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = ArenaSurfaceElevated,
+            contentColor = GoldAccent,
+          ),
+        ) {
+          Text(text = "Details", fontWeight = FontWeight.Bold)
+        }
+
         Button(
           onClick = onGiveCoins,
           enabled = !isBusy,
@@ -970,8 +1149,8 @@ private fun AdminPlayerCard(
             contentDescription = null,
             modifier = Modifier.size(16.dp),
           )
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(text = "Give Coins", fontWeight = FontWeight.Bold)
+          Spacer(modifier = Modifier.width(4.dp))
+          Text(text = "Coins", fontWeight = FontWeight.Bold)
         }
 
         OutlinedButton(
@@ -996,7 +1175,7 @@ private fun AdminPlayerCard(
             contentDescription = null,
             modifier = Modifier.size(16.dp),
           )
-          Spacer(modifier = Modifier.width(6.dp))
+          Spacer(modifier = Modifier.width(4.dp))
           Text(
             text = if (player.blocked) "Unblock" else "Block",
             fontWeight = FontWeight.Bold,
@@ -1512,63 +1691,70 @@ private fun AdminAdsManagementCard(
 
       AdminAdSwitchRow(
         title = "Master Ads Enabled",
-        subtitle = "Global kill-switch for all ad sections",
+        subtitle = "Global kill-switch for all popup & rewarded ad opportunities",
         checked = draft.adsEnabled,
         onCheckedChange = { draft = draft.copy(adsEnabled = it) },
         testTag = "admin_ad_toggle_master",
       )
       HorizontalDivider(color = ArenaOutline.copy(alpha = 0.4f))
       AdminAdSwitchRow(
-        title = "Play Hub Banner",
-        subtitle = "Banner slot below game modes on Play Hub",
-        checked = draft.hubBannerEnabled,
-        onCheckedChange = { draft = draft.copy(hubBannerEnabled = it) },
-        testTag = "admin_ad_toggle_hub",
-      )
-      AdminAdSwitchRow(
-        title = "Offline Setup Banner",
-        subtitle = "Banner slot below Players card on Match Setup",
-        checked = draft.offlineBannerEnabled,
-        onCheckedChange = { draft = draft.copy(offlineBannerEnabled = it) },
-        testTag = "admin_ad_toggle_offline",
-      )
-      AdminAdSwitchRow(
-        title = "Royal Shop Banner",
-        subtitle = "Banner slot inside the Cosmetic Shop",
-        checked = draft.shopBannerEnabled,
-        onCheckedChange = { draft = draft.copy(shopBannerEnabled = it) },
-        testTag = "admin_ad_toggle_shop",
-      )
-      AdminAdSwitchRow(
         title = "Rewarded Video (+25 Coins)",
-        subtitle = "Watch Ad button in Shop (3/day UTC limit)",
+        subtitle = "Shown in Shop ONLY when a video ad is loaded & player not restricted",
         checked = draft.rewardedCoinsEnabled,
         onCheckedChange = { draft = draft.copy(rewardedCoinsEnabled = it) },
         testTag = "admin_ad_toggle_rewarded",
       )
       AdminAdSwitchRow(
-        title = "Post-Match Interstitial",
-        subtitle = "Full-screen ad after offline match completion",
-        checked = draft.postMatchInterstitialEnabled,
-        onCheckedChange = { draft = draft.copy(postMatchInterstitialEnabled = it) },
+        title = "Back-Navigation & Post-Match Interstitial",
+        subtitle = "Shows loaded interstitial when navigating back (never interrupts active online matches)",
+        checked = draft.backNavInterstitialEnabled,
+        onCheckedChange = {
+          draft = draft.copy(backNavInterstitialEnabled = it, postMatchInterstitialEnabled = it)
+        },
         testTag = "admin_ad_toggle_interstitial",
       )
+      AdminAdSwitchRow(
+        title = "Online Win Reward Multiplier Popup",
+        subtitle = "Winner chooses 1× skip or watches SSV ad for 2× / 1.5× Coins",
+        checked = draft.winMultiplierPopupEnabled,
+        onCheckedChange = { draft = draft.copy(winMultiplierPopupEnabled = it) },
+        testTag = "admin_ad_toggle_win_multiplier",
+      )
+      AdminAdSwitchRow(
+        title = "Offline Comeback Bonus Roll",
+        subtitle = "Optional rewarded second-chance roll in offline vs-Bot matches only",
+        checked = draft.offlineComebackEnabled,
+        onCheckedChange = { draft = draft.copy(offlineComebackEnabled = it) },
+        testTag = "admin_ad_toggle_offline_comeback",
+      )
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "Win Multiplier:",
+          style = MaterialTheme.typography.labelLarge,
+          color = ArenaTextPrimary,
+          modifier = Modifier.weight(1f),
+        )
+        listOf(1.5, 2.0).forEach { mult ->
+          val selected = draft.winRewardMultiplier == mult
+          FilterChip(
+            selected = selected,
+            onClick = { draft = draft.copy(winRewardMultiplier = mult) },
+            label = { Text(if (mult == 1.5) "1.5×" else "2×", fontWeight = FontWeight.Bold) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = GoldAccent,
+              selectedLabelColor = Color(0xFF231900),
+            ),
+          )
+        }
+      }
 
       HorizontalDivider(color = ArenaOutline.copy(alpha = 0.4f))
 
-      OutlinedTextField(
-        value = draft.bannerAdUnitId,
-        onValueChange = { draft = draft.copy(bannerAdUnitId = it.take(80)) },
-        label = { Text("Banner Ad Unit ID") },
-        singleLine = true,
-        colors = OutlinedTextFieldDefaults.colors(
-          focusedBorderColor = GoldAccent,
-          unfocusedBorderColor = ArenaOutline,
-          focusedTextColor = ArenaTextPrimary,
-          unfocusedTextColor = ArenaTextPrimary,
-        ),
-        modifier = Modifier.fillMaxWidth(),
-      )
       OutlinedTextField(
         value = draft.rewardedAdUnitId,
         onValueChange = { draft = draft.copy(rewardedAdUnitId = it.take(80)) },
@@ -1603,7 +1789,6 @@ private fun AdminAdsManagementCard(
         OutlinedButton(
           onClick = {
             draft = draft.copy(
-              bannerAdUnitId = AdPlacementConfig.DEFAULT_TEST_BANNER_ID,
               rewardedAdUnitId = AdPlacementConfig.DEFAULT_TEST_REWARDED_ID,
               interstitialAdUnitId = AdPlacementConfig.DEFAULT_TEST_INTERSTITIAL_ID,
             )

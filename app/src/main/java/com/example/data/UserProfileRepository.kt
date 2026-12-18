@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import androidx.annotation.Keep
 import com.example.R
+import com.example.ads.AdRestrictionState
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -54,11 +55,32 @@ data class UserProfile(
   val blocked: Boolean = false,
   val blockedReason: String = "",
   val accountStatus: String = "active",
+  // Server-authoritative player value, tournament honors & ad telemetry/restrictions
+  val playerValueScore: Int = 0,
+  val playerValueTier: String = "Rookie Roller",
+  val totalAdsWatched: Int = 0,
+  val totalRewardedAds: Int = 0,
+  val totalAdRewardCoins: Int = 0,
+  val lastAdWatchedAtMs: Long = 0L,
+  val adRestrictionActive: Boolean = false,
+  val adRestrictionStartAtMs: Long = 0L,
+  val adRestrictionEndAtMs: Long = 0L,
+  val adRestrictionReason: String = "",
+  val tournamentChampionships: Int = 0,
+  val tournamentRunnerUps: Int = 0,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
   val avgSessionSeconds: Long
     get() = if (sessionsPlayed > 0) totalPlayTimeSeconds / sessionsPlayed else totalPlayTimeSeconds
+
+  val adRestrictionState: AdRestrictionState
+    get() = AdRestrictionState(
+      active = adRestrictionActive,
+      startAtMs = adRestrictionStartAtMs,
+      endAtMs = adRestrictionEndAtMs,
+      reason = adRestrictionReason,
+    )
 }
 
 class UserProfileRepository(
@@ -120,7 +142,8 @@ class UserProfileRepository(
 
   /**
    * Ensures a newly registered user creates their `/users/{uid}` document with server-validated
-   * 250 starter Coins and updates non-economy profile/stat fields without touching coins or unlocks.
+   * 250 starter Coins and updates permitted non-economy profile/stat fields without touching
+   * server-protected coins, unlocks, ad restrictions, ad stats, or playerValue.
    */
   suspend fun ensureAndSyncProfile(
     currentUserId: String,
@@ -160,7 +183,6 @@ class UserProfileRepository(
       val safeSessions = stats.sessionsPlayed.coerceIn(0, 1_000_000)
       val safeSeasonKey = stats.seasonKey.takeIf { SeasonSystem.isValidSeasonKey(it) }
         ?: SeasonSystem.currentUtcSeasonKey()
-      val safeCarryover = stats.seasonCarryoverTrophies.coerceIn(0, SeasonSystem.MAX_CARRYOVER_TROPHIES)
 
       val resultingProfile = db.runTransaction { tx ->
         val existing = tx.get(docRef)
@@ -189,7 +211,7 @@ class UserProfileRepository(
             "onlineNow" to true,
             "lastActiveAt" to FieldValue.serverTimestamp(),
             "seasonKey" to safeSeasonKey,
-            "seasonCarryoverTrophies" to safeCarryover,
+            "seasonCarryoverTrophies" to 0,
             "blocked" to false,
             "blockedReason" to "",
             "accountStatus" to "active",
@@ -210,21 +232,10 @@ class UserProfileRepository(
             equippedBoardTheme = starterBoard,
             equippedDiceTheme = starterDice,
             equippedTokenStyle = starterToken,
-            equippedBadgeId = "",
-            unlockedItems = emptyList(),
-            unlockedBadges = emptyList(),
-            dailyQuestStreak = 0,
-            dailyLoginStreak = 0,
-            lastLoginRewardDayKey = "",
-            lastLedgerTxId = "",
-            totalPlayTimeSeconds = safePlayTime,
-            sessionsPlayed = safeSessions,
             onlineNow = true,
             seasonKey = safeSeasonKey,
-            seasonCarryoverTrophies = safeCarryover,
-            blocked = false,
-            blockedReason = "",
-            accountStatus = "active",
+            totalPlayTimeSeconds = safePlayTime,
+            sessionsPlayed = safeSessions,
           )
         } else {
           val cloud = parseUserProfile(existing) ?: return@runTransaction null
@@ -259,11 +270,6 @@ class UserProfileRepository(
           } else {
             cloud.seasonKey
           }
-          val targetCarryover = if (targetSeason != cloud.seasonKey) {
-            safeCarryover
-          } else {
-            maxOf(safeCarryover, cloud.seasonCarryoverTrophies).coerceIn(0, SeasonSystem.MAX_CARRYOVER_TROPHIES)
-          }
 
           val alreadyInSync = targetName == cloud.displayName &&
             targetAvatar == cloud.avatarId &&
@@ -274,7 +280,6 @@ class UserProfileRepository(
             targetPlayTime == cloud.totalPlayTimeSeconds &&
             targetSessions == cloud.sessionsPlayed &&
             targetSeason == cloud.seasonKey &&
-            targetCarryover == cloud.seasonCarryoverTrophies &&
             cloud.accountStatus == "active" &&
             safeBoard == cloud.equippedBoardTheme &&
             safeDice == cloud.equippedDiceTheme &&
@@ -284,6 +289,7 @@ class UserProfileRepository(
             return@runTransaction cloud
           }
 
+          // Strictly match Owner Update 1 allowed keys in firestore.rules (no server-protected keys!).
           val updatePayload = mapOf(
             "displayName" to targetName,
             "avatarId" to targetAvatar,
@@ -294,13 +300,11 @@ class UserProfileRepository(
             "totalPlayTimeSeconds" to targetPlayTime,
             "sessionsPlayed" to targetSessions,
             "seasonKey" to targetSeason,
-            "seasonCarryoverTrophies" to targetCarryover,
             "accountStatus" to "active",
             "equippedBoardTheme" to safeBoard,
             "equippedDiceTheme" to safeDice,
             "equippedTokenStyle" to safeToken,
             "equippedBadgeId" to safeBadge,
-            "dailyQuestStreak" to cloud.dailyQuestStreak,
             "updatedAt" to FieldValue.serverTimestamp(),
           )
           tx.update(docRef, updatePayload)
@@ -314,8 +318,11 @@ class UserProfileRepository(
             totalPlayTimeSeconds = targetPlayTime,
             sessionsPlayed = targetSessions,
             seasonKey = targetSeason,
-            seasonCarryoverTrophies = targetCarryover,
             accountStatus = "active",
+            equippedBoardTheme = safeBoard,
+            equippedDiceTheme = safeDice,
+            equippedTokenStyle = safeToken,
+            equippedBadgeId = safeBadge,
           )
         }
       }.await()
@@ -368,7 +375,7 @@ class UserProfileRepository(
 
   /**
    * Google Play compliant in-app account data erasure:
-   * - Redacts PII and resets profile fields on /users/{uid} (collection forbids hard-delete to preserve anti-cheat coin integrity)
+   * - Redacts PII and resets profile fields on /users/{uid}
    * - Deletes public /leaderboard/{uid} entry
    */
   suspend fun eraseCloudAccountData(currentUserId: String): Result<Unit> {
@@ -453,6 +460,25 @@ class UserProfileRepository(
       val blockedReason = (data["blockedReason"] as? String).orEmpty()
       val accountStatus = (data["accountStatus"] as? String).orEmpty().ifBlank { "active" }
 
+      val pvMap = data["playerValue"] as? Map<*, *>
+      val playerValueScore = ((pvMap?.get("score") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+      val playerValueTier = (pvMap?.get("tierLabel") as? String).orEmpty()
+        .ifBlank { PlayerValueCalculator.tierForScore(playerValueScore) }
+
+      val totalAdsWatched = ((data["totalAdsWatched"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+      val totalRewardedAds = ((data["totalRewardedAds"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+      val totalAdRewardCoins = ((data["totalAdRewardCoins"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+      val lastAdWatchedAtMs = ((data["lastAdWatchedAtMs"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+
+      val adRestrictMap = data["adRestriction"] as? Map<*, *>
+      val adRestrictionActive = (adRestrictMap?.get("active") as? Boolean) ?: false
+      val adRestrictionStartAtMs = ((adRestrictMap?.get("startAtMs") as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+      val adRestrictionEndAtMs = ((adRestrictMap?.get("endAtMs") as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+      val adRestrictionReason = (adRestrictMap?.get("reason") as? String).orEmpty()
+
+      val tournamentChampionships = ((data["tournamentChampionships"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+      val tournamentRunnerUps = ((data["tournamentRunnerUps"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+
       return UserProfile(
         id = doc.id,
         userId = userId,
@@ -482,6 +508,18 @@ class UserProfileRepository(
         blocked = blocked,
         blockedReason = blockedReason,
         accountStatus = accountStatus,
+        playerValueScore = playerValueScore,
+        playerValueTier = playerValueTier,
+        totalAdsWatched = totalAdsWatched,
+        totalRewardedAds = totalRewardedAds,
+        totalAdRewardCoins = totalAdRewardCoins,
+        lastAdWatchedAtMs = lastAdWatchedAtMs,
+        adRestrictionActive = adRestrictionActive,
+        adRestrictionStartAtMs = adRestrictionStartAtMs,
+        adRestrictionEndAtMs = adRestrictionEndAtMs,
+        adRestrictionReason = adRestrictionReason,
+        tournamentChampionships = tournamentChampionships,
+        tournamentRunnerUps = tournamentRunnerUps,
         createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
         updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
       )

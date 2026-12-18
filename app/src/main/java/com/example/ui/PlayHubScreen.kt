@@ -50,9 +50,11 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.MonetizationOn
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -124,17 +126,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.heightIn
 import com.example.R
+import com.example.ads.AdRestrictionState
 import com.example.auth.onGoogleSignInClicked
 import com.example.data.AchievementSpec
 import com.example.data.AdPlacementConfig
 import com.example.data.DailyMissionType
+import com.example.data.FriendRecord
+import com.example.data.FriendRequestRecord
+import com.example.data.InboxNotificationItem
 import com.example.data.LeaderboardEntry
+import com.example.data.LiveOpsBannerConfig
 import com.example.data.LudoStats
+import com.example.data.PlayerValueBreakdown
 import com.example.data.RankRewardSpec
 import com.example.data.ReportReason
+import com.example.data.RoomInviteRecord
+import com.example.data.SeasonRecapInfo
 import com.example.data.SeasonSystem
 import com.example.data.ShopCategory
 import com.example.game.PlayerColor
+import com.example.security.ProductionLockdownStatus
 import com.example.ui.theme.ArenaBackground
 import com.example.ui.theme.ArenaBackgroundDeep
 import com.example.ui.theme.ArenaOutline
@@ -264,11 +275,31 @@ fun PlayHubScreen(
   onOpenTokenCustomization: () -> Unit = {},
   isBackendAdminVerified: Boolean = false,
   adConfig: AdPlacementConfig = AdPlacementConfig(),
+  rewardedAdReady: Boolean = false,
   isWatchingRewardedAd: Boolean = false,
   onWatchRewardedAd: () -> Unit = {},
   onOpenAdminConsole: () -> Unit = {},
-  onEraseAccountData: (CredentialManager, (Result<Boolean>) -> Unit) -> Unit = { _, cb -> cb(Result.success(false)) },
+  onEraseAccountData: (android.content.Context, CredentialManager, (Result<Boolean>) -> Unit) -> Unit = { _, _, cb -> cb(Result.success(false)) },
   onReportPlayer: (reportedUid: String, reportedName: String, reason: ReportReason, details: String, onResult: (Result<String>) -> Unit) -> Unit = { _, _, _, _, cb -> cb(Result.failure(IllegalStateException("Unavailable"))) },
+  productionLockdownStatus: ProductionLockdownStatus = ProductionLockdownStatus(),
+  liveOpsBanner: LiveOpsBannerConfig? = null,
+  inboxItems: List<InboxNotificationItem> = emptyList(),
+  unreadInboxCount: Int = 0,
+  seasonRecap: SeasonRecapInfo? = null,
+  showSeasonRecapDialog: Boolean = false,
+  friends: List<FriendRecord> = emptyList(),
+  friendRequests: List<FriendRequestRecord> = emptyList(),
+  roomInvites: List<RoomInviteRecord> = emptyList(),
+  activeWaitingRoomCode: String? = null,
+  socialBusy: Boolean = false,
+  socialStatusMessage: String? = null,
+  onMarkInboxItemRead: (InboxNotificationItem) -> Unit = {},
+  onDismissSeasonRecap: () -> Unit = {},
+  onSendFriendRequest: (String) -> Unit = {},
+  onRespondFriendRequest: (String, Boolean) -> Unit = { _, _ -> },
+  onRemoveFriend: (String) -> Unit = {},
+  onSendRoomInvite: (String, String) -> Unit = { _, _ -> },
+  onRespondRoomInvite: (RoomInviteRecord, Boolean) -> Unit = { _, _ -> },
 ) {
   val context = LocalContext.current
   val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -278,7 +309,10 @@ fun PlayHubScreen(
   var showDailyLoginDialog by remember { mutableStateOf(false) }
   var showBoardThemes by remember { mutableStateOf(false) }
   var showPrivacyPolicy by remember { mutableStateOf(false) }
+  var showPlayerValueInfo by remember { mutableStateOf(false) }
   var showDeleteAccountDialog by remember { mutableStateOf(false) }
+  var showInboxDialog by remember { mutableStateOf(false) }
+  var showFriendsDialog by remember { mutableStateOf(false) }
   var isDeletingAccount by remember { mutableStateOf(false) }
   var deleteAccountError by remember { mutableStateOf<String?>(null) }
   var autoShownDailyLoginSession by rememberSaveable { mutableStateOf(false) }
@@ -301,6 +335,18 @@ fun PlayHubScreen(
     if (showDeleteAccountDialog && !isDeletingAccount) {
       modalGuard.markDismissed()
       showDeleteAccountDialog = false
+    } else if (showFriendsDialog) {
+      modalGuard.markDismissed()
+      showFriendsDialog = false
+    } else if (showInboxDialog) {
+      modalGuard.markDismissed()
+      showInboxDialog = false
+    } else if (showSeasonRecapDialog) {
+      modalGuard.markDismissed()
+      onDismissSeasonRecap()
+    } else if (showPlayerValueInfo) {
+      modalGuard.markDismissed()
+      showPlayerValueInfo = false
     } else if (showPrivacyPolicy) {
       modalGuard.markDismissed()
       showPrivacyPolicy = false
@@ -423,6 +469,7 @@ fun PlayHubScreen(
             Row(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(10.dp),
+              modifier = Modifier.weight(1f),
             ) {
               IconButton(
                 onClick = onBackToWelcome,
@@ -449,12 +496,14 @@ fun PlayHubScreen(
                 },
                 style = MaterialTheme.typography.headlineSmall,
                 color = ArenaTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
             }
 
             Row(
               verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
               if (isSignedInSynced) {
                 Surface(
@@ -500,6 +549,52 @@ fun PlayHubScreen(
                     contentDescription = "Open Admin Console",
                   )
                 }
+              }
+
+              IconButton(
+                onClick = {
+                  if (modalGuard.canOpen()) showInboxDialog = true
+                },
+                modifier = Modifier
+                  .size(48.dp)
+                  .testTag("hub_inbox_button"),
+                colors = IconButtonDefaults.iconButtonColors(
+                  containerColor = ArenaSurfaceElevated,
+                  contentColor = if (unreadInboxCount > 0) GoldAccent else ArenaTextPrimary,
+                ),
+              ) {
+                Box(contentAlignment = Alignment.TopEnd) {
+                  Icon(
+                    imageVector = Icons.Rounded.Notifications,
+                    contentDescription = if (unreadInboxCount > 0) "Inbox ($unreadInboxCount unread)" else "Inbox",
+                  )
+                  if (unreadInboxCount > 0) {
+                    Box(
+                      modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(com.example.ui.theme.RedPalette.highlight),
+                    )
+                  }
+                }
+              }
+
+              IconButton(
+                onClick = {
+                  if (modalGuard.canOpen()) showFriendsDialog = true
+                },
+                modifier = Modifier
+                  .size(48.dp)
+                  .testTag("hub_friends_button"),
+                colors = IconButtonDefaults.iconButtonColors(
+                  containerColor = ArenaSurfaceElevated,
+                  contentColor = if (roomInvites.isNotEmpty() || friendRequests.isNotEmpty()) GoldAccent else ArenaTextPrimary,
+                ),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.GroupAdd,
+                  contentDescription = "Friends and invites",
+                )
               }
 
               IconButton(
@@ -589,6 +684,7 @@ fun PlayHubScreen(
               ShopTabContent(
                 stats = stats,
                 adConfig = adConfig,
+                rewardedAdReady = rewardedAdReady,
                 isWatchingRewardedAd = isWatchingRewardedAd,
                 onWatchRewardedAd = onWatchRewardedAd,
                 onPurchaseOrEquip = onPurchaseOrEquipShopItem,
@@ -616,7 +712,16 @@ fun PlayHubScreen(
                   HubTab.PLAY -> {
                     PlayModeContent(
                       topLeaderboardEntries = topLeaderboardEntries,
-                      adConfig = adConfig,
+                      liveOpsBanner = liveOpsBanner,
+                      productionLockdownStatus = productionLockdownStatus,
+                      onBannerCtaClick = { target ->
+                        when (target.lowercase()) {
+                          "online" -> onOpenOnline()
+                          "shop" -> onSelectTab(HubTab.SHOP)
+                          "inbox" -> if (modalGuard.canOpen()) showInboxDialog = true
+                          else -> Unit
+                        }
+                      },
                       onOpenGlobalRank = { onSelectTab(HubTab.RANK) },
                       onOpenOfflineSetup = onOpenOfflineSetup,
                       onOpenOnline = onOpenOnline,
@@ -658,6 +763,9 @@ fun PlayHubScreen(
                           deleteAccountError = null
                           showDeleteAccountDialog = true
                         }
+                      },
+                      onOpenPlayerValueInfo = {
+                        if (modalGuard.canOpen()) showPlayerValueInfo = true
                       },
                     )
                   }
@@ -768,7 +876,7 @@ fun PlayHubScreen(
       onConfirmDelete = {
         isDeletingAccount = true
         deleteAccountError = null
-        onEraseAccountData(credentialManager) { result ->
+        onEraseAccountData(context, credentialManager) { result ->
           isDeletingAccount = false
           result.onSuccess {
             modalGuard.markDismissed()
@@ -785,19 +893,77 @@ fun PlayHubScreen(
         }
       },
     )
+    PlayerValueExplanationDialog(
+      visible = showPlayerValueInfo,
+      breakdown = stats.playerValueBreakdown,
+      onDismiss = {
+        modalGuard.markDismissed()
+        showPlayerValueInfo = false
+      },
+    )
+    PlayerInboxDialog(
+      visible = showInboxDialog,
+      items = inboxItems,
+      onMarkRead = onMarkInboxItemRead,
+      onDismiss = {
+        modalGuard.markDismissed()
+        showInboxDialog = false
+      },
+    )
+    SeasonRecapDialog(
+      visible = showSeasonRecapDialog,
+      recap = seasonRecap,
+      onDismiss = {
+        modalGuard.markDismissed()
+        onDismissSeasonRecap()
+      },
+    )
+    FriendsAndInvitesDialog(
+      visible = showFriendsDialog,
+      myUid = currentUser?.uid,
+      friends = friends,
+      friendRequests = friendRequests,
+      roomInvites = roomInvites,
+      activeWaitingRoomCode = activeWaitingRoomCode,
+      isBusy = socialBusy,
+      statusMessage = socialStatusMessage,
+      onSendFriendRequest = onSendFriendRequest,
+      onRespondFriendRequest = onRespondFriendRequest,
+      onRemoveFriend = onRemoveFriend,
+      onSendRoomInvite = onSendRoomInvite,
+      onRespondRoomInvite = { inv, accept ->
+        onRespondRoomInvite(inv, accept)
+        if (accept) showFriendsDialog = false
+      },
+      onDismiss = {
+        modalGuard.markDismissed()
+        showFriendsDialog = false
+      },
+    )
   }
 }
 
 @Composable
 private fun PlayModeContent(
   topLeaderboardEntries: List<LeaderboardEntry>,
-  adConfig: AdPlacementConfig,
+  liveOpsBanner: LiveOpsBannerConfig? = null,
+  productionLockdownStatus: ProductionLockdownStatus = ProductionLockdownStatus(),
+  onBannerCtaClick: (String) -> Unit = {},
   onOpenGlobalRank: () -> Unit,
   onOpenOfflineSetup: () -> Unit,
   onOpenOnline: () -> Unit,
   onOpenBluetooth: () -> Unit,
 ) {
   Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    if (liveOpsBanner != null && liveOpsBanner.isActiveAt()) {
+      LiveOpsAnnouncementBanner(
+        banner = liveOpsBanner,
+        onCtaClick = onBannerCtaClick,
+      )
+    }
+    if (productionLockdownStatus.blocked) {
+      ProductionLockdownCard(status = productionLockdownStatus)
+    }
     TopRankedPlayersHeroCard(
       topPlayers = topLeaderboardEntries.take(3),
       onClick = onOpenGlobalRank,
@@ -817,12 +983,12 @@ private fun PlayModeContent(
 
     HubModeButton(
       title = "Online",
-      subtitle = stringResource(R.string.online_mode_subtitle),
+      subtitle = if (productionLockdownStatus.blocked) "Locked in unverified release build" else stringResource(R.string.online_mode_subtitle),
       icon = Icons.Rounded.Public,
       accentColor = BluePalette.primary,
       iconContentColor = Color.White,
       featured = false,
-      badgeText = stringResource(R.string.online_live_badge),
+      badgeText = if (productionLockdownStatus.blocked) "Locked" else stringResource(R.string.online_live_badge),
       onClick = onOpenOnline,
       modifier = Modifier.testTag("menu_online_button"),
     )
@@ -837,13 +1003,6 @@ private fun PlayModeContent(
       badgeText = stringResource(R.string.bluetooth_live_badge),
       onClick = onOpenBluetooth,
       modifier = Modifier.testTag("menu_bluetooth_button"),
-    )
-
-    AdBannerSection(
-      placementLabel = "Play Hub",
-      adUnitId = adConfig.bannerAdUnitId,
-      visible = adConfig.adsEnabled && adConfig.hubBannerEnabled,
-      testTag = "hub_ad_banner",
     )
   }
 }
@@ -1123,6 +1282,7 @@ private fun HubModeButton(
 private fun ShopTabContent(
   stats: LudoStats,
   adConfig: AdPlacementConfig,
+  rewardedAdReady: Boolean,
   isWatchingRewardedAd: Boolean,
   onWatchRewardedAd: () -> Unit,
   onPurchaseOrEquip: (itemId: String, cost: Int, category: ShopCategory) -> Unit,
@@ -1283,7 +1443,45 @@ private fun ShopTabContent(
       }
     }
 
-    if (adConfig.adsEnabled && adConfig.rewardedCoinsEnabled) {
+    val isAdRestricted = stats.isAdRestrictedAt()
+    if (adConfig.adsEnabled && adConfig.rewardedCoinsEnabled && isAdRestricted) {
+      item(key = "ad_restriction_banner", contentType = "ad_restriction") {
+        val remText = AdRestrictionState.formatRemainingDuration(stats.adRestrictionState.remainingMillisAt())
+        Card(
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ad_restriction_banner"),
+          shape = RoundedCornerShape(16.dp),
+          colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+          border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(Icons.Rounded.Campaign, contentDescription = null, tint = GoldAccent)
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Ad Rewards Temporarily Paused ($remText left)",
+                style = MaterialTheme.typography.labelLarge,
+                color = GoldAccent,
+                fontWeight = FontWeight.Bold,
+              )
+              if (stats.adRestrictionReason.isNotBlank()) {
+                Text(
+                  text = stats.adRestrictionReason,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = ArenaTextSecondary,
+                )
+              }
+            }
+          }
+        }
+      }
+    } else if (adConfig.adsEnabled && adConfig.rewardedCoinsEnabled && rewardedAdReady && !isAdRestricted) {
       item(key = "shop_rewarded_ad_card", contentType = "shop_rewarded_ad") {
         val remaining = (AdPlacementConfig.MAX_REWARDED_ADS_PER_DAY - stats.rewardedAdsClaimedToday).coerceAtLeast(0)
         Card(
@@ -1365,17 +1563,6 @@ private fun ShopTabContent(
             }
           }
         }
-      }
-    }
-
-    if (adConfig.adsEnabled && adConfig.shopBannerEnabled) {
-      item(key = "shop_ad_banner_item", contentType = "shop_ad_banner") {
-        AdBannerSection(
-          placementLabel = "Royal Shop",
-          adUnitId = adConfig.bannerAdUnitId,
-          visible = true,
-          testTag = "shop_ad_banner",
-        )
       }
     }
 
@@ -1743,6 +1930,7 @@ private fun ProfileTabContent(
   onOpenAdminConsole: () -> Unit,
   onOpenPrivacyPolicy: () -> Unit,
   onRequestDeleteAccount: () -> Unit,
+  onOpenPlayerValueInfo: () -> Unit,
 ) {
   val (avatarIcon, avatarColor) = AVATAR_ICONS[stats.avatarId.coerceIn(AVATAR_ICONS.indices)]
   val avatarPal = avatarColor.palette()
@@ -2024,7 +2212,7 @@ private fun ProfileTabContent(
       }
     }
 
-    // Online career summary row
+    // Online career summary row (Playtime removed from normal player UI)
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2034,45 +2222,12 @@ private fun ProfileTabContent(
       ProfileStatBox("Best Streak", "${stats.bestWinStreak}", Modifier.weight(1f))
     }
 
-    Card(
-      modifier = Modifier.fillMaxWidth(),
-      shape = RoundedCornerShape(18.dp),
-      colors = CardDefaults.cardColors(containerColor = ArenaSurface),
-      border = BorderStroke(1.dp, ArenaOutline),
-    ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Schedule,
-            contentDescription = null,
-            tint = GoldAccent,
-            modifier = Modifier.size(18.dp),
-          )
-          Column {
-            Text(
-              text = "Playtime: ${SeasonSystem.formatPlayTimeDuration(stats.totalPlayTimeSeconds)}",
-              style = MaterialTheme.typography.labelLarge,
-              color = ArenaTextPrimary,
-              fontWeight = FontWeight.Bold,
-            )
-            Text(
-              text = "${stats.sessionsPlayed} sessions • ${SeasonSystem.seasonDisplayTitle()} (${SeasonSystem.daysRemainingInSeason()}d left)",
-              style = MaterialTheme.typography.labelSmall,
-              color = ArenaTextSecondary,
-            )
-          }
-        }
-      }
-    }
+    PlayerValueCard(
+      breakdown = stats.playerValueBreakdown,
+      seasonTitle = SeasonSystem.seasonDisplayTitle(),
+      daysLeftInSeason = SeasonSystem.daysRemainingInSeason(),
+      onOpenInfo = onOpenPlayerValueInfo,
+    )
 
     OutlinedButton(
       onClick = onOpenSettings,
@@ -2164,3 +2319,204 @@ private fun ProfileStatBox(
     }
   }
 }
+
+@Composable
+private fun PlayerValueCard(
+  breakdown: PlayerValueBreakdown,
+  seasonTitle: String,
+  daysLeftInSeason: Int,
+  onOpenInfo: () -> Unit,
+) {
+  Card(
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("player_value_card"),
+    shape = RoundedCornerShape(18.dp),
+    colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+    border = BorderStroke(1.2.dp, GoldAccent.copy(alpha = 0.65f)),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "PLAYER VALUE INDEX",
+            style = MaterialTheme.typography.labelSmall,
+            color = GoldAccent,
+            fontWeight = FontWeight.Bold,
+          )
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(
+              text = "${breakdown.score} PV",
+              style = MaterialTheme.typography.headlineSmall,
+              color = ArenaTextPrimary,
+              fontWeight = FontWeight.ExtraBold,
+            )
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = GoldAccent.copy(alpha = 0.18f),
+              border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.6f)),
+            ) {
+              Text(
+                text = breakdown.tierLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = GoldAccent,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+              )
+            }
+          }
+          Text(
+            text = "$seasonTitle (${daysLeftInSeason}d left) • In-game prestige score (not real money)",
+            style = MaterialTheme.typography.labelSmall,
+            color = ArenaTextSecondary,
+          )
+        }
+
+        IconButton(
+          onClick = onOpenInfo,
+          modifier = Modifier
+            .size(48.dp)
+            .testTag("player_value_info_button"),
+          colors = IconButtonDefaults.iconButtonColors(
+            containerColor = ArenaSurfaceElevated,
+            contentColor = GoldAccent,
+          ),
+        ) {
+          Icon(
+            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+            contentDescription = "How Player Value is calculated",
+          )
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        PlayerValuePill("Trophies", breakdown.trophyPoints, Modifier.weight(1f))
+        PlayerValuePill("Skill", breakdown.skillPoints, Modifier.weight(1f))
+        PlayerValuePill("Cups", breakdown.tournamentPoints, Modifier.weight(1f))
+        PlayerValuePill("Activity", breakdown.activityPoints, Modifier.weight(1f))
+        PlayerValuePill("Gear", breakdown.progressionPoints, Modifier.weight(1f))
+      }
+    }
+  }
+}
+
+@Composable
+private fun PlayerValueExplanationDialog(
+  visible: Boolean,
+  breakdown: PlayerValueBreakdown,
+  onDismiss: () -> Unit,
+) {
+  LudoModalDialog(
+    visible = visible,
+    onDismissRequest = onDismiss,
+    title = {
+      Text(
+        text = "How Player Value Works",
+        style = MaterialTheme.typography.headlineSmall,
+      )
+    },
+    text = {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("player_value_explanation_dialog"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Text(
+          text = breakdown.disclaimer,
+          style = MaterialTheme.typography.bodySmall,
+          color = GoldAccent,
+          fontWeight = FontWeight.SemiBold,
+        )
+        PlayerValueFactorRow("Trophies & League Standing (up to 4,500)", "${breakdown.trophyPoints} pts")
+        PlayerValueFactorRow("Win Rate & Streak Skill (up to 2,200)", "${breakdown.skillPoints} pts")
+        PlayerValueFactorRow("Tournament Titles & Podiums (up to 2,000)", "${breakdown.tournamentPoints} pts")
+        PlayerValueFactorRow("Match Activity, KOs & Sixes (up to 1,400)", "${breakdown.activityPoints} pts")
+        PlayerValueFactorRow("Unlocked Skins, Badges & Quests (up to 1,900)", "${breakdown.progressionPoints} pts")
+        Text(
+          text = "All authoritative scores are computed server-side from verified online matches and admin-protected records.",
+          style = MaterialTheme.typography.labelSmall,
+          color = ArenaTextSecondary,
+        )
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss) {
+        Text("Got it", color = GoldAccent, fontWeight = FontWeight.Bold)
+      }
+    },
+  )
+}
+
+@Composable
+private fun PlayerValuePill(
+  label: String,
+  points: Int,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    modifier = modifier,
+    shape = RoundedCornerShape(10.dp),
+    color = ArenaSurfaceElevated,
+    border = BorderStroke(1.dp, ArenaOutline),
+  ) {
+    Column(
+      modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      Text(
+        text = "$points",
+        style = MaterialTheme.typography.labelMedium,
+        color = ArenaTextPrimary,
+        fontWeight = FontWeight.Bold,
+      )
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = ArenaTextSecondary,
+        maxLines = 1,
+      )
+    }
+  }
+}
+
+@Composable
+private fun PlayerValueFactorRow(
+  label: String,
+  valueText: String,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.bodySmall,
+      color = ArenaTextSecondary,
+      modifier = Modifier.weight(1f),
+    )
+    Text(
+      text = valueText,
+      style = MaterialTheme.typography.labelMedium,
+      color = ArenaTextPrimary,
+      fontWeight = FontWeight.Bold,
+    )
+  }
+}
+

@@ -172,7 +172,6 @@ class LeaderboardRepository(
       val docRef = db.collection("leaderboard").document(uid)
       docPath = docRef.path
 
-      val league = LudoLeagueSystem.evaluate(stats)
       val rawName = stats.profileName.trim()
       val effectiveName = if (rawName == "Player 1" && !googleFallbackName.isNullOrBlank()) {
         googleFallbackName.trim()
@@ -181,32 +180,25 @@ class LeaderboardRepository(
       }.ifBlank { "Player 1" }.take(24)
 
       val clampedAvatar = stats.avatarId.coerceIn(0, LudoStats.MAX_AVATAR_ID)
-      val clampedWins = stats.quickOnlineWins.coerceIn(0, 1_000_000)
-      val clampedGames = maxOf(stats.quickOnlinePlayed.coerceIn(0, 1_000_000), clampedWins)
-      val clampedCaptures = stats.quickOnlineCaptures.coerceIn(0, 1_000_000)
-      val clampedStreak = stats.quickOnlineBestStreak.coerceIn(0, clampedWins)
-      val maxAllowedTrophies = (clampedGames * 22L + clampedWins * 55L + clampedCaptures * 4L)
-        .coerceAtMost(1_000_000L).toInt()
-      val clampedTrophies = league.trophies.coerceIn(0, maxAllowedTrophies)
-      val leagueTitle = league.currentTier.title.ifBlank { "Bronze III" }.take(32)
-      val leagueFamily = league.currentTier.family.name
       val seasonKey = stats.seasonKey.takeIf { SeasonSystem.isValidSeasonKey(it) }
         ?: SeasonSystem.currentUtcSeasonKey()
 
       db.runTransaction { tx ->
         val existing = tx.get(docRef)
         if (!existing.exists()) {
+          // Zero-trust rules require clients to initialize clean 0-stat entries;
+          // backend match settlement and admin endpoints exclusively award trophies and wins.
           val createPayload = mapOf(
             "userId" to uid,
             "displayName" to effectiveName,
             "avatarId" to clampedAvatar,
-            "trophies" to clampedTrophies,
-            "leagueTitle" to leagueTitle,
-            "leagueFamily" to leagueFamily,
-            "wins" to clampedWins,
-            "gamesPlayed" to clampedGames,
-            "totalCaptures" to clampedCaptures,
-            "bestStreak" to clampedStreak,
+            "trophies" to 0,
+            "leagueTitle" to "Bronze III",
+            "leagueFamily" to LeagueFamily.BRONZE.name,
+            "wins" to 0,
+            "gamesPlayed" to 0,
+            "totalCaptures" to 0,
+            "bestStreak" to 0,
             "seasonKey" to seasonKey,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
@@ -215,41 +207,17 @@ class LeaderboardRepository(
         } else {
           val existingName = existing.getString("displayName") ?: ""
           val existingAvatar = (existing.get("avatarId") as? Number)?.toInt() ?: -1
-          val existingTrophies = (existing.get("trophies") as? Number)?.toInt() ?: -1
-          val existingTitle = existing.getString("leagueTitle") ?: ""
-          val existingFamily = existing.getString("leagueFamily") ?: ""
-          val existingWins = (existing.get("wins") as? Number)?.toInt() ?: -1
-          val existingGames = (existing.get("gamesPlayed") as? Number)?.toInt() ?: -1
-          val existingCaptures = (existing.get("totalCaptures") as? Number)?.toInt() ?: -1
-          val existingStreak = (existing.get("bestStreak") as? Number)?.toInt() ?: -1
-          val existingSeason = existing.getString("seasonKey") ?: ""
-          if (existingName == effectiveName &&
-            existingAvatar == clampedAvatar &&
-            existingTrophies == clampedTrophies &&
-            existingTitle == leagueTitle &&
-            existingFamily == leagueFamily &&
-            existingWins == clampedWins &&
-            existingGames == clampedGames &&
-            existingCaptures == clampedCaptures &&
-            existingStreak == clampedStreak &&
-            existingSeason == seasonKey
-          ) {
+          if (existingName == effectiveName && existingAvatar == clampedAvatar) {
             return@runTransaction
           }
-          val updatePayload = mapOf(
-            "displayName" to effectiveName,
-            "avatarId" to clampedAvatar,
-            "trophies" to clampedTrophies,
-            "leagueTitle" to leagueTitle,
-            "leagueFamily" to leagueFamily,
-            "wins" to clampedWins,
-            "gamesPlayed" to clampedGames,
-            "totalCaptures" to clampedCaptures,
-            "bestStreak" to clampedStreak,
-            "seasonKey" to seasonKey,
-            "updatedAt" to FieldValue.serverTimestamp(),
+          tx.update(
+            docRef,
+            mapOf(
+              "displayName" to effectiveName,
+              "avatarId" to clampedAvatar,
+              "updatedAt" to FieldValue.serverTimestamp(),
+            ),
           )
-          tx.update(docRef, updatePayload)
         }
       }.await()
       Result.success(Unit)

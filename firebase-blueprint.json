@@ -844,7 +844,70 @@
       "schema": {
         "$ref": "#/entities/AdPlacementConfig"
       },
-      "description": "Public read-only AdMob placement configuration writable exclusively by verified admins."
+      "description": "Public read-only AdMob and Clash-of-Clans Season configuration writable exclusively by verified admins."
+    },
+    "/users_private/{userId}": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "uid": { "type": "string" },
+          "countryCode": { "type": "string" },
+          "countrySource": { "type": "string" }
+        }
+      },
+      "description": "Backend-captured player country code readable exclusively by verified admins."
+    },
+    "/users/{userId}/trophy_history/{histId}": {
+      "schema": { "type": "object" },
+      "description": "Immutable backend-recorded admin trophy adjustment ledger."
+    },
+    "/users/{userId}/ad_events/{eventId}": {
+      "schema": { "type": "object" },
+      "description": "Immutable AdMob SSV verified ad activity log per player."
+    },
+    "/ad_events/{txId}": {
+      "schema": { "type": "object" },
+      "description": "Global AdMob SSV replay guard and admin ad analytics feed."
+    },
+    "/seasons/{seasonKey}": {
+      "schema": { "type": "object" },
+      "description": "Settled competitive season archive preventing duplicate seasonal payouts."
+    },
+    "/seasons/{seasonKey}/rankings/{uid}": {
+      "schema": { "type": "object" },
+      "description": "Archived end-of-season player rankings and payouts."
+    },
+    "/admin_audit_logs/{logId}": {
+      "schema": { "type": "object" },
+      "description": "Immutable administrator action audit trail."
+    },
+    "/online_rooms/{roomId}/server_state/{docId}": {
+      "schema": { "type": "object" },
+      "description": "Backend-only authoritative game board state invisible to direct client writes."
+    },
+    "/online_rooms/{roomId}/chat_events/{chatId}": {
+      "schema": { "type": "object" },
+      "description": "Backend-validated preset quick chat & emote events scoped to room members."
+    },
+    "/users/{userId}/friends/{friendUid}": {
+      "schema": { "type": "object" },
+      "description": "Accepted friend records maintained by backend social transactions."
+    },
+    "/users/{userId}/inbox/{notifId}": {
+      "schema": { "type": "object" },
+      "description": "Targeted LiveOps player inbox messages writable only by backend admins and markable read by owner."
+    },
+    "/global_notifications/{notifId}": {
+      "schema": { "type": "object" },
+      "description": "Global LiveOps news and event notifications broadcast by admins."
+    },
+    "/friend_requests/{reqId}": {
+      "schema": { "type": "object" },
+      "description": "Pairwise friend requests readable only by the two participants."
+    },
+    "/room_invites/{inviteId}": {
+      "schema": { "type": "object" },
+      "description": "Direct friend waiting-room invites readable only by sender and recipient."
     }
   }
 }

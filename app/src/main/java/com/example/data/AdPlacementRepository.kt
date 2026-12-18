@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import androidx.annotation.Keep
+import com.example.BuildConfig
 import com.example.R
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -15,19 +16,25 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
+import org.json.JSONObject
 
 @Keep
 @IgnoreExtraProperties
 data class AdPlacementConfig(
   val adsEnabled: Boolean = true,
-  val hubBannerEnabled: Boolean = true,
-  val offlineBannerEnabled: Boolean = true,
-  val shopBannerEnabled: Boolean = true,
+  // Permanent banner placements are retired in favor of loaded interstitials & rewarded popups.
+  val hubBannerEnabled: Boolean = false,
+  val offlineBannerEnabled: Boolean = false,
+  val shopBannerEnabled: Boolean = false,
   val rewardedCoinsEnabled: Boolean = true,
   val postMatchInterstitialEnabled: Boolean = true,
+  val backNavInterstitialEnabled: Boolean = true,
+  val winMultiplierPopupEnabled: Boolean = true,
+  val offlineComebackEnabled: Boolean = true,
+  val winRewardMultiplier: Double = 2.0,
   val bannerAdUnitId: String = DEFAULT_TEST_BANNER_ID,
-  val rewardedAdUnitId: String = DEFAULT_TEST_REWARDED_ID,
-  val interstitialAdUnitId: String = DEFAULT_TEST_INTERSTITIAL_ID,
+  val rewardedAdUnitId: String = BuildConfig.ADMOB_REWARDED_AD_UNIT_ID.ifBlank { DEFAULT_TEST_REWARDED_ID },
+  val interstitialAdUnitId: String = BuildConfig.ADMOB_INTERSTITIAL_AD_UNIT_ID.ifBlank { DEFAULT_TEST_INTERSTITIAL_ID },
 ) {
   companion object {
     const val DEFAULT_TEST_BANNER_ID = "ca-app-pub-3940256099942544/6300978111"
@@ -35,6 +42,8 @@ data class AdPlacementConfig(
     const val DEFAULT_TEST_INTERSTITIAL_ID = "ca-app-pub-3940256099942544/1033173712"
     const val REWARDED_AD_COINS = 25
     const val MAX_REWARDED_ADS_PER_DAY = 3
+
+    fun normalizeMultiplier(raw: Double): Double = if (raw == 1.5) 1.5 else 2.0
 
     fun sanitizeAdUnitId(raw: String, fallback: String): String {
       val trimmed = raw.trim().take(80)
@@ -46,6 +55,7 @@ data class AdPlacementConfig(
 class AdPlacementRepository(
   private val db: FirebaseFirestore,
   private val auth: FirebaseAuth = Firebase.auth,
+  private val backendApi: BackendApiClient = BackendApiClient(),
 ) {
   constructor(context: Context) : this(
     FirebaseFirestore.getInstance(
@@ -85,33 +95,50 @@ class AdPlacementRepository(
         throw IllegalStateException("Sign in as a backend-verified operator first.")
       }
       val normalized = config.copy(
-        bannerAdUnitId = AdPlacementConfig.sanitizeAdUnitId(
-          config.bannerAdUnitId,
-          AdPlacementConfig.DEFAULT_TEST_BANNER_ID,
-        ),
+        hubBannerEnabled = false,
+        offlineBannerEnabled = false,
+        shopBannerEnabled = false,
+        winRewardMultiplier = AdPlacementConfig.normalizeMultiplier(config.winRewardMultiplier),
         rewardedAdUnitId = AdPlacementConfig.sanitizeAdUnitId(
           config.rewardedAdUnitId,
-          AdPlacementConfig.DEFAULT_TEST_REWARDED_ID,
+          BuildConfig.ADMOB_REWARDED_AD_UNIT_ID.ifBlank { AdPlacementConfig.DEFAULT_TEST_REWARDED_ID },
         ),
         interstitialAdUnitId = AdPlacementConfig.sanitizeAdUnitId(
           config.interstitialAdUnitId,
-          AdPlacementConfig.DEFAULT_TEST_INTERSTITIAL_ID,
+          BuildConfig.ADMOB_INTERSTITIAL_AD_UNIT_ID.ifBlank { AdPlacementConfig.DEFAULT_TEST_INTERSTITIAL_ID },
         ),
       )
-      docRef.set(
-        mapOf(
-          "adsEnabled" to normalized.adsEnabled,
-          "hubBannerEnabled" to normalized.hubBannerEnabled,
-          "offlineBannerEnabled" to normalized.offlineBannerEnabled,
-          "shopBannerEnabled" to normalized.shopBannerEnabled,
-          "rewardedCoinsEnabled" to normalized.rewardedCoinsEnabled,
-          "postMatchInterstitialEnabled" to normalized.postMatchInterstitialEnabled,
-          "bannerAdUnitId" to normalized.bannerAdUnitId,
-          "rewardedAdUnitId" to normalized.rewardedAdUnitId,
-          "interstitialAdUnitId" to normalized.interstitialAdUnitId,
-          "updatedAt" to FieldValue.serverTimestamp(),
-        ),
-      ).await()
+
+      if (backendApi.isConfigured()) {
+        val payload = JSONObject()
+          .put("adsEnabled", normalized.adsEnabled)
+          .put("rewardedCoinsEnabled", normalized.rewardedCoinsEnabled)
+          .put("backNavInterstitialEnabled", normalized.backNavInterstitialEnabled)
+          .put("winMultiplierPopupEnabled", normalized.winMultiplierPopupEnabled)
+          .put("offlineComebackEnabled", normalized.offlineComebackEnabled)
+          .put("winRewardMultiplier", normalized.winRewardMultiplier)
+          .put("rewardedAdUnitId", normalized.rewardedAdUnitId)
+          .put("interstitialAdUnitId", normalized.interstitialAdUnitId)
+        backendApi.postJson("admin/adConfig", payload).getOrThrow()
+      } else {
+        docRef.set(
+          mapOf(
+            "adsEnabled" to normalized.adsEnabled,
+            "hubBannerEnabled" to false,
+            "offlineBannerEnabled" to false,
+            "shopBannerEnabled" to false,
+            "rewardedCoinsEnabled" to normalized.rewardedCoinsEnabled,
+            "postMatchInterstitialEnabled" to normalized.postMatchInterstitialEnabled,
+            "backNavInterstitialEnabled" to normalized.backNavInterstitialEnabled,
+            "winMultiplierPopupEnabled" to normalized.winMultiplierPopupEnabled,
+            "offlineComebackEnabled" to normalized.offlineComebackEnabled,
+            "winRewardMultiplier" to normalized.winRewardMultiplier,
+            "rewardedAdUnitId" to normalized.rewardedAdUnitId,
+            "interstitialAdUnitId" to normalized.interstitialAdUnitId,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        ).await()
+      }
       Result.success(normalized)
     } catch (e: CancellationException) {
       throw e
@@ -124,24 +151,29 @@ class AdPlacementRepository(
   companion object {
     fun parseConfig(snap: DocumentSnapshot?): AdPlacementConfig {
       val data = snap?.data ?: return AdPlacementConfig()
+      val defaultRewarded = BuildConfig.ADMOB_REWARDED_AD_UNIT_ID.ifBlank { AdPlacementConfig.DEFAULT_TEST_REWARDED_ID }
+      val defaultInterstitial = BuildConfig.ADMOB_INTERSTITIAL_AD_UNIT_ID.ifBlank { AdPlacementConfig.DEFAULT_TEST_INTERSTITIAL_ID }
+      val mult = ((data["winRewardMultiplier"] as? Number)?.toDouble() ?: 2.0)
       return AdPlacementConfig(
         adsEnabled = (data["adsEnabled"] as? Boolean) ?: true,
-        hubBannerEnabled = (data["hubBannerEnabled"] as? Boolean) ?: true,
-        offlineBannerEnabled = (data["offlineBannerEnabled"] as? Boolean) ?: true,
-        shopBannerEnabled = (data["shopBannerEnabled"] as? Boolean) ?: true,
+        hubBannerEnabled = false,
+        offlineBannerEnabled = false,
+        shopBannerEnabled = false,
         rewardedCoinsEnabled = (data["rewardedCoinsEnabled"] as? Boolean) ?: true,
         postMatchInterstitialEnabled = (data["postMatchInterstitialEnabled"] as? Boolean) ?: true,
-        bannerAdUnitId = AdPlacementConfig.sanitizeAdUnitId(
-          (data["bannerAdUnitId"] as? String).orEmpty(),
-          AdPlacementConfig.DEFAULT_TEST_BANNER_ID,
-        ),
+        backNavInterstitialEnabled = (data["backNavInterstitialEnabled"] as? Boolean)
+          ?: (data["postMatchInterstitialEnabled"] as? Boolean) ?: true,
+        winMultiplierPopupEnabled = (data["winMultiplierPopupEnabled"] as? Boolean) ?: true,
+        offlineComebackEnabled = (data["offlineComebackEnabled"] as? Boolean) ?: true,
+        winRewardMultiplier = AdPlacementConfig.normalizeMultiplier(mult),
+        bannerAdUnitId = AdPlacementConfig.DEFAULT_TEST_BANNER_ID,
         rewardedAdUnitId = AdPlacementConfig.sanitizeAdUnitId(
           (data["rewardedAdUnitId"] as? String).orEmpty(),
-          AdPlacementConfig.DEFAULT_TEST_REWARDED_ID,
+          defaultRewarded,
         ),
         interstitialAdUnitId = AdPlacementConfig.sanitizeAdUnitId(
           (data["interstitialAdUnitId"] as? String).orEmpty(),
-          AdPlacementConfig.DEFAULT_TEST_INTERSTITIAL_ID,
+          defaultInterstitial,
         ),
       )
     }

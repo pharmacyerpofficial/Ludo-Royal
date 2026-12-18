@@ -1,0 +1,64 @@
+name: Ludo Royale CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  backend-and-rules-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run Backend Logic & Security Tests
+        run: node --test functions/test/*.test.js
+
+      - name: Install Firebase CLI & Rules Unit Testing
+        run: npm install -g firebase-tools @firebase/rules-unit-testing
+
+      - name: Run Firestore Security Rules Suite
+        run: |
+          NODE_PATH="$(npm root -g)" npx firebase emulators:exec \
+            --only firestore \
+            --project demo-no-project \
+            "FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 node --test firestore.test.js"
+
+  android-build-and-unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Robolectric Unit & Compose UI Tests
+        env:
+          ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
+          ADMOB_REWARDED_AD_UNIT_ID: ${{ secrets.ADMOB_REWARDED_AD_UNIT_ID }}
+          ADMOB_INTERSTITIAL_AD_UNIT_ID: ${{ secrets.ADMOB_INTERSTITIAL_AD_UNIT_ID }}
+          BACKEND_BASE_URL: ${{ secrets.BACKEND_BASE_URL }}
+          ENFORCE_APP_CHECK: ${{ secrets.ENFORCE_APP_CHECK }}
+          APP_VERSION_CODE: ${{ github.run_number }}
+          APP_VERSION_NAME: "1.0.${{ github.run_number }}"
+        run: ./gradlew :app:testDebugUnitTest --console=plain
+
+      - name: Build Debug APK & Verify Release Kotlin Compilation
+        env:
+          ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
+          ADMOB_REWARDED_AD_UNIT_ID: ${{ secrets.ADMOB_REWARDED_AD_UNIT_ID }}
+          ADMOB_INTERSTITIAL_AD_UNIT_ID: ${{ secrets.ADMOB_INTERSTITIAL_AD_UNIT_ID }}
+          BACKEND_BASE_URL: ${{ secrets.BACKEND_BASE_URL }}
+          ENFORCE_APP_CHECK: ${{ secrets.ENFORCE_APP_CHECK }}
+          APP_VERSION_CODE: ${{ github.run_number }}
+          APP_VERSION_NAME: "1.0.${{ github.run_number }}"
+        run: ./gradlew :app:assembleDebug :app:compileReleaseKotlin --console=plain

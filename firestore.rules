@@ -14,7 +14,10 @@ service cloud.firestore {
       return isSignedIn() && (
         (
           exists(/databases/$(database)/documents/admin_operators/$(request.auth.uid)) &&
-          optBool(get(/databases/$(database)/documents/admin_operators/$(request.auth.uid)).data, 'active') == true
+          (
+            optBool(get(/databases/$(database)/documents/admin_operators/$(request.auth.uid)).data, 'active') == true ||
+            optBool(get(/databases/$(database)/documents/admin_operators/$(request.auth.uid)).data, 'enabled') == true
+          )
         ) ||
         (
           ('email_verified' in request.auth.token) &&
@@ -900,17 +903,9 @@ service cloud.firestore {
                (
                  optBool(beforeUser, 'blocked') == false && (
                    (data.type == 'DAILY_LOGIN_REWARD' && isDailyLoginLedger(txId, beforeUser, afterUser, data)) ||
-                   (data.type == 'AD_REWARD_CLAIM' && isAdRewardLedger(txId, data)) ||
                    (data.type == 'SHOP_PURCHASE' && isShopPurchaseLedger(beforeUser, data)) ||
-                   (data.type == 'RANDOM_MATCH_REWARD' && isRandomMatchLedger(userId, txId, data)) ||
                    (data.type == 'TOURNAMENT_ENTRY' && isTournamentEntryLedger(userId, txId, data)) ||
-                   (data.type == 'TOURNAMENT_REFUND' && isTournamentRefundLedger(userId, txId, data)) ||
-                   (data.type == 'TOURNAMENT_PAYOUT' && isTournamentPayoutLedger(userId, txId, data)) ||
-                   (data.type == 'DAILY_MISSION_CLAIM' && isDailyMissionLedger(userId, txId, beforeUser, data)) ||
-                   (data.type == 'DAILY_GRAND_CHEST' && isDailyGrandChestLedger(userId, txId, beforeUser, data)) ||
-                   (data.type == 'ACHIEVEMENT_CLAIM' && isAchievementLedger(userId, txId, beforeUser, data)) ||
-                   (data.type == 'RANK_REWARD_CLAIM' && isRankRewardLedger(userId, txId, beforeUser, data)) ||
-                   (data.type == 'SEASON_BONUS' && isSeasonBonusLedger(txId, data))
+                   (data.type == 'TOURNAMENT_REFUND' && isTournamentRefundLedger(userId, txId, data))
                  )
                )
              );
@@ -1065,6 +1060,12 @@ service cloud.firestore {
                        optBool(incoming(), 'blocked') == false &&
                        optStr(incoming(), 'blockedReason') == '' &&
                        optStr(incoming(), 'accountStatus') in ['', 'active'] &&
+                       !('playerValue' in incoming()) &&
+                       !('adRestriction' in incoming()) &&
+                       !('totalAdsWatched' in incoming()) &&
+                       !('totalRewardedAds' in incoming()) &&
+                       !('totalAdRewardCoins' in incoming()) &&
+                       !('country' in incoming()) &&
                        incoming().keys().hasAll([
                          'userId',
                          'displayName',
@@ -1120,7 +1121,7 @@ service cloud.firestore {
                        ]) &&
                        isValidUserProfile(incoming());
 
-      // Owner Update 1: Non-economy profile, stats, playtime, presence, season, and equip updates
+      // Owner Update 1: Non-economy profile, presence, playtime, and equip updates (server-only stats/ad/value/restriction protected)
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
@@ -1135,6 +1136,8 @@ service cloud.firestore {
                        optList(incoming(), 'unlockedBadges') == optList(existing(), 'unlockedBadges') &&
                        optInt(incoming(), 'dailyLoginStreak') == optInt(existing(), 'dailyLoginStreak') &&
                        optStr(incoming(), 'lastLoginRewardDayKey') == optStr(existing(), 'lastLoginRewardDayKey') &&
+                       optInt(incoming(), 'dailyQuestStreak') == optInt(existing(), 'dailyQuestStreak') &&
+                       optInt(incoming(), 'seasonCarryoverTrophies') == optInt(existing(), 'seasonCarryoverTrophies') &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'displayName',
                          'avatarId',
@@ -1146,13 +1149,11 @@ service cloud.firestore {
                          'equippedDiceTheme',
                          'equippedTokenStyle',
                          'equippedBadgeId',
-                         'dailyQuestStreak',
                          'totalPlayTimeSeconds',
                          'sessionsPlayed',
                          'onlineNow',
                          'lastActiveAt',
                          'seasonKey',
-                         'seasonCarryoverTrophies',
                          'accountStatus',
                          'updatedAt'
                        ]) &&
@@ -1238,6 +1239,39 @@ service cloud.firestore {
 
         allow update, delete: if false;
       }
+
+      match /trophy_history/{histId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+        allow write: if false;
+      }
+
+      match /ad_events/{eventId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+        allow write: if false;
+      }
+
+      match /friends/{friendUid} {
+        allow get, list: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+        allow write: if false;
+      }
+
+      match /inbox/{notifId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+        allow create, delete: if false;
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAtMs']) &&
+                         incoming().read == true &&
+                         incoming().readAtMs is int &&
+                         incoming().readAtMs >= 0;
+      }
+    }
+
+    match /users_private/{userId} {
+      // Player country and sensitive telemetry are admin-only on read and strictly backend-written.
+      allow get, list: if isAdmin();
+      allow write: if false;
     }
 
     match /leaderboard/{userId} {
@@ -1247,11 +1281,19 @@ service cloud.firestore {
                     (isAdmin() || request.auth.uid == userId || (resource != null && existing().trophies >= 0));
       allow list: if isSignedIn() && (isAdmin() || resource.data.trophies >= 0);
 
+      // Clients can only create a clean zero-stat profile row (no self-assigned trophies/wins/captures).
       allow create: if isSignedIn() &&
                        !isCallerBlocked() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
+                       incoming().trophies == 0 &&
+                       incoming().wins == 0 &&
+                       incoming().gamesPlayed == 0 &&
+                       incoming().totalCaptures == 0 &&
+                       incoming().bestStreak == 0 &&
+                       incoming().leagueTitle == 'Bronze III' &&
+                       incoming().leagueFamily == 'BRONZE' &&
                        incoming().keys().hasAll([
                          'userId',
                          'displayName',
@@ -1283,26 +1325,22 @@ service cloud.firestore {
                        ]) &&
                        isValidLeaderboardEntry(incoming());
 
+      // Clients may only update public cosmetic display fields; trophies/wins/ranks are backend/admin-only.
       allow update: if isSignedIn() &&
                        !isCallerBlocked() &&
                        isValidId(userId) &&
-                       request.auth.uid == userId &&
+                       (isAdmin() || request.auth.uid == userId) &&
                        isValidLeaderboardEntry(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'displayName',
-                         'avatarId',
-                         'trophies',
-                         'leagueTitle',
-                         'leagueFamily',
-                         'wins',
-                         'gamesPlayed',
-                         'totalCaptures',
-                         'bestStreak',
-                         'seasonKey',
-                         'updatedAt'
-                       ]);
+                       (
+                         isAdmin() ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName',
+                           'avatarId',
+                           'updatedAt'
+                         ])
+                       );
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
@@ -1508,21 +1546,18 @@ service cloud.firestore {
                              )
                            )
                          ) || (
-                           // Action 5b: Host transitions playing room to terminal finished/closed state
-                           request.auth.uid == existing().hostUid &&
+                           // Action 5b: Host may close/abort a playing room ONLY without declaring winners or stats;
+                           // trusted match settlement ('finished') is exclusively backend/admin-only.
                            existing().status == 'playing' &&
-                           incoming().status in ['finished', 'closed'] &&
+                           request.auth.uid == existing().hostUid &&
+                           incoming().status == 'closed' &&
                            incoming().publicListing == false &&
-                           (
-                             incoming().status == 'closed' ||
-                             (
-                               isValidDayKey(incoming().dayKey) &&
-                               incoming().winnerUids.size() >= 1 &&
-                               incoming().standingsUids.size() >= 1 &&
-                               incoming().winnerUids[0] in existing().memberUids &&
-                               incoming().standingsUids[0] in existing().memberUids
-                             )
-                           ) &&
+                           incoming().winnerUids.size() == 0 &&
+                           incoming().standingsUids.size() == 0 &&
+                           incoming().firstOpeningUid == '' &&
+                           incoming().firstHomeUid == '' &&
+                           incoming().dayKey == '' &&
+                           incoming().actionSummaryByUid.size() == 0 &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'status',
                              'publicListing',
@@ -1537,7 +1572,11 @@ service cloud.firestore {
                          )
                        );
 
-      allow delete: if isSignedIn() && isValidRoomCode(roomId) && request.auth.uid == existing().hostUid;
+      allow delete: if isSignedIn() && isValidRoomCode(roomId) && request.auth.uid == existing().hostUid && existing().status == 'waiting';
+
+      match /server_state/{docId} {
+        allow read, write: if false;
+      }
 
       match /events/{eventId} {
         allow get: if isSignedIn() &&
@@ -1583,12 +1622,19 @@ service cloud.firestore {
                          get(/databases/$(database)/documents/online_rooms/$(roomId)).data.status == 'playing' &&
                          request.auth.uid in get(/databases/$(database)/documents/online_rooms/$(roomId)).data.memberUids &&
                          incoming().memberUids == get(/databases/$(database)/documents/online_rooms/$(roomId)).data.memberUids &&
-                         (
-                           incoming().kind in ['ACTION_ROLL', 'ACTION_SELECT_DIE', 'ACTION_MOVE', 'ACTION_SKIP', 'PLAYER_LEFT'] ||
-                           get(/databases/$(database)/documents/online_rooms/$(roomId)).data.hostUid == request.auth.uid
-                         );
+                         // Clients may only submit intent actions or leave; authoritative dice/move results are strictly backend-generated.
+                         incoming().kind in ['ACTION_ROLL', 'ACTION_SELECT_DIE', 'ACTION_MOVE', 'ACTION_SKIP', 'PLAYER_LEFT'];
 
         allow update, delete: if false;
+      }
+
+      match /chat_events/{chatId} {
+        allow get: if isSignedIn() &&
+                      isValidRoomCode(roomId) &&
+                      isValidId(chatId) &&
+                      request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow write: if false;
       }
     }
 
@@ -1735,30 +1781,16 @@ service cloud.firestore {
                              )
                            )
                          ) || (
+                           // Clients during playing may only bind roomCode (matches) while leaving status/champion/runnerUp untouched;
+                           // advancing winners, finishing tournaments, and payouts require verified backend/admin settlement.
                            existing().status == 'playing' &&
-                           // Action E & F: Bracket participant binds roomCode, advances match winner, or crowns verified Final champion + runner-up
-                           incoming().status in ['playing', 'finished'] &&
+                           incoming().status == 'playing' &&
                            request.auth.uid in existing().participantUids &&
                            incoming().matches.size() == existing().matches.size() &&
-                           (incoming().championUid == '' || incoming().championUid in existing().participantUids) &&
-                           (incoming().runnerUpUid == '' || (incoming().runnerUpUid in existing().participantUids && incoming().runnerUpUid != incoming().championUid)) &&
-                           (incoming().status == 'playing' || isValidTournamentFinish(tourneyId, incoming())) &&
-                           (
-                             incoming().diff(existing()).affectedKeys().hasOnly(['matches', 'updatedAt']) ||
-                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matches', 'championUid', 'runnerUpUid', 'updatedAt'])
-                           )
-                         ) || (
-                           // Action G: Champion or Runner-Up marks their payout claimed atomically with TOURNAMENT_PAYOUT ledger entry
-                           existing().status == 'finished' &&
-                           incoming().status == 'finished' &&
-                           request.auth.uid in [existing().championUid, existing().runnerUpUid] &&
-                           !(request.auth.uid in existing().payoutClaimedUids) &&
-                           request.auth.uid in incoming().payoutClaimedUids &&
-                           incoming().payoutClaimedUids.hasAll(existing().payoutClaimedUids) &&
-                           incoming().payoutClaimedUids.size() == existing().payoutClaimedUids.size() + 1 &&
-                           existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_out_' + tourneyId)) &&
-                           getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_out_' + tourneyId)).data.type == 'TOURNAMENT_PAYOUT' &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['payoutClaimedUids', 'updatedAt'])
+                           incoming().championUid == '' &&
+                           incoming().runnerUpUid == '' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['matches', 'updatedAt']) &&
+                           isAdmin()
                          )
                        );
 
@@ -1852,12 +1884,7 @@ service cloud.firestore {
     function isValidAdPlacementConfig(data) {
       return data.keys().hasAll([
                'adsEnabled',
-               'hubBannerEnabled',
-               'offlineBannerEnabled',
-               'shopBannerEnabled',
                'rewardedCoinsEnabled',
-               'postMatchInterstitialEnabled',
-               'bannerAdUnitId',
                'rewardedAdUnitId',
                'interstitialAdUnitId',
                'updatedAt'
@@ -1869,22 +1896,58 @@ service cloud.firestore {
                'shopBannerEnabled',
                'rewardedCoinsEnabled',
                'postMatchInterstitialEnabled',
+               'backNavInterstitialEnabled',
+               'winMultiplierPopupEnabled',
+               'offlineComebackEnabled',
+               'winRewardMultiplier',
                'bannerAdUnitId',
                'rewardedAdUnitId',
                'interstitialAdUnitId',
                'updatedAt'
              ]) &&
              data.adsEnabled is bool &&
-             data.hubBannerEnabled is bool &&
-             data.offlineBannerEnabled is bool &&
-             data.shopBannerEnabled is bool &&
              data.rewardedCoinsEnabled is bool &&
-             data.postMatchInterstitialEnabled is bool &&
-             isValidAdUnitId(data.bannerAdUnitId) &&
+             (!('hubBannerEnabled' in data) || data.hubBannerEnabled is bool) &&
+             (!('offlineBannerEnabled' in data) || data.offlineBannerEnabled is bool) &&
+             (!('shopBannerEnabled' in data) || data.shopBannerEnabled is bool) &&
+             (!('postMatchInterstitialEnabled' in data) || data.postMatchInterstitialEnabled is bool) &&
+             (!('backNavInterstitialEnabled' in data) || data.backNavInterstitialEnabled is bool) &&
+             (!('winMultiplierPopupEnabled' in data) || data.winMultiplierPopupEnabled is bool) &&
+             (!('offlineComebackEnabled' in data) || data.offlineComebackEnabled is bool) &&
+             (!('winRewardMultiplier' in data) || (data.winRewardMultiplier in [1.5, 2, 2.0])) &&
+             (!('bannerAdUnitId' in data) || isValidAdUnitId(data.bannerAdUnitId)) &&
              isValidAdUnitId(data.rewardedAdUnitId) &&
              isValidAdUnitId(data.interstitialAdUnitId) &&
              data.updatedAt is timestamp &&
              data.updatedAt <= request.time;
+    }
+
+    function isValidSeasonConfig(data) {
+      return data.keys().hasAll([
+               'firstPlaceCoins',
+               'secondPlaceCoins',
+               'thirdPlaceCoins',
+               'resetFloorTrophies',
+               'retentionPercent',
+               'maxCarryoverTrophies'
+             ]) &&
+             data.firstPlaceCoins is int && data.firstPlaceCoins >= 0 && data.firstPlaceCoins <= 10000 &&
+             data.secondPlaceCoins is int && data.secondPlaceCoins >= 0 && data.secondPlaceCoins <= 10000 &&
+             data.thirdPlaceCoins is int && data.thirdPlaceCoins >= 0 && data.thirdPlaceCoins <= 10000 &&
+             data.resetFloorTrophies is int && data.resetFloorTrophies >= 0 && data.resetFloorTrophies <= 4000 &&
+             data.retentionPercent is int && data.retentionPercent >= 0 && data.retentionPercent <= 100 &&
+             data.maxCarryoverTrophies is int && data.maxCarryoverTrophies >= data.resetFloorTrophies && data.maxCarryoverTrophies <= 10000;
+    }
+
+    function isValidLiveOpsBanner(data) {
+      return data.enabled is bool &&
+             data.title is string &&
+             data.title.size() <= 64 &&
+             data.message is string &&
+             data.message.size() <= 240 &&
+             data.severity in ['info', 'event', 'warning'] &&
+             (!('ctaLabel' in data) || (data.ctaLabel is string && data.ctaLabel.size() <= 28)) &&
+             (!('ctaTarget' in data) || data.ctaTarget in ['none', 'online_lobby', 'shop', 'tournaments']);
     }
 
     match /admin_operators/{uid} {
@@ -1905,12 +1968,51 @@ service cloud.firestore {
     }
 
     match /app_config/{docId} {
-      allow get: if docId == 'ad_placements';
+      allow get: if docId in ['ad_placements', 'season_config', 'liveops_banner'];
       allow list: if false;
-      allow create, update: if isAdmin() &&
-                               docId == 'ad_placements' &&
-                               isValidAdPlacementConfig(incoming());
+      allow create, update: if isAdmin() && (
+                               (docId == 'ad_placements' && isValidAdPlacementConfig(incoming())) ||
+                               (docId == 'season_config' && isValidSeasonConfig(incoming())) ||
+                               (docId == 'liveops_banner' && isValidLiveOpsBanner(incoming()))
+                             );
       allow delete: if false;
+    }
+
+    match /global_notifications/{notifId} {
+      allow get, list: if isSignedIn();
+      allow write: if false;
+    }
+
+    match /friend_requests/{reqId} {
+      allow get: if isSignedIn() && (isAdmin() || (resource != null && request.auth.uid in existing().participantUids));
+      allow list: if isSignedIn() && (isAdmin() || request.auth.uid in resource.data.participantUids);
+      allow write: if false;
+    }
+
+    match /room_invites/{inviteId} {
+      allow get: if isSignedIn() && (isAdmin() || (resource != null && request.auth.uid in existing().participantUids));
+      allow list: if isSignedIn() && (isAdmin() || request.auth.uid in resource.data.participantUids);
+      allow write: if false;
+    }
+
+    match /ad_events/{txId} {
+      allow get, list: if isAdmin();
+      allow write: if false;
+    }
+
+    match /seasons/{seasonKey} {
+      allow get, list: if isSignedIn();
+      allow write: if false;
+
+      match /rankings/{uid} {
+        allow get, list: if isSignedIn();
+        allow write: if false;
+      }
+    }
+
+    match /admin_audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow write: if false;
     }
   }
 }

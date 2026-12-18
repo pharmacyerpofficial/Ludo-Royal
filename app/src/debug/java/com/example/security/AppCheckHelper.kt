@@ -33,8 +33,17 @@ fun configureAppCheck(context: Context, intent: Intent?) {
     FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
       DebugAppCheckProviderFactory.getInstance(),
     )
+    AppCheckStatusHolder.markInstalled(
+      providerName = "DebugAppCheckProvider",
+      isDebugProvider = true,
+    )
     Log.d(TAG, "DebugAppCheckProviderFactory installed.")
   } catch (t: Throwable) {
+    AppCheckStatusHolder.markFailure(
+      providerName = "DebugAppCheckProvider",
+      isDebugProvider = true,
+      error = t,
+    )
     Log.e(TAG, "Failed to initialize Firebase App Check", t)
   }
 }

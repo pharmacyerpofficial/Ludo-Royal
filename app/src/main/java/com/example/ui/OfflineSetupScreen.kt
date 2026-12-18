@@ -78,7 +78,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.data.AdPlacementConfig
 import com.example.data.LudoStats
 import com.example.game.AiDifficulty
 import com.example.game.LudoRules
@@ -98,7 +97,6 @@ import com.example.ui.theme.palette
 fun OfflineSetupScreen(
   config: MatchConfig,
   stats: LudoStats = LudoStats(),
-  adConfig: AdPlacementConfig = AdPlacementConfig(),
   onBack: () -> Unit,
   onPlayerCountSelected: (Int) -> Unit,
   onTokensPerPlayerSelected: (Int) -> Unit,
@@ -486,13 +484,6 @@ fun OfflineSetupScreen(
               }
             }
           }
-
-          AdBannerSection(
-            placementLabel = "Match Setup",
-            adUnitId = adConfig.bannerAdUnitId,
-            visible = adConfig.adsEnabled && adConfig.offlineBannerEnabled,
-            testTag = "offline_ad_banner",
-          )
         }
       }
     }

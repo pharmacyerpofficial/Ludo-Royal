@@ -163,16 +163,68 @@ fun signOutFromGoogle(
   }
 }
 
+suspend fun ensureFreshAuthForAccountDeletion(
+  context: Context,
+  credentialManager: CredentialManager,
+): Result<Unit> {
+  val currentUser = Firebase.auth.currentUser ?: return Result.success(Unit)
+  val lastSignInMs = currentUser.metadata?.lastSignInTimestamp ?: 0L
+  val ageMs = System.currentTimeMillis() - lastSignInMs
+  if (lastSignInMs > 0L && ageMs < 4 * 60_000L) {
+    return Result.success(Unit)
+  }
+  val activity = context.findActivity()
+    ?: return Result.failure(IllegalStateException("Open an active screen to confirm Google account deletion."))
+  val clientId = try {
+    context.getString(R.string.default_web_client_id)
+  } catch (_: Exception) {
+    return Result.failure(IllegalStateException("Google Sign-In client ID missing."))
+  }
+  return try {
+    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+    val request = GetCredentialRequest.Builder()
+      .addCredentialOption(signInOption)
+      .build()
+    val cred = credentialManager.getCredential(activity, request).credential
+    if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+      val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+      currentUser.reauthenticate(GoogleAuthProvider.getCredential(token, null)).await()
+      Result.success(Unit)
+    } else {
+      Result.failure(IllegalStateException("Unexpected Google verification credential."))
+    }
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Exception) {
+    Result.failure(e)
+  }
+}
+
 suspend fun deleteFirebaseAuthAccountAndClearCredentials(
   credentialManager: CredentialManager,
+  context: Context? = null,
 ): Result<Boolean> = withContext(NonCancellable) {
   var authDeleted = false
   var error: Exception? = null
   try {
     val currentUser = Firebase.auth.currentUser
     if (currentUser != null) {
-      currentUser.delete().await()
-      authDeleted = true
+      try {
+        currentUser.delete().await()
+        authDeleted = true
+      } catch (recentErr: com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException) {
+        if (context != null) {
+          val reauthRes = ensureFreshAuthForAccountDeletion(context, credentialManager)
+          if (reauthRes.isSuccess) {
+            currentUser.delete().await()
+            authDeleted = true
+          } else {
+            throw recentErr
+          }
+        } else {
+          throw recentErr
+        }
+      }
     }
   } catch (e: CancellationException) {
     throw e

@@ -33,6 +33,8 @@ class SoundEngine(context: Context? = null) {
     CAPTURE,
     GOAL_REACH,
     WIN_FANFARE,
+    EMOTE_POP,
+    REMATCH_READY,
   }
 
   @Volatile
@@ -139,6 +141,16 @@ class SoundEngine(context: Context? = null) {
   @Suppress("UNUSED_PARAMETER")
   fun playTurnCue(color: PlayerColor) {
     playSfx(SfxKey.TAP)
+  }
+
+  fun playEmotePop() {
+    playSfx(SfxKey.EMOTE_POP)
+    vibrate(durationMs = 16L, amplitude = 60)
+  }
+
+  fun playRematchReady() {
+    playSfx(SfxKey.REMATCH_READY)
+    vibrate(durationMs = 30L, amplitude = 110)
   }
 
   /**
@@ -364,6 +376,8 @@ class SoundEngine(context: Context? = null) {
       ),
       gain = 0.36,
     )
+    SfxKey.EMOTE_POP -> synthTone(freqStart = 660.0, freqEnd = 990.0, durationMs = 75, gain = 0.24)
+    SfxKey.REMATCH_READY -> synthNotes(listOf(587.33 to 70, 880.0 to 130), gain = 0.28)
   }
 
   private fun ensureWavFile(dir: File, fileName: String, pcmProvider: () -> ShortArray): File {

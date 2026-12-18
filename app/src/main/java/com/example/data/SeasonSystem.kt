@@ -1,10 +1,62 @@
 package com.example.data
 
+import androidx.annotation.Keep
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import kotlin.math.floor
+
+@Keep
+data class CoCSeasonConfig(
+  val firstPlaceCoins: Int = 10_000,
+  val secondPlaceCoins: Int = 5_000,
+  val thirdPlaceCoins: Int = 1_000,
+  val resetFloorTrophies: Int = 2_000,
+  val retentionPercent: Int = 50,
+  val maxCarryoverTrophies: Int = 4_500,
+  val minResetEligibleTrophies: Int = 20,
+) {
+  fun normalized(): CoCSeasonConfig {
+    val floorT = resetFloorTrophies.coerceIn(0, 4_000)
+    return copy(
+      firstPlaceCoins = firstPlaceCoins.coerceIn(0, 10_000),
+      secondPlaceCoins = secondPlaceCoins.coerceIn(0, 10_000),
+      thirdPlaceCoins = thirdPlaceCoins.coerceIn(0, 10_000),
+      resetFloorTrophies = floorT,
+      retentionPercent = retentionPercent.coerceIn(0, 100),
+      maxCarryoverTrophies = maxCarryoverTrophies.coerceIn(floorT, 10_000),
+      minResetEligibleTrophies = minResetEligibleTrophies.coerceIn(0, 1_000),
+    )
+  }
+}
+
+@Keep
+data class ArchivedSeasonRanking(
+  val uid: String = "",
+  val displayName: String = "Player",
+  val rank: Int = 1,
+  val previousTrophies: Int = 0,
+  val newTrophies: Int = 0,
+  val previousTierTitle: String = "Bronze III",
+  val newTierTitle: String = "Bronze III",
+  val payoutCoins: Int = 0,
+  val wins: Int = 0,
+  val gamesPlayed: Int = 0,
+  val seasonKey: String = "",
+)
+
+@Keep
+data class ArchivedSeasonSummary(
+  val seasonKey: String = "",
+  val nextSeasonKey: String = "",
+  val settled: Boolean = false,
+  val settledAtMs: Long = 0L,
+  val playerCount: Int = 0,
+  val reason: String = "",
+  val podium: List<ArchivedSeasonRanking> = emptyList(),
+)
 
 data class SeasonRolloverResult(
   val rolledOver: Boolean,
@@ -18,10 +70,8 @@ data class SeasonRolloverResult(
 )
 
 /**
- * Coordinates monthly UTC competitive seasons (YYYY-MM).
- * At the start of every new UTC month, leaderboard trophies & Arena League rank reset
- * downward with partial carryover (50%, capped at 1,500) and award tier-based end-of-season
- * bonus Coins while preserving existing Coins, unlocked cosmetics, and career totals.
+ * Coordinates monthly UTC competitive seasons (YYYY-MM) and Clash-of-Clans style
+ * partial trophy resets + podium payouts (1st up to 10,000, 2nd 5,000, 3rd 1,000).
  */
 object SeasonSystem {
 
@@ -31,6 +81,11 @@ object SeasonSystem {
 
   fun currentUtcSeasonKey(todayUtc: LocalDate = LocalDate.now(ZoneOffset.UTC)): String {
     val ym = YearMonth.from(todayUtc)
+    return "%04d-%02d".format(ym.year, ym.monthValue)
+  }
+
+  fun previousUtcSeasonKey(todayUtc: LocalDate = LocalDate.now(ZoneOffset.UTC)): String {
+    val ym = YearMonth.from(todayUtc).minusMonths(1)
     return "%04d-%02d".format(ym.year, ym.monthValue)
   }
 
@@ -59,6 +114,50 @@ object SeasonSystem {
     val half = (previousTrophies * CARRYOVER_PERCENT) / 100
     val rounded = (half / 10) * 10
     return rounded.coerceIn(0, MAX_CARRYOVER_TROPHIES)
+  }
+
+  /**
+   * Clash-of-Clans style configurable partial trophy reset:
+   * Players at or below `resetFloorTrophies` keep all trophies (never wiped to zero).
+   * Players above `resetFloorTrophies` retain `floor + floor((trophies - floor) * retentionPercent / 100)`,
+   * capped at `maxCarryoverTrophies`. Mirrors `functions/src/seasonService.js`.
+   */
+  fun computeCocPartialTrophyReset(
+    previousTrophies: Int,
+    config: CoCSeasonConfig = CoCSeasonConfig(),
+  ): Int {
+    val safe = previousTrophies.coerceAtLeast(0)
+    val cfg = config.normalized()
+    if (safe <= cfg.resetFloorTrophies) return safe
+    val excess = safe - cfg.resetFloorTrophies
+    val retainedExcess = floor((excess.toDouble() * cfg.retentionPercent) / 100.0).toInt()
+    return (cfg.resetFloorTrophies + retainedExcess)
+      .coerceIn(cfg.resetFloorTrophies, cfg.maxCarryoverTrophies)
+  }
+
+  fun cocSeasonPayoutForRank(
+    rank: Int,
+    previousTrophies: Int,
+    config: CoCSeasonConfig = CoCSeasonConfig(),
+  ): Int {
+    val cfg = config.normalized()
+    val safeTrophies = previousTrophies.coerceAtLeast(0)
+    if (safeTrophies < cfg.minResetEligibleTrophies) return 0
+    return when (rank) {
+      1 -> cfg.firstPlaceCoins
+      2 -> cfg.secondPlaceCoins
+      3 -> cfg.thirdPlaceCoins
+      else -> when {
+        safeTrophies >= 4700 -> 600
+        safeTrophies >= 3150 -> 400
+        safeTrophies >= 1950 -> 250
+        safeTrophies >= 1180 -> 150
+        safeTrophies >= 650 -> 90
+        safeTrophies >= 300 -> 50
+        safeTrophies >= 20 -> 25
+        else -> 0
+      }
+    }
   }
 
   /**

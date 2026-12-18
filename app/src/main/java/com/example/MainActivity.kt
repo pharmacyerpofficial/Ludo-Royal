@@ -12,8 +12,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.credentials.CredentialManager
@@ -33,6 +35,7 @@ import com.example.ui.AdminConsoleScreen
 import com.example.ui.AppScreen
 import com.example.ui.BluetoothLobbyScreen
 import com.example.ui.CustomRulesScreen
+import com.example.ui.FriendsAndInvitesDialog
 import com.example.ui.GameScreen
 import com.example.ui.HubTab
 import com.example.ui.LudoViewModel
@@ -101,7 +104,23 @@ fun LudoRoyaleApp(
   val tokenReturnScreen by viewModel.tokenReturnScreen.collectAsStateWithLifecycle()
   val isBackendAdminVerified by viewModel.isBackendAdminVerified.collectAsStateWithLifecycle()
   val adConfig by viewModel.adConfig.collectAsStateWithLifecycle()
+  val rewardedAdReady by viewModel.rewardedAdReady.collectAsStateWithLifecycle()
   val isWatchingRewardedAd by viewModel.isWatchingRewardedAd.collectAsStateWithLifecycle()
+  val productionLockdownStatus by viewModel.productionLockdownStatus.collectAsStateWithLifecycle()
+  val liveOpsBanner by viewModel.liveOpsBanner.collectAsStateWithLifecycle()
+  val inboxItems by viewModel.inboxItems.collectAsStateWithLifecycle()
+  val unreadInboxCount by viewModel.unreadInboxCount.collectAsStateWithLifecycle()
+  val seasonRecap by viewModel.seasonRecap.collectAsStateWithLifecycle()
+  val showSeasonRecapDialog by viewModel.showSeasonRecapDialog.collectAsStateWithLifecycle()
+  val friends by viewModel.friends.collectAsStateWithLifecycle()
+  val friendRequests by viewModel.friendRequests.collectAsStateWithLifecycle()
+  val incomingRoomInvites by viewModel.incomingRoomInvites.collectAsStateWithLifecycle()
+  val rejoinableRoom by viewModel.rejoinableRoom.collectAsStateWithLifecycle()
+  val roomChatEvents by viewModel.roomChatEvents.collectAsStateWithLifecycle()
+  val socialBusy by viewModel.socialBusy.collectAsStateWithLifecycle()
+  val socialStatusMessage by viewModel.socialStatusMessage.collectAsStateWithLifecycle()
+  val isRematchLoading by viewModel.isRematchLoading.collectAsStateWithLifecycle()
+  var showOnlineFriendsDialog by remember { mutableStateOf(false) }
 
   LaunchedEffect(currentUser?.uid) {
     viewModel.onAuthUserChanged(currentUser?.uid)
@@ -226,13 +245,14 @@ fun LudoRoyaleApp(
             },
             isBackendAdminVerified = isBackendAdminVerified,
             adConfig = adConfig,
+            rewardedAdReady = rewardedAdReady,
             isWatchingRewardedAd = isWatchingRewardedAd,
             onWatchRewardedAd = {
               viewModel.watchRewardedAdForCoins(context as? Activity)
             },
             onOpenAdminConsole = viewModel::openAdminConsole,
-            onEraseAccountData = { cm, cb ->
-              viewModel.eraseAccountDataAndSignOut(cm, cb)
+            onEraseAccountData = { ctx, cm, cb ->
+              viewModel.eraseAccountDataAndSignOut(ctx, cm, cb)
             },
             onReportPlayer = { reportedUid, reportedName, reason, details, cb ->
               viewModel.submitPlayerReport(
@@ -244,6 +264,25 @@ fun LudoRoyaleApp(
                 onResult = cb,
               )
             },
+            productionLockdownStatus = productionLockdownStatus,
+            liveOpsBanner = liveOpsBanner,
+            inboxItems = inboxItems,
+            unreadInboxCount = unreadInboxCount,
+            seasonRecap = seasonRecap,
+            showSeasonRecapDialog = showSeasonRecapDialog,
+            friends = friends,
+            friendRequests = friendRequests,
+            roomInvites = incomingRoomInvites,
+            activeWaitingRoomCode = onlineState.activeRoom?.takeIf { it.status == "waiting" && !it.isQuickMatch && !it.isTournamentMatch }?.roomCode,
+            socialBusy = socialBusy,
+            socialStatusMessage = socialStatusMessage,
+            onMarkInboxItemRead = viewModel::markInboxItemRead,
+            onDismissSeasonRecap = viewModel::dismissSeasonRecapDialog,
+            onSendFriendRequest = viewModel::sendFriendRequest,
+            onRespondFriendRequest = viewModel::respondFriendRequest,
+            onRemoveFriend = viewModel::removeFriend,
+            onSendRoomInvite = viewModel::sendRoomInvite,
+            onRespondRoomInvite = viewModel::respondRoomInvite,
           )
         }
 
@@ -258,7 +297,10 @@ fun LudoRoyaleApp(
             returnLabel = returnLabel,
             economyMessage = economyMessage,
             onClearEconomyMessage = viewModel::clearEconomyMessage,
-            onBack = viewModel::closeTokenCustomization,
+            onBack = {
+              viewModel.closeTokenCustomization()
+              viewModel.maybeShowBackNavigationInterstitial(context as? Activity)
+            },
             onUnlockOrEquipItem = viewModel::purchaseOrEquipShopItem,
             onOpenQuestsFromLockedToken = {
               viewModel.openPlayHub(HubTab.SHOP)
@@ -281,7 +323,10 @@ fun LudoRoyaleApp(
             showsPreGameSyncNote = true,
             economyMessage = economyMessage,
             onClearEconomyMessage = viewModel::clearEconomyMessage,
-            onBack = viewModel::closeProfileCustomization,
+            onBack = {
+              viewModel.closeProfileCustomization()
+              viewModel.maybeShowBackNavigationInterstitial(context as? Activity)
+            },
             onSaveLoadout = viewModel::saveProfileLoadout,
             onUnlockAndEquipDice = { diceId, cost ->
               viewModel.purchaseOrEquipShopItem(diceId, cost, ShopCategory.DICE)
@@ -300,8 +345,10 @@ fun LudoRoyaleApp(
           OfflineSetupScreen(
             config = setupConfig,
             stats = stats,
-            adConfig = adConfig,
-            onBack = viewModel::backToHome,
+            onBack = {
+              viewModel.backToHome()
+              viewModel.maybeShowBackNavigationInterstitial(context as? Activity)
+            },
             onPlayerCountSelected = viewModel::setPlayerCount,
             onTokensPerPlayerSelected = viewModel::setTokensPerPlayer,
             onSeatIsBotChanged = viewModel::setSeatIsBot,
@@ -320,7 +367,10 @@ fun LudoRoyaleApp(
             activeTournament = tournamentState,
             isSimulatingMatch = isSimulatingTournamentMatch,
             hasReplay = lastReplay != null,
-            onBack = viewModel::leaveTournamentScreen,
+            onBack = {
+              viewModel.leaveTournamentScreen()
+              viewModel.maybeShowBackNavigationInterstitial(context as? Activity)
+            },
             onParticipantCountSelected = viewModel::setTournamentParticipantCount,
             onTokensPerPlayerSelected = viewModel::setTournamentTokensPerPlayer,
             onParticipantNameChanged = viewModel::setTournamentParticipantName,
@@ -343,7 +393,10 @@ fun LudoRoyaleApp(
             fallbackBoardThemeId = stats.equippedBoardTheme,
             fallbackDiceThemeId = stats.equippedDiceTheme,
             fallbackTokenStyleId = stats.equippedTokenStyle,
-            onBack = viewModel::closeReplayViewer,
+            onBack = {
+              viewModel.closeReplayViewer()
+              viewModel.maybeShowBackNavigationInterstitial(context as? Activity)
+            },
           )
         }
 
@@ -352,7 +405,10 @@ fun LudoRoyaleApp(
             btState = bluetoothState,
             setupConfig = setupConfig,
             stats = stats,
-            onBack = viewModel::leaveBluetoothLobby,
+            onBack = {
+              viewModel.leaveBluetoothLobby()
+              viewModel.maybeShowBackNavigationInterstitial(context as? Activity)
+            },
             onRefreshBluetooth = viewModel::refreshBluetoothState,
             onStartHosting = viewModel::startBluetoothHosting,
             onStopHosting = viewModel::stopBluetoothHosting,
@@ -409,6 +465,16 @@ fun LudoRoyaleApp(
             onSyncTourneyMatch = viewModel::syncOnlineTournamentMatch,
             onClaimTourneyPayout = viewModel::claimOnlineTournamentPayout,
             onDismissTourneyMessages = viewModel::clearOnlineTournamentMessages,
+            productionLockdownStatus = productionLockdownStatus,
+            rejoinableRoom = rejoinableRoom,
+            friends = friends,
+            incomingRoomInvites = incomingRoomInvites,
+            onStartMatchWithBots = viewModel::startOnlineMatchWithBots,
+            onRejoinRoom = viewModel::rejoinActiveOnlineRoom,
+            onRespondRoomInvite = viewModel::respondRoomInvite,
+            onOpenFriendsDialog = {
+              if (modalGuard.canOpen()) showOnlineFriendsDialog = true
+            },
           )
         }
 
@@ -422,6 +488,7 @@ fun LudoRoyaleApp(
         }
 
         AppScreen.GAME -> {
+          val activeRoom = onlineState.activeRoom
           GameScreen(
             gameState = gameState,
             isMuted = stats.isMuted,
@@ -429,8 +496,29 @@ fun LudoRoyaleApp(
             diceThemeId = stats.equippedDiceTheme,
             tokenStyleId = stats.equippedTokenStyle,
             stats = stats,
+            adConfig = adConfig,
+            rewardedAdReady = rewardedAdReady,
+            isWatchingRewardedAd = isWatchingRewardedAd,
             economyMessage = economyMessage,
             hasLastReplay = lastReplay != null,
+            chatEvents = roomChatEvents,
+            opponentGraceMap = activeRoom?.graceDeadlineByUid.orEmpty(),
+            roomMembers = activeRoom?.members.orEmpty(),
+            localUid = currentUser?.uid.orEmpty(),
+            isRematchLoading = isRematchLoading,
+            rematchRoomCode = activeRoom?.rematchRoomCode.orEmpty(),
+            onQuickRematch = if (gameState.isOnlineMatch && !gameState.isOnlineTournamentMatch) {
+              viewModel::requestQuickRematch
+            } else null,
+            onSendQuickChat = viewModel::sendOnlineQuickChat,
+            onClaimDisconnectForfeit = viewModel::claimOnlineDisconnectForfeit,
+            onWatchWinMultiplierAd = {
+              viewModel.watchWinMultiplierAd(context as? Activity)
+            },
+            onWatchOfflineComebackAd = {
+              viewModel.watchOfflineComebackAd(context as? Activity)
+            },
+            onDismissOfflineComeback = viewModel::dismissOfflineComebackOffer,
             onSelectOrPurchaseBoardTheme = viewModel::purchaseOrEquipShopItem,
             onRollDice = viewModel::onDiceTapped,
             onSelectDie = viewModel::onSelectRemainingDie,
@@ -440,11 +528,16 @@ fun LudoRoyaleApp(
             onResume = viewModel::resumeGame,
             onRestart = viewModel::restartMatch,
             onExitToMenu = {
+              val safeForBackInterstitial =
+                !gameState.isOnlineMatch || gameState.phase == com.example.ui.TurnPhase.GAME_OVER
               when {
                 gameState.isOnlineTournamentMatch -> viewModel.returnToOnlineTournamentFromGame()
                 gameState.isBluetoothTournamentMatch -> viewModel.returnToBluetoothTournamentFromGame()
                 gameState.isTournamentMatch -> viewModel.returnToTournamentFromGame()
                 else -> viewModel.backToHome()
+              }
+              if (safeForBackInterstitial) {
+                viewModel.maybeShowBackNavigationInterstitial(context as? Activity)
               }
             },
             onWatchReplay = viewModel::openReplayViewer,
@@ -477,6 +570,29 @@ fun LudoRoyaleApp(
       onDismiss = {
         modalGuard.markDismissed()
         viewModel.setRulesDialogVisible(false)
+      },
+    )
+
+    FriendsAndInvitesDialog(
+      visible = showOnlineFriendsDialog && screen == AppScreen.ONLINE_LOBBY,
+      myUid = currentUser?.uid,
+      friends = friends,
+      friendRequests = friendRequests,
+      roomInvites = incomingRoomInvites,
+      activeWaitingRoomCode = onlineState.activeRoom?.takeIf { it.status == "waiting" && !it.isQuickMatch && !it.isTournamentMatch }?.roomCode,
+      isBusy = socialBusy,
+      statusMessage = socialStatusMessage,
+      onSendFriendRequest = viewModel::sendFriendRequest,
+      onRespondFriendRequest = viewModel::respondFriendRequest,
+      onRemoveFriend = viewModel::removeFriend,
+      onSendRoomInvite = viewModel::sendRoomInvite,
+      onRespondRoomInvite = { inv, accept ->
+        viewModel.respondRoomInvite(inv, accept)
+        if (accept) showOnlineFriendsDialog = false
+      },
+      onDismiss = {
+        modalGuard.markDismissed()
+        showOnlineFriendsDialog = false
       },
     )
   }

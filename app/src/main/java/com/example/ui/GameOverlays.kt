@@ -38,6 +38,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -64,11 +65,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.AdPlacementConfig
 import com.example.game.CaptureMode
 import com.example.game.LudoRules
 import com.example.game.PlayerColor
 import com.example.game.PlayerConfig
 import com.example.game.PlayerStanding
+import com.example.ui.theme.MintSuccess
 import com.example.ui.theme.ArenaBackgroundDeep
 import com.example.ui.theme.ArenaOutline
 import com.example.ui.theme.ArenaSurface
@@ -336,6 +339,16 @@ fun WinScreenOverlay(
   hasReplay: Boolean = false,
   promotionAnnouncement: String? = null,
   canRestart: Boolean = true,
+  winMultiplierPopupEnabled: Boolean = false,
+  winRewardMultiplier: Double = 2.0,
+  rewardedAdReady: Boolean = false,
+  isAdRestricted: Boolean = false,
+  winMultiplierClaimed: Boolean = false,
+  isWatchingWinMultiplierAd: Boolean = false,
+  onWatchWinMultiplierAd: () -> Unit = {},
+  isRematchLoading: Boolean = false,
+  rematchRoomCode: String = "",
+  onQuickRematch: (() -> Unit)? = null,
   onWatchReplay: (() -> Unit)? = null,
   onPlayAgain: () -> Unit,
   onBackToMenu: () -> Unit,
@@ -479,6 +492,96 @@ fun WinScreenOverlay(
           }
         }
 
+        val showWinnerMultiplierChoices = isQuickOnlineMatch && localPlayerRank == 1 && earnedCoins > 0
+        if (showWinnerMultiplierChoices) {
+          val normalizedMult = AdPlacementConfig.normalizeMultiplier(winRewardMultiplier)
+          val extraBonusCoins = kotlin.math.round(earnedCoins * (normalizedMult - 1.0)).toInt().coerceAtLeast(1)
+          val boostedTotal = earnedCoins + extraBonusCoins
+          val multLabel = if (normalizedMult == 1.5) "1.5×" else "2×"
+
+          if (winMultiplierClaimed) {
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MintSuccess.copy(alpha = 0.16f),
+              border = BorderStroke(1.dp, MintSuccess.copy(alpha = 0.7f)),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("win_multiplier_claimed_badge"),
+            ) {
+              Text(
+                text = "Verified Bonus Credited! +$extraBonusCoins Extra Coins ($multLabel Total)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MintSuccess,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+              )
+            }
+          } else {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("win_multiplier_card"),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              if (winMultiplierPopupEnabled && rewardedAdReady && !isAdRestricted) {
+                Button(
+                  onClick = onWatchWinMultiplierAd,
+                  enabled = !isWatchingWinMultiplierAd,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("win_multiplier_ad_button"),
+                  shape = RoundedCornerShape(16.dp),
+                  colors = ButtonDefaults.buttonColors(
+                    containerColor = MintSuccess,
+                    contentColor = Color(0xFF06210E),
+                  ),
+                ) {
+                  if (isWatchingWinMultiplierAd) {
+                    CircularProgressIndicator(
+                      modifier = Modifier.size(18.dp),
+                      color = Color(0xFF06210E),
+                      strokeWidth = 2.dp,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                      text = "Verifying Ad Bonus…",
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  } else {
+                    Text(
+                      text = "Watch Ad for $multLabel (+$extraBonusCoins Bonus → $boostedTotal Coins)",
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.ExtraBold,
+                    )
+                  }
+                }
+              }
+
+              OutlinedButton(
+                onClick = onBackToMenu,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(48.dp)
+                  .testTag("win_collect_normal_button"),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.7f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                  containerColor = ArenaSurfaceElevated,
+                  contentColor = GoldAccent,
+                ),
+              ) {
+                Text(
+                  text = "Collect $earnedCoins Coins (1×)",
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+            }
+          }
+        }
+
         Column(
           modifier = Modifier
             .fillMaxWidth()
@@ -573,6 +676,38 @@ fun WinScreenOverlay(
             Icon(imageVector = Icons.Rounded.Refresh, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
             Text(text = stringResource(R.string.play_again), style = MaterialTheme.typography.titleMedium)
+          }
+        } else if (isOnlineMatch && !isOnlineTournamentMatch && onQuickRematch != null) {
+          Button(
+            onClick = onQuickRematch,
+            enabled = !isRematchLoading,
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(54.dp)
+              .testTag("win_rematch_button"),
+            shape = RoundedCornerShape(18.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = MintSuccess,
+              contentColor = Color(0xFF06210E),
+            ),
+          ) {
+            if (isRematchLoading) {
+              CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                color = Color(0xFF06210E),
+                strokeWidth = 2.dp,
+              )
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(text = "Opening Rematch…", style = MaterialTheme.typography.titleMedium)
+            } else {
+              Icon(imageVector = Icons.Rounded.Refresh, contentDescription = null)
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(
+                text = if (rematchRoomCode.isNotBlank()) "Join Rematch ($rematchRoomCode)" else "Quick Rematch",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+              )
+            }
           }
         } else if (isTournamentMatch || isOnlineTournamentMatch || isBluetoothTournamentMatch) {
           Button(

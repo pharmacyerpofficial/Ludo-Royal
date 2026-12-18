@@ -103,6 +103,18 @@ data class LudoStats(
   // Account moderation status synced from backend /users/{uid}
   val isAccountBlocked: Boolean = false,
   val blockedReason: String = "",
+  // Backend-authoritative Player Value, tournament honors, and ad restriction / analytics
+  val backendPlayerValueScore: Int = 0,
+  val backendPlayerValueTier: String = "Rookie Roller",
+  val tournamentChampionships: Int = 0,
+  val tournamentRunnerUps: Int = 0,
+  val totalAdsWatched: Int = 0,
+  val totalRewardedAds: Int = 0,
+  val totalAdRewardCoins: Int = 0,
+  val adRestrictionActive: Boolean = false,
+  val adRestrictionStartAtMs: Long = 0L,
+  val adRestrictionEndAtMs: Long = 0L,
+  val adRestrictionReason: String = "",
 ) {
   companion object {
     const val MAX_FREE_AVATAR_ID = 11
@@ -110,6 +122,20 @@ data class LudoStats(
 
     val DEFAULT_UNLOCKED_ITEMS = CoinEconomyCatalog.STARTER_FREE_ITEMS
   }
+
+  val playerValueBreakdown: PlayerValueBreakdown
+    get() = PlayerValueCalculator.fromStats(this)
+
+  val adRestrictionState: com.example.ads.AdRestrictionState
+    get() = com.example.ads.AdRestrictionState(
+      active = adRestrictionActive,
+      startAtMs = adRestrictionStartAtMs,
+      endAtMs = adRestrictionEndAtMs,
+      reason = adRestrictionReason,
+    )
+
+  fun isAdRestrictedAt(nowMs: Long = System.currentTimeMillis()): Boolean =
+    adRestrictionState.isActiveAt(nowMs)
 
   val vsAiWinRatePercent: Int
     get() = if (vsAiPlayed == 0) 0 else ((vsAiWins * 100f) / vsAiPlayed).toInt()

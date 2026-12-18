@@ -27,6 +27,7 @@ import kotlin.random.Random
 class OnlineTournamentRepository(
   private val db: FirebaseFirestore,
   private val auth: FirebaseAuth = Firebase.auth,
+  private val backendApi: BackendApiClient = BackendApiClient(),
 ) {
   constructor(context: Context) : this(
     FirebaseFirestore.getInstance(
@@ -617,157 +618,61 @@ class OnlineTournamentRepository(
     }
 
     val tourneyRef = db.collection("online_tournaments").document(tourney.tourneyId)
-    db.runTransaction { tx ->
-      val snap = tx.get(tourneyRef)
-      val current = parseTournament(snap) ?: return@runTransaction
-      if (current.status != "playing") return@runTransaction
-      val latestMatch = current.matches.firstOrNull { it.matchId == matchId } ?: return@runTransaction
-      if (latestMatch.winnerUid.isNotBlank()) return@runTransaction
-      if (latestMatch.roomCode.isNotBlank() && latestMatch.roomCode != staleClosedCode) return@runTransaction
-      val updatedMatches = current.matches.map {
-        if (it.matchId == matchId) it.copy(roomCode = room.roomCode) else it
-      }
-      tx.update(
-        tourneyRef,
-        mapOf(
-          "matches" to updatedMatches.map(::encodeMatch),
-          "updatedAt" to FieldValue.serverTimestamp(),
-        ),
-      )
-    }.await()
+    runCatching {
+      db.runTransaction { tx ->
+        val snap = tx.get(tourneyRef)
+        val current = parseTournament(snap) ?: return@runTransaction
+        if (current.status != "playing") return@runTransaction
+        val latestMatch = current.matches.firstOrNull { it.matchId == matchId } ?: return@runTransaction
+        if (latestMatch.winnerUid.isNotBlank()) return@runTransaction
+        if (latestMatch.roomCode.isNotBlank() && latestMatch.roomCode != staleClosedCode) return@runTransaction
+        val updatedMatches = current.matches.map {
+          if (it.matchId == matchId) it.copy(roomCode = room.roomCode) else it
+        }
+        tx.update(
+          tourneyRef,
+          mapOf(
+            "matches" to updatedMatches.map(::encodeMatch),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+      }.await()
+    }
 
     return Result.success(room)
   }
 
+  /**
+   * Reads latest backend-advanced tournament bracket state (bracket progression happens strictly
+   * inside backend settlement when each tournament pod room finishes).
+   */
   suspend fun syncMatchResultFromRoom(
     tourneyId: String,
-    matchId: String,
+    @Suppress("UNUSED_PARAMETER") matchId: String,
   ): Result<OnlineTournament?> {
     val tourneyRef = db.collection("online_tournaments").document(tourneyId)
     return try {
       requireUserId()
       val tourneySnap = tourneyRef.get().await()
-      val tourney = parseTournament(tourneySnap) ?: return Result.success(null)
-      val match = tourney.matches.firstOrNull { it.matchId == matchId } ?: return Result.success(tourney)
-      if (match.winnerUid.isNotBlank() || match.roomCode.isBlank()) {
-        return Result.success(tourney)
-      }
-
-      val roomSnap = db.collection("online_rooms").document(match.roomCode).get().await()
-      val room = OnlineMatchRepository.parseRoomStatic(roomSnap) ?: return Result.success(tourney)
-      if (room.status != "finished" || room.winnerUids.isEmpty()) {
-        return Result.success(tourney)
-      }
-      val winnerUid = room.winnerUids.first()
-      val runnerUpOverride = room.standingsUids.getOrNull(1).orEmpty()
-
-      val updated = db.runTransaction { tx ->
-        val latestSnap = tx.get(tourneyRef)
-        val latest = parseTournament(latestSnap) ?: return@runTransaction null
-        val latestMatch = latest.matches.firstOrNull { it.matchId == matchId } ?: return@runTransaction latest
-        if (latestMatch.winnerUid.isNotBlank()) return@runTransaction latest
-
-        val advance = OnlineTournamentEngine.advanceMatchWinner(
-          matches = latest.matches,
-          matchId = matchId,
-          winnerUid = winnerUid,
-          runnerUpUidOverride = runnerUpOverride,
-        )
-        tx.update(
-          tourneyRef,
-          mapOf(
-            "status" to if (advance.isFinished) "finished" else "playing",
-            "matches" to advance.matches.map(::encodeMatch),
-            "championUid" to advance.championUid,
-            "runnerUpUid" to advance.runnerUpUid,
-            "updatedAt" to FieldValue.serverTimestamp(),
-          ),
-        )
-        latest.copy(
-          status = if (advance.isFinished) "finished" else "playing",
-          matches = advance.matches,
-          championUid = advance.championUid,
-          runnerUpUid = advance.runnerUpUid,
-        )
-      }.await()
-
-      Result.success(updated)
+      Result.success(parseTournament(tourneySnap))
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.UPDATE, tourneyRef.path)
+      handleFirestoreError(e, OperationType.GET, tourneyRef.path)
       Result.failure(e)
     }
   }
 
+  /**
+   * Claims verified Champion (75%) or Runner-Up (25%) payout exclusively via trusted backend API.
+   */
   suspend fun claimPayout(tourneyId: String): Result<Int> {
-    val tourneyRef = db.collection("online_tournaments").document(tourneyId)
     return try {
-      val uid = requireUserId()
-      val userRef = db.collection("users").document(uid)
-      val txId = "tourney_out_$tourneyId"
-      val ledgerRef = userRef.collection("coin_ledger").document(txId)
-
-      val awarded = db.runTransaction { tx ->
-        if (tx.get(ledgerRef).exists()) return@runTransaction 0
-        val tourneySnap = tx.get(tourneyRef)
-        val tourney = parseTournament(tourneySnap)
-          ?: throw IllegalStateException("Tournament not found.")
-        if (tourney.status != "finished") {
-          throw IllegalStateException("Finish the Grand Final match before claiming coins.")
-        }
-        val expectedPrize = when (uid) {
-          tourney.championUid -> tourney.championPrizeCoins
-          tourney.runnerUpUid -> tourney.runnerUpPrizeCoins
-          else -> throw IllegalStateException("Only the Champion (75%) and Runner-Up (25%) win pot prizes.")
-        }
-        val userSnap = tx.get(userRef)
-        val currentCoins = ((userSnap.get("coins") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
-        val afterCoins = currentCoins + expectedPrize
-        val nextClaimed = (tourney.payoutClaimedUids + uid).distinct()
-
-        tx.set(
-          ledgerRef,
-          mapOf(
-            "txId" to txId,
-            "userId" to uid,
-            "type" to "TOURNAMENT_PAYOUT",
-            "delta" to expectedPrize,
-            "balanceBefore" to currentCoins,
-            "balanceAfter" to afterCoins,
-            "unlockedItem" to "",
-            "unlockedBadge" to "",
-            "roomId" to "",
-            "tourneyId" to tourneyId,
-            "questId" to "",
-            "dayKey" to "",
-            "proofRoomIds" to emptyList<String>(),
-            "createdAt" to FieldValue.serverTimestamp(),
-          ),
-        )
-        tx.update(
-          userRef,
-          mapOf(
-            "coins" to afterCoins,
-            "lastLedgerTxId" to txId,
-            "updatedAt" to FieldValue.serverTimestamp(),
-          ),
-        )
-        tx.update(
-          tourneyRef,
-          mapOf(
-            "payoutClaimedUids" to nextClaimed,
-            "updatedAt" to FieldValue.serverTimestamp(),
-          ),
-        )
-        expectedPrize
-      }.await()
-
-      Result.success(awarded)
+      requireUserId()
+      backendApi.claimTournamentPayout(tourneyId)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.WRITE, tourneyRef.path)
       Result.failure(e)
     }
   }

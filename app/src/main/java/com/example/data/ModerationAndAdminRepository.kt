@@ -17,6 +17,8 @@ import com.google.firebase.firestore.ServerTimestamp
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.UUID
 
 enum class ReportReason(val code: String, val label: String) {
@@ -72,6 +74,95 @@ data class AdminPlayerSummary(
   val blocked: Boolean,
   val blockedReason: String,
   val accountStatus: String,
+  val playerValueScore: Int = 0,
+  val playerValueTier: String = "Rookie Roller",
+  val totalAdsWatched: Int = 0,
+  val totalRewardedAds: Int = 0,
+  val totalAdRewardCoins: Int = 0,
+  val lastAdWatchedAtMs: Long = 0L,
+  val adRestrictedNow: Boolean = false,
+  val adRestrictionEndAtMs: Long = 0L,
+  val adRestrictionReason: String = "",
+)
+
+@Keep
+data class TrophyHistoryEntry(
+  val id: String = "",
+  val targetUid: String = "",
+  val delta: Int = 0,
+  val trophiesBefore: Int = 0,
+  val trophiesAfter: Int = 0,
+  val reason: String = "",
+  val adminUid: String = "",
+  val adminEmail: String = "",
+  val createdAtMs: Long = 0L,
+)
+
+@Keep
+data class AdEventRecord(
+  val id: String = "",
+  val eventId: String = "",
+  val uid: String = "",
+  val purpose: String = "daily_coins",
+  val adUnitId: String = "",
+  val rewardCoins: Int = 0,
+  val createdAtMs: Long = 0L,
+)
+
+@Keep
+data class AdminPlayerDetail(
+  val uid: String = "",
+  val displayName: String = "Player",
+  val avatarId: Int = 0,
+  val coins: Int = 0,
+  val countryCode: String = "Unknown",
+  val countrySource: String = "",
+  val trophies: Int = 0,
+  val leagueTitle: String = "Bronze III",
+  val onlineWins: Int = 0,
+  val onlineGamesPlayed: Int = 0,
+  val gamesPlayed: Int = 0,
+  val gamesWon: Int = 0,
+  val totalPlayTimeSeconds: Long = 0L,
+  val sessionsPlayed: Int = 0,
+  val blocked: Boolean = false,
+  val blockedReason: String = "",
+  val accountStatus: String = "active",
+  val playerValue: PlayerValueBreakdown = PlayerValueBreakdown(),
+  val totalAdsWatched: Int = 0,
+  val totalRewardedAds: Int = 0,
+  val totalAdRewardCoins: Int = 0,
+  val lastAdWatchedAtMs: Long = 0L,
+  val adRestrictedNow: Boolean = false,
+  val adRestrictionStartAtMs: Long = 0L,
+  val adRestrictionEndAtMs: Long = 0L,
+  val adRestrictionReason: String = "",
+  val trophyHistory: List<TrophyHistoryEntry> = emptyList(),
+  val recentAdEvents: List<AdEventRecord> = emptyList(),
+)
+
+@Keep
+data class AdminAdAnalyticsRow(
+  val uid: String = "",
+  val displayName: String = "Player",
+  val totalAdsWatched: Int = 0,
+  val totalRewardedAds: Int = 0,
+  val totalAdRewardCoins: Int = 0,
+  val lastAdWatchedAtMs: Long = 0L,
+  val adRestrictedNow: Boolean = false,
+  val adRestrictionEndAtMs: Long = 0L,
+  val recentActivity: List<AdEventRecord> = emptyList(),
+)
+
+@Keep
+data class AdminAuditLogEntry(
+  val auditId: String = "",
+  val action: String = "",
+  val adminUid: String = "",
+  val adminEmail: String = "",
+  val targetUid: String = "",
+  val details: String = "",
+  val createdAtMs: Long = 0L,
 )
 
 @Keep
@@ -120,6 +211,7 @@ data class AdminOverviewSnapshot(
 class ModerationAndAdminRepository(
   private val db: FirebaseFirestore,
   private val auth: FirebaseAuth = Firebase.auth,
+  private val backendApi: BackendApiClient = BackendApiClient(),
 ) {
   constructor(context: Context) : this(
     FirebaseFirestore.getInstance(
@@ -221,6 +313,28 @@ class ModerationAndAdminRepository(
         val lastActiveMs = profile.lastActiveAt?.toDate()?.time ?: 0L
         val recentlyActive = profile.accountStatus != "deleted" &&
           SeasonSystem.isRecentlyActive(profile.onlineNow, lastActiveMs, nowMs)
+        val adRestrictedNow = profile.adRestrictionState.isActiveAt(nowMs)
+        val trophyCount = lb?.trophies ?: 0
+        val computedValue = if (profile.playerValueScore > 0) {
+          profile.playerValueScore to profile.playerValueTier
+        } else {
+          val nonStarter = profile.unlockedItems.count { it !in CoinEconomyCatalog.STARTER_FREE_ITEMS }
+          val calc = PlayerValueCalculator.calculate(
+            trophies = trophyCount,
+            onlineWins = lb?.wins ?: 0,
+            onlineGames = lb?.gamesPlayed ?: 0,
+            bestStreak = lb?.bestStreak ?: 0,
+            gamesPlayed = profile.gamesPlayed,
+            totalCaptures = profile.totalCaptures,
+            totalSixes = profile.totalSixes,
+            dailyQuestStreak = profile.dailyQuestStreak,
+            unlockedNonStarterItemsCount = nonStarter,
+            unlockedBadgesCount = profile.unlockedBadges.size,
+            tournamentChampionships = profile.tournamentChampionships,
+            tournamentRunnerUps = profile.tournamentRunnerUps,
+          )
+          calc.score to calc.tierLabel
+        }
         AdminPlayerSummary(
           uid = uid,
           displayName = profile.displayName,
@@ -230,7 +344,7 @@ class ModerationAndAdminRepository(
           gamesWon = profile.gamesWon,
           onlineGamesPlayed = lb?.gamesPlayed ?: 0,
           onlineWins = lb?.wins ?: 0,
-          trophies = lb?.trophies ?: 0,
+          trophies = trophyCount,
           leagueTitle = lb?.leagueTitle ?: "Bronze III",
           totalPlayTimeSeconds = profile.totalPlayTimeSeconds,
           sessionsPlayed = profile.sessionsPlayed,
@@ -242,6 +356,15 @@ class ModerationAndAdminRepository(
           blocked = profile.blocked,
           blockedReason = profile.blockedReason,
           accountStatus = profile.accountStatus,
+          playerValueScore = computedValue.first,
+          playerValueTier = computedValue.second,
+          totalAdsWatched = profile.totalAdsWatched,
+          totalRewardedAds = profile.totalRewardedAds,
+          totalAdRewardCoins = profile.totalAdRewardCoins,
+          lastAdWatchedAtMs = profile.lastAdWatchedAtMs,
+          adRestrictedNow = adRestrictedNow,
+          adRestrictionEndAtMs = if (adRestrictedNow) profile.adRestrictionEndAtMs else 0L,
+          adRestrictionReason = if (adRestrictedNow) profile.adRestrictionReason else "",
         )
       }.sortedWith(
         compareByDescending<AdminPlayerSummary> { it.isOnlineRecentlyActive }
@@ -529,6 +652,558 @@ class ModerationAndAdminRepository(
       Result.failure(e)
     }
   }
+
+  suspend fun loadPlayerDetails(targetUid: String): Result<AdminPlayerDetail> {
+    val cleanTarget = targetUid.trim()
+    return try {
+      requireVerifiedAdminUid()
+      if (cleanTarget.isBlank()) throw IllegalArgumentException("Target player ID missing.")
+      if (backendApi.isConfigured()) {
+        val data = backendApi.postJson(
+          "admin/playerDetails",
+          JSONObject().put("targetUid", cleanTarget),
+        ).getOrThrow()
+        return Result.success(parseAdminPlayerDetailJson(data))
+      }
+
+      val uSnap = db.collection("users").document(cleanTarget).get(Source.SERVER).await()
+      val profile = UserProfileRepository.parseUserProfile(uSnap)
+        ?: throw IllegalStateException("Player profile does not exist.")
+      val lbSnap = db.collection("leaderboard").document(cleanTarget).get(Source.SERVER).await()
+      val lb = lbSnap.toObject(LeaderboardEntry::class.java)
+      val privSnap = runCatching {
+        db.collection("users_private").document(cleanTarget).get(Source.SERVER).await()
+      }.getOrNull()
+      val trophyHistSnap = runCatching {
+        db.collection("users").document(cleanTarget).collection("trophy_history").get().await()
+      }.getOrNull()
+      val adEventsSnap = runCatching {
+        db.collection("users").document(cleanTarget).collection("ad_events").get().await()
+      }.getOrNull()
+
+      val nonStarter = profile.unlockedItems.count { it !in CoinEconomyCatalog.STARTER_FREE_ITEMS }
+      val trophies = lb?.trophies ?: 0
+      val calcValue = PlayerValueCalculator.calculate(
+        trophies = trophies,
+        onlineWins = lb?.wins ?: 0,
+        onlineGames = lb?.gamesPlayed ?: 0,
+        bestStreak = lb?.bestStreak ?: 0,
+        gamesPlayed = profile.gamesPlayed,
+        totalCaptures = profile.totalCaptures,
+        totalSixes = profile.totalSixes,
+        dailyQuestStreak = profile.dailyQuestStreak,
+        unlockedNonStarterItemsCount = nonStarter,
+        unlockedBadgesCount = profile.unlockedBadges.size,
+        tournamentChampionships = profile.tournamentChampionships,
+        tournamentRunnerUps = profile.tournamentRunnerUps,
+      )
+      val valueBreakdown = if (profile.playerValueScore > 0) {
+        calcValue.copy(
+          score = profile.playerValueScore,
+          tierLabel = profile.playerValueTier.ifBlank { calcValue.tierLabel },
+        )
+      } else {
+        calcValue
+      }
+
+      val trophyHistory = trophyHistSnap?.documents.orEmpty().mapNotNull { doc ->
+        val d = doc.data ?: return@mapNotNull null
+        TrophyHistoryEntry(
+          id = doc.id,
+          targetUid = (d["targetUid"] as? String) ?: cleanTarget,
+          delta = (d["delta"] as? Number)?.toInt() ?: 0,
+          trophiesBefore = (d["trophiesBefore"] as? Number)?.toInt() ?: 0,
+          trophiesAfter = (d["trophiesAfter"] as? Number)?.toInt() ?: 0,
+          reason = (d["reason"] as? String).orEmpty(),
+          adminUid = (d["adminUid"] as? String).orEmpty(),
+          adminEmail = (d["adminEmail"] as? String).orEmpty(),
+          createdAtMs = (d["createdAtMs"] as? Number)?.toLong() ?: 0L,
+        )
+      }.sortedByDescending { it.createdAtMs }
+
+      val recentAds = adEventsSnap?.documents.orEmpty().mapNotNull { doc ->
+        val d = doc.data ?: return@mapNotNull null
+        AdEventRecord(
+          id = doc.id,
+          eventId = (d["eventId"] as? String) ?: doc.id,
+          uid = (d["uid"] as? String) ?: cleanTarget,
+          purpose = (d["purpose"] as? String) ?: "daily_coins",
+          adUnitId = (d["adUnitId"] as? String).orEmpty(),
+          rewardCoins = (d["rewardCoins"] as? Number)?.toInt() ?: 0,
+          createdAtMs = (d["createdAtMs"] as? Number)?.toLong() ?: 0L,
+        )
+      }.sortedByDescending { it.createdAtMs }
+
+      val nowMs = System.currentTimeMillis()
+      Result.success(
+        AdminPlayerDetail(
+          uid = cleanTarget,
+          displayName = profile.displayName,
+          avatarId = profile.avatarId,
+          coins = profile.coins,
+          countryCode = privSnap?.getString("countryCode")?.ifBlank { "Unknown" } ?: "Unknown",
+          countrySource = privSnap?.getString("countrySource").orEmpty(),
+          trophies = trophies,
+          leagueTitle = lb?.leagueTitle ?: "Bronze III",
+          onlineWins = lb?.wins ?: 0,
+          onlineGamesPlayed = lb?.gamesPlayed ?: 0,
+          gamesPlayed = profile.gamesPlayed,
+          gamesWon = profile.gamesWon,
+          totalPlayTimeSeconds = profile.totalPlayTimeSeconds,
+          sessionsPlayed = profile.sessionsPlayed,
+          blocked = profile.blocked,
+          blockedReason = profile.blockedReason,
+          accountStatus = profile.accountStatus,
+          playerValue = valueBreakdown,
+          totalAdsWatched = profile.totalAdsWatched,
+          totalRewardedAds = profile.totalRewardedAds,
+          totalAdRewardCoins = profile.totalAdRewardCoins,
+          lastAdWatchedAtMs = profile.lastAdWatchedAtMs,
+          adRestrictedNow = profile.adRestrictionState.isActiveAt(nowMs),
+          adRestrictionStartAtMs = profile.adRestrictionStartAtMs,
+          adRestrictionEndAtMs = profile.adRestrictionEndAtMs,
+          adRestrictionReason = profile.adRestrictionReason,
+          trophyHistory = trophyHistory,
+          recentAdEvents = recentAds,
+        ),
+      )
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
+  suspend fun adjustPlayerTrophies(
+    targetUid: String,
+    delta: Int,
+    reason: String,
+  ): Result<Int> {
+    val cleanTarget = targetUid.trim()
+    val cleanReason = reason.trim()
+    return try {
+      requireVerifiedAdminUid()
+      if (cleanTarget.isBlank()) throw IllegalArgumentException("Target player ID missing.")
+      if (cleanReason.length < 3) throw IllegalArgumentException("Reason must be at least 3 characters.")
+      if (delta == 0 || delta !in -10_000..10_000) {
+        throw IllegalArgumentException("Trophy delta must be non-zero between -10,000 and +10,000.")
+      }
+      val data = backendApi.postJson(
+        "admin/adjustTrophies",
+        JSONObject()
+          .put("targetUid", cleanTarget)
+          .put("delta", delta)
+          .put("reason", cleanReason),
+      ).getOrThrow()
+      Result.success(data.optInt("trophiesAfter", 0))
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
+  suspend fun setPlayerAdRestriction(
+    targetUid: String,
+    active: Boolean,
+    startAtMs: Long,
+    endAtMs: Long,
+    reason: String,
+  ): Result<Unit> {
+    val cleanTarget = targetUid.trim()
+    return try {
+      requireVerifiedAdminUid()
+      if (cleanTarget.isBlank()) throw IllegalArgumentException("Target player ID missing.")
+      if (active && endAtMs <= startAtMs) {
+        throw IllegalArgumentException("Restriction end time must be after start time.")
+      }
+      backendApi.postJson(
+        "admin/adRestriction",
+        JSONObject()
+          .put("targetUid", cleanTarget)
+          .put("active", active)
+          .put("startAtMs", startAtMs)
+          .put("endAtMs", endAtMs)
+          .put("reason", reason.trim().take(180)),
+      ).getOrThrow()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
+  suspend fun loadAdAnalytics(
+    sortBy: String = "most_ads",
+    filterBy: String = "all",
+  ): Result<List<AdminAdAnalyticsRow>> {
+    return try {
+      requireVerifiedAdminUid()
+      if (backendApi.isConfigured()) {
+        val resp = backendApi.postJson(
+          "admin/adAnalytics",
+          JSONObject()
+            .put("sortBy", sortBy)
+            .put("filterBy", filterBy),
+        ).getOrThrow()
+        val arr = resp.optJSONArray("data") ?: JSONArray()
+        val rows = (0 until arr.length()).mapNotNull { idx ->
+          arr.optJSONObject(idx)?.let(::parseAdAnalyticsRowJson)
+        }
+        return Result.success(rows)
+      }
+
+      val usersSnap = db.collection("users").limit(250).get().await()
+      val eventsSnap = runCatching { db.collection("ad_events").limit(250).get().await() }.getOrNull()
+      val eventsByUid = mutableMapOf<String, MutableList<AdEventRecord>>()
+      eventsSnap?.documents.orEmpty().forEach { doc ->
+        val d = doc.data ?: return@forEach
+        val uid = (d["uid"] as? String).orEmpty()
+        if (uid.isNotBlank()) {
+          eventsByUid.getOrPut(uid) { mutableListOf() }.add(
+            AdEventRecord(
+              id = doc.id,
+              eventId = (d["eventId"] as? String) ?: doc.id,
+              uid = uid,
+              purpose = (d["purpose"] as? String) ?: "daily_coins",
+              adUnitId = (d["adUnitId"] as? String).orEmpty(),
+              rewardCoins = (d["rewardCoins"] as? Number)?.toInt() ?: 0,
+              createdAtMs = (d["createdAtMs"] as? Number)?.toLong() ?: 0L,
+            ),
+          )
+        }
+      }
+      val nowMs = System.currentTimeMillis()
+      var rows = usersSnap.documents.mapNotNull { doc ->
+        val p = UserProfileRepository.parseUserProfile(doc) ?: return@mapNotNull null
+        if (p.accountStatus == "deleted") return@mapNotNull null
+        val uid = p.userId.ifBlank { doc.id }
+        val restrictedNow = p.adRestrictionState.isActiveAt(nowMs)
+        AdminAdAnalyticsRow(
+          uid = uid,
+          displayName = p.displayName,
+          totalAdsWatched = p.totalAdsWatched,
+          totalRewardedAds = p.totalRewardedAds,
+          totalAdRewardCoins = p.totalAdRewardCoins,
+          lastAdWatchedAtMs = p.lastAdWatchedAtMs,
+          adRestrictedNow = restrictedNow,
+          adRestrictionEndAtMs = if (restrictedNow) p.adRestrictionEndAtMs else 0L,
+          recentActivity = eventsByUid[uid]?.sortedByDescending { it.createdAtMs }?.take(5).orEmpty(),
+        )
+      }
+      rows = when (filterBy) {
+        "high_watchers" -> rows.filter { it.totalAdsWatched >= 5 }
+        "low_or_zero" -> rows.filter { it.totalAdsWatched <= 1 }
+        "restricted" -> rows.filter { it.adRestrictedNow }
+        else -> rows
+      }
+      rows = when (sortBy) {
+        "fewest_ads" -> rows.sortedWith(compareBy<AdminAdAnalyticsRow> { it.totalAdsWatched }.thenBy { it.displayName })
+        "most_coins" -> rows.sortedByDescending { it.totalAdRewardCoins }
+        "recent" -> rows.sortedByDescending { it.lastAdWatchedAtMs }
+        else -> rows.sortedWith(compareByDescending<AdminAdAnalyticsRow> { it.totalAdsWatched }.thenByDescending { it.totalAdRewardCoins })
+      }
+      Result.success(rows)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
+  suspend fun loadCoCSeasonConfig(): Result<CoCSeasonConfig> {
+    return try {
+      val snap = db.collection("app_config").document("season_config").get().await()
+      val d = snap.data ?: return Result.success(CoCSeasonConfig())
+      val cfg = CoCSeasonConfig(
+        firstPlaceCoins = (d["firstPlaceCoins"] as? Number)?.toInt() ?: 10_000,
+        secondPlaceCoins = (d["secondPlaceCoins"] as? Number)?.toInt() ?: 5_000,
+        thirdPlaceCoins = (d["thirdPlaceCoins"] as? Number)?.toInt() ?: 1_000,
+        resetFloorTrophies = (d["resetFloorTrophies"] as? Number)?.toInt() ?: 2_000,
+        retentionPercent = (d["retentionPercent"] as? Number)?.toInt() ?: 50,
+        maxCarryoverTrophies = (d["maxCarryoverTrophies"] as? Number)?.toInt() ?: 4_500,
+        minResetEligibleTrophies = (d["minResetEligibleTrophies"] as? Number)?.toInt() ?: 20,
+      ).normalized()
+      Result.success(cfg)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
+  suspend fun saveCoCSeasonConfig(config: CoCSeasonConfig): Result<CoCSeasonConfig> {
+    val normalized = config.normalized()
+    return try {
+      requireVerifiedAdminUid()
+      if (backendApi.isConfigured()) {
+        backendApi.postJson(
+          "admin/seasonConfig",
+          JSONObject()
+            .put("firstPlaceCoins", normalized.firstPlaceCoins)
+            .put("secondPlaceCoins", normalized.secondPlaceCoins)
+            .put("thirdPlaceCoins", normalized.thirdPlaceCoins)
+            .put("resetFloorTrophies", normalized.resetFloorTrophies)
+            .put("retentionPercent", normalized.retentionPercent)
+            .put("maxCarryoverTrophies", normalized.maxCarryoverTrophies)
+            .put("minResetEligibleTrophies", normalized.minResetEligibleTrophies),
+        ).getOrThrow()
+      } else {
+        db.collection("app_config").document("season_config").set(
+          mapOf(
+            "firstPlaceCoins" to normalized.firstPlaceCoins,
+            "secondPlaceCoins" to normalized.secondPlaceCoins,
+            "thirdPlaceCoins" to normalized.thirdPlaceCoins,
+            "resetFloorTrophies" to normalized.resetFloorTrophies,
+            "retentionPercent" to normalized.retentionPercent,
+            "maxCarryoverTrophies" to normalized.maxCarryoverTrophies,
+            "minResetEligibleTrophies" to normalized.minResetEligibleTrophies,
+            "updatedAtMs" to System.currentTimeMillis(),
+          ),
+        ).await()
+      }
+      Result.success(normalized)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
+  suspend fun runSeasonRollover(
+    endedSeasonKey: String,
+    nextSeasonKey: String,
+    reason: String = "Admin season rollover",
+  ): Result<ArchivedSeasonSummary> {
+    return try {
+      requireVerifiedAdminUid()
+      val data = backendApi.postJson(
+        "admin/seasonRollover",
+        JSONObject()
+          .put("endedSeasonKey", endedSeasonKey.trim())
+          .put("nextSeasonKey", nextSeasonKey.trim())
+          .put("reason", reason.trim().ifBlank { "Admin season rollover" }),
+      ).getOrThrow()
+      val podiumArr = data.optJSONArray("podium") ?: JSONArray()
+      val podium = (0 until podiumArr.length()).mapNotNull { idx ->
+        podiumArr.optJSONObject(idx)?.let(::parseArchivedRankingJson)
+      }
+      Result.success(
+        ArchivedSeasonSummary(
+          seasonKey = data.optString("endedSeasonKey", endedSeasonKey),
+          nextSeasonKey = data.optString("nextSeasonKey", nextSeasonKey),
+          settled = true,
+          settledAtMs = System.currentTimeMillis(),
+          playerCount = data.optInt("rankedCount", podium.size),
+          reason = reason,
+          podium = podium,
+        ),
+      )
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
+  suspend fun loadArchivedSeasons(): Result<List<ArchivedSeasonSummary>> {
+    return try {
+      val snap = db.collection("seasons").limit(24).get().await()
+      val list = snap.documents.mapNotNull { doc ->
+        val d = doc.data ?: return@mapNotNull null
+        val podiumRaw = (d["podium"] as? List<*>) ?: emptyList<Any>()
+        val podium = podiumRaw.mapNotNull { item ->
+          val m = item as? Map<*, *> ?: return@mapNotNull null
+          ArchivedSeasonRanking(
+            uid = (m["uid"] as? String).orEmpty(),
+            displayName = (m["displayName"] as? String) ?: "Player",
+            rank = (m["rank"] as? Number)?.toInt() ?: 1,
+            previousTrophies = (m["previousTrophies"] as? Number)?.toInt() ?: 0,
+            newTrophies = (m["newTrophies"] as? Number)?.toInt() ?: 0,
+            previousTierTitle = (m["previousTierTitle"] as? String) ?: "Bronze III",
+            newTierTitle = (m["newTierTitle"] as? String) ?: "Bronze III",
+            payoutCoins = (m["payoutCoins"] as? Number)?.toInt() ?: 0,
+            wins = (m["wins"] as? Number)?.toInt() ?: 0,
+            gamesPlayed = (m["gamesPlayed"] as? Number)?.toInt() ?: 0,
+            seasonKey = (m["seasonKey"] as? String) ?: doc.id,
+          )
+        }
+        ArchivedSeasonSummary(
+          seasonKey = (d["seasonKey"] as? String) ?: doc.id,
+          nextSeasonKey = (d["nextSeasonKey"] as? String).orEmpty(),
+          settled = (d["settled"] as? Boolean) ?: false,
+          settledAtMs = (d["settledAtMs"] as? Number)?.toLong() ?: 0L,
+          playerCount = (d["playerCount"] as? Number)?.toInt() ?: 0,
+          reason = (d["reason"] as? String).orEmpty(),
+          podium = podium.sortedBy { it.rank },
+        )
+      }.sortedByDescending { it.seasonKey }
+      Result.success(list)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
+  suspend fun loadSeasonRankings(seasonKey: String): Result<List<ArchivedSeasonRanking>> {
+    return try {
+      val snap = db.collection("seasons").document(seasonKey).collection("rankings").get().await()
+      val list = snap.documents.mapNotNull { doc ->
+        val d = doc.data ?: return@mapNotNull null
+        ArchivedSeasonRanking(
+          uid = (d["uid"] as? String) ?: doc.id,
+          displayName = (d["displayName"] as? String) ?: "Player",
+          rank = (d["rank"] as? Number)?.toInt() ?: 1,
+          previousTrophies = (d["previousTrophies"] as? Number)?.toInt() ?: 0,
+          newTrophies = (d["newTrophies"] as? Number)?.toInt() ?: 0,
+          previousTierTitle = (d["previousTierTitle"] as? String) ?: "Bronze III",
+          newTierTitle = (d["newTierTitle"] as? String) ?: "Bronze III",
+          payoutCoins = (d["payoutCoins"] as? Number)?.toInt() ?: 0,
+          wins = (d["wins"] as? Number)?.toInt() ?: 0,
+          gamesPlayed = (d["gamesPlayed"] as? Number)?.toInt() ?: 0,
+          seasonKey = (d["seasonKey"] as? String) ?: seasonKey,
+        )
+      }.sortedBy { it.rank }
+      Result.success(list)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
+  suspend fun loadAdminAuditLogs(): Result<List<AdminAuditLogEntry>> {
+    return try {
+      requireVerifiedAdminUid()
+      val snap = db.collection("admin_audit_logs").limit(100).get().await()
+      val logs = snap.documents.mapNotNull { doc ->
+        val d = doc.data ?: return@mapNotNull null
+        AdminAuditLogEntry(
+          auditId = (d["auditId"] as? String) ?: doc.id,
+          action = (d["action"] as? String).orEmpty(),
+          adminUid = (d["adminUid"] as? String).orEmpty(),
+          adminEmail = (d["adminEmail"] as? String).orEmpty(),
+          targetUid = (d["targetUid"] as? String).orEmpty(),
+          details = (d["details"] as? String).orEmpty(),
+          createdAtMs = (d["createdAtMs"] as? Number)?.toLong() ?: 0L,
+        )
+      }.sortedByDescending { it.createdAtMs }
+      Result.success(logs)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
+  private fun parseAdminPlayerDetailJson(data: JSONObject): AdminPlayerDetail {
+    val pvJson = data.optJSONObject("playerValue") ?: JSONObject()
+    val playerValue = PlayerValueBreakdown(
+      score = pvJson.optInt("score", 0),
+      tierLabel = pvJson.optString("tierLabel", "Rookie Roller"),
+      isRealMoney = false,
+      disclaimer = pvJson.optString("disclaimer", PlayerValueBreakdown.DISCLAIMER),
+      trophyPoints = pvJson.optInt("trophyPoints", 0),
+      skillPoints = pvJson.optInt("skillPoints", 0),
+      tournamentPoints = pvJson.optInt("tournamentPoints", 0),
+      activityPoints = pvJson.optInt("activityPoints", 0),
+      progressionPoints = pvJson.optInt("progressionPoints", 0),
+    )
+    val restrictJson = data.optJSONObject("adRestriction") ?: JSONObject()
+    val trophyArr = data.optJSONArray("trophyHistory") ?: JSONArray()
+    val trophyHistory = (0 until trophyArr.length()).mapNotNull { idx ->
+      val o = trophyArr.optJSONObject(idx) ?: return@mapNotNull null
+      TrophyHistoryEntry(
+        id = o.optString("id", ""),
+        targetUid = o.optString("targetUid", ""),
+        delta = o.optInt("delta", 0),
+        trophiesBefore = o.optInt("trophiesBefore", 0),
+        trophiesAfter = o.optInt("trophiesAfter", 0),
+        reason = o.optString("reason", ""),
+        adminUid = o.optString("adminUid", ""),
+        adminEmail = o.optString("adminEmail", ""),
+        createdAtMs = o.optLong("createdAtMs", 0L),
+      )
+    }
+    val adArr = data.optJSONArray("recentAdEvents") ?: JSONArray()
+    val recentAds = (0 until adArr.length()).mapNotNull { idx ->
+      adArr.optJSONObject(idx)?.let(::parseAdEventJson)
+    }
+    return AdminPlayerDetail(
+      uid = data.optString("uid", ""),
+      displayName = data.optString("displayName", "Player"),
+      avatarId = data.optInt("avatarId", 0),
+      coins = data.optInt("coins", 0),
+      countryCode = data.optString("countryCode", "Unknown"),
+      countrySource = data.optString("countrySource", ""),
+      trophies = data.optInt("trophies", 0),
+      leagueTitle = data.optString("leagueTitle", "Bronze III"),
+      onlineWins = data.optInt("onlineWins", 0),
+      onlineGamesPlayed = data.optInt("onlineGamesPlayed", 0),
+      gamesPlayed = data.optInt("gamesPlayed", 0),
+      gamesWon = data.optInt("gamesWon", 0),
+      totalPlayTimeSeconds = data.optLong("totalPlayTimeSeconds", 0L),
+      sessionsPlayed = data.optInt("sessionsPlayed", 0),
+      blocked = data.optBoolean("blocked", false),
+      blockedReason = data.optString("blockedReason", ""),
+      accountStatus = data.optString("accountStatus", "active"),
+      playerValue = playerValue,
+      totalAdsWatched = data.optInt("totalAdsWatched", 0),
+      totalRewardedAds = data.optInt("totalRewardedAds", 0),
+      totalAdRewardCoins = data.optInt("totalAdRewardCoins", 0),
+      lastAdWatchedAtMs = data.optLong("lastAdWatchedAtMs", 0L),
+      adRestrictedNow = restrictJson.optBoolean("isCurrentlyActive", false),
+      adRestrictionStartAtMs = restrictJson.optLong("startAtMs", 0L),
+      adRestrictionEndAtMs = restrictJson.optLong("endAtMs", 0L),
+      adRestrictionReason = restrictJson.optString("reason", ""),
+      trophyHistory = trophyHistory,
+      recentAdEvents = recentAds,
+    )
+  }
+
+  private fun parseAdEventJson(o: JSONObject): AdEventRecord = AdEventRecord(
+    id = o.optString("id", ""),
+    eventId = o.optString("eventId", o.optString("id", "")),
+    uid = o.optString("uid", ""),
+    purpose = o.optString("purpose", "daily_coins"),
+    adUnitId = o.optString("adUnitId", ""),
+    rewardCoins = o.optInt("rewardCoins", 0),
+    createdAtMs = o.optLong("createdAtMs", 0L),
+  )
+
+  private fun parseAdAnalyticsRowJson(o: JSONObject): AdminAdAnalyticsRow {
+    val actArr = o.optJSONArray("recentActivity") ?: JSONArray()
+    val recent = (0 until actArr.length()).mapNotNull { idx ->
+      actArr.optJSONObject(idx)?.let(::parseAdEventJson)
+    }
+    return AdminAdAnalyticsRow(
+      uid = o.optString("uid", ""),
+      displayName = o.optString("displayName", "Player"),
+      totalAdsWatched = o.optInt("totalAdsWatched", 0),
+      totalRewardedAds = o.optInt("totalRewardedAds", 0),
+      totalAdRewardCoins = o.optInt("totalAdRewardCoins", 0),
+      lastAdWatchedAtMs = o.optLong("lastAdWatchedAtMs", 0L),
+      adRestrictedNow = o.optBoolean("adRestrictedNow", false),
+      adRestrictionEndAtMs = o.optLong("adRestrictionEndAtMs", 0L),
+      recentActivity = recent,
+    )
+  }
+
+  private fun parseArchivedRankingJson(o: JSONObject): ArchivedSeasonRanking = ArchivedSeasonRanking(
+    uid = o.optString("uid", ""),
+    displayName = o.optString("displayName", "Player"),
+    rank = o.optInt("rank", 1),
+    previousTrophies = o.optInt("previousTrophies", 0),
+    newTrophies = o.optInt("newTrophies", 0),
+    previousTierTitle = o.optString("previousTierTitle", "Bronze III"),
+    newTierTitle = o.optString("newTierTitle", "Bronze III"),
+    payoutCoins = o.optInt("payoutCoins", 0),
+    wins = o.optInt("wins", 0),
+    gamesPlayed = o.optInt("gamesPlayed", 0),
+    seasonKey = o.optString("seasonKey", ""),
+  )
 
   private fun parsePlayerReport(doc: DocumentSnapshot): PlayerReport? {
     val data = doc.data ?: return null

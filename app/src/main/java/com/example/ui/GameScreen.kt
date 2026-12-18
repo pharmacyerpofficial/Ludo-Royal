@@ -44,11 +44,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -56,6 +58,8 @@ import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,6 +68,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -95,7 +100,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.data.AdPlacementConfig
 import com.example.data.LudoStats
+import com.example.data.OnlineMember
+import com.example.data.QuickChatCatalog
+import com.example.data.RoomChatEvent
 import com.example.data.ShopCategory
 import com.example.game.LudoRules
 import com.example.game.PlayerColor
@@ -126,9 +135,24 @@ fun GameScreen(
   diceThemeId: String = "dice_ivory",
   tokenStyleId: String = "token_classic",
   stats: LudoStats = LudoStats(),
+  adConfig: AdPlacementConfig = AdPlacementConfig(),
+  rewardedAdReady: Boolean = false,
+  isWatchingRewardedAd: Boolean = false,
   economyMessage: String? = null,
   hasLastReplay: Boolean = false,
+  chatEvents: List<RoomChatEvent> = emptyList(),
+  opponentGraceMap: Map<String, Long> = emptyMap(),
+  roomMembers: List<OnlineMember> = emptyList(),
+  localUid: String = "",
+  isRematchLoading: Boolean = false,
+  rematchRoomCode: String = "",
+  onQuickRematch: (() -> Unit)? = null,
+  onSendQuickChat: (String) -> Unit = {},
+  onClaimDisconnectForfeit: (String) -> Unit = {},
   onWatchReplay: () -> Unit = {},
+  onWatchWinMultiplierAd: () -> Unit = {},
+  onWatchOfflineComebackAd: () -> Unit = {},
+  onDismissOfflineComeback: () -> Unit = {},
   onSelectOrPurchaseBoardTheme: (String, Int, ShopCategory) -> Unit = { _, _, _ -> },
   onRollDice: () -> Unit,
   onSelectDie: (Int) -> Unit,
@@ -143,6 +167,31 @@ fun GameScreen(
   onOfflineMatchCompleted: () -> Unit = {},
 ) {
   var showBoardThemesDialog by remember { mutableStateOf(false) }
+  var showQuickChatDrawer by remember { mutableStateOf(false) }
+  var visibleChatBubble by remember { mutableStateOf<RoomChatEvent?>(null) }
+  val latestIncomingChat = chatEvents.lastOrNull()
+  LaunchedEffect(latestIncomingChat?.id) {
+    if (latestIncomingChat != null) {
+      visibleChatBubble = latestIncomingChat
+      kotlinx.coroutines.delay(3200L)
+      if (visibleChatBubble?.id == latestIncomingChat.id) {
+        visibleChatBubble = null
+      }
+    }
+  }
+
+  val activeOpponentGrace = opponentGraceMap.entries
+    .firstOrNull { (uid, deadlineMs) -> uid != localUid && deadlineMs > 0L }
+  var graceTickNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+  LaunchedEffect(activeOpponentGrace?.key, activeOpponentGrace?.value) {
+    if (activeOpponentGrace != null) {
+      while (true) {
+        graceTickNowMs = System.currentTimeMillis()
+        if (graceTickNowMs >= activeOpponentGrace.value + 1000L) break
+        kotlinx.coroutines.delay(1000L)
+      }
+    }
+  }
 
   LaunchedEffect(gameState.phase) {
     if (gameState.phase == TurnPhase.GAME_OVER && !gameState.isRemoteMatch) {
@@ -223,6 +272,8 @@ fun GameScreen(
             GameTopBar(
               gameState = gameState,
               isMuted = isMuted,
+              showQuickChatToggle = gameState.isOnlineMatch,
+              onToggleQuickChat = { showQuickChatDrawer = !showQuickChatDrawer },
               onPause = onPause,
               onToggleMute = onToggleMute,
               onOpenRules = onOpenRules,
@@ -294,6 +345,8 @@ fun GameScreen(
           GameTopBar(
             gameState = gameState,
             isMuted = isMuted,
+            showQuickChatToggle = gameState.isOnlineMatch,
+            onToggleQuickChat = { showQuickChatDrawer = !showQuickChatDrawer },
             onPause = onPause,
             onToggleMute = onToggleMute,
             onOpenRules = onOpenRules,
@@ -387,6 +440,151 @@ fun GameScreen(
       }
     }
 
+    if (activeOpponentGrace != null && gameState.isOnlineMatch && gameState.phase != TurnPhase.GAME_OVER) {
+      val targetUid = activeOpponentGrace.key
+      val oppName = roomMembers.firstOrNull { it.uid == targetUid }?.name ?: "Opponent"
+      val remainingSec = ((activeOpponentGrace.value - graceTickNowMs) / 1000L).coerceAtLeast(0L)
+      Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = ArenaSurfaceElevated,
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, GoldAccent),
+        modifier = Modifier
+          .align(Alignment.TopCenter)
+          .padding(top = 60.dp, start = 14.dp, end = 14.dp)
+          .testTag("reconnect_grace_banner"),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.WifiOff,
+            contentDescription = null,
+            tint = GoldAccent,
+            modifier = Modifier.size(18.dp),
+          )
+          Text(
+            text = if (remainingSec > 0L) {
+              "$oppName reconnecting… ${remainingSec}s grace"
+            } else {
+              "$oppName grace expired"
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = ArenaTextPrimary,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+          if (remainingSec == 0L) {
+            Button(
+              onClick = { onClaimDisconnectForfeit(targetUid) },
+              modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("claim_disconnect_forfeit_button"),
+              shape = RoundedCornerShape(12.dp),
+              colors = ButtonDefaults.buttonColors(
+                containerColor = GoldAccent,
+                contentColor = Color(0xFF231900),
+              ),
+            ) {
+              Text(text = "Claim Win", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+            }
+          }
+        }
+      }
+    }
+
+    AnimatedVisibility(
+      visible = visibleChatBubble != null,
+      enter = slideInVertically { -it / 2 } + fadeIn(),
+      exit = fadeOut() + slideOutVertically { -it / 2 },
+      modifier = Modifier
+        .align(Alignment.TopCenter)
+        .padding(top = 104.dp, start = 16.dp, end = 16.dp),
+    ) {
+      val chat = visibleChatBubble
+      if (chat != null) {
+        val senderPal = chat.playerColor.palette()
+        Surface(
+          shape = RoundedCornerShape(20.dp),
+          color = ArenaSurfaceElevated,
+          shadowElevation = 10.dp,
+          border = BorderStroke(1.5.dp, senderPal.primary),
+          modifier = Modifier.testTag("floating_chat_bubble"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Box(
+              modifier = Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(senderPal.primary),
+            )
+            Text(
+              text = "${chat.senderName}: ${chat.emoji} ${chat.label}",
+              style = MaterialTheme.typography.labelLarge,
+              color = ArenaTextPrimary,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+      }
+    }
+
+    AnimatedVisibility(
+      visible = showQuickChatDrawer && gameState.isOnlineMatch && gameState.phase != TurnPhase.GAME_OVER,
+      enter = slideInVertically { it / 2 } + fadeIn(),
+      exit = fadeOut() + slideOutVertically { it / 2 },
+      modifier = Modifier
+        .align(Alignment.BottomCenter)
+        .padding(bottom = 12.dp, start = 12.dp, end = 12.dp),
+    ) {
+      Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = ArenaSurface.copy(alpha = 0.96f),
+        shadowElevation = 12.dp,
+        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("quick_chat_bar"),
+      ) {
+        Row(
+          modifier = Modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          QuickChatCatalog.PRESETS.forEach { preset ->
+            OutlinedButton(
+              onClick = {
+                onSendQuickChat(preset.id)
+                showQuickChatDrawer = false
+              },
+              modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("quick_chat_preset_${preset.id}"),
+              shape = RoundedCornerShape(14.dp),
+              border = BorderStroke(1.dp, ArenaOutline),
+              colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = ArenaSurfaceElevated,
+                contentColor = ArenaTextPrimary,
+              ),
+            ) {
+              Text(
+                text = "${preset.emoji} ${preset.label}",
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+              )
+            }
+          }
+        }
+      }
+    }
+
     AnimatedVisibility(
       visible = gameState.liveBonusBanner != null,
       enter = slideInVertically { -it / 2 } + fadeIn(),
@@ -448,6 +646,71 @@ fun GameScreen(
       onDismiss = { showBoardThemesDialog = false },
     )
 
+    val showOfflineComeback = gameState.showOfflineComebackOffer &&
+      !gameState.isOnlineMatch &&
+      !gameState.isBluetoothMatch &&
+      !gameState.isTournamentMatch &&
+      !gameState.isOnlineTournamentMatch &&
+      !gameState.isBluetoothTournamentMatch &&
+      adConfig.adsEnabled &&
+      adConfig.offlineComebackEnabled &&
+      rewardedAdReady &&
+      !stats.isAdRestrictedAt()
+
+    LudoModalDialog(
+      visible = showOfflineComeback,
+      onDismissRequest = onDismissOfflineComeback,
+      title = {
+        Text(
+          text = "Comeback Bonus Roll",
+          style = MaterialTheme.typography.headlineSmall,
+        )
+      },
+      text = {
+        Column(
+          modifier = Modifier.testTag("offline_comeback_dialog"),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Text(
+            text = "A Bot is leading this offline match! Watch an optional short video ad to claim a one-time Bonus Roll on your turn.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = ArenaTextSecondary,
+          )
+          Text(
+            text = "Note: Comeback ads are strictly limited to offline vs-Bot practice and are disabled in online or tournament games.",
+            style = MaterialTheme.typography.labelSmall,
+            color = GoldAccent,
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = onWatchOfflineComebackAd,
+          enabled = !isWatchingRewardedAd,
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("offline_comeback_watch_button"),
+          colors = ButtonDefaults.buttonColors(
+            containerColor = GoldAccent,
+            contentColor = Color(0xFF231900),
+          ),
+        ) {
+          Text(
+            text = if (isWatchingRewardedAd) "Loading Ad…" else "Watch Ad for Bonus Roll",
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = onDismissOfflineComeback,
+          modifier = Modifier.testTag("offline_comeback_skip_button"),
+        ) {
+          Text(text = "No Thanks", color = ArenaTextPrimary)
+        }
+      },
+    )
+
     if (gameState.phase == TurnPhase.GAME_OVER && gameState.winningColors.isNotEmpty()) {
       WinScreenOverlay(
         winningColors = gameState.winningColors,
@@ -467,6 +730,16 @@ fun GameScreen(
         hasReplay = hasLastReplay,
         promotionAnnouncement = gameState.lastPromotionAnnouncement,
         canRestart = canRestartMatch,
+        winMultiplierPopupEnabled = adConfig.adsEnabled && adConfig.winMultiplierPopupEnabled,
+        winRewardMultiplier = adConfig.winRewardMultiplier,
+        rewardedAdReady = rewardedAdReady,
+        isAdRestricted = stats.isAdRestrictedAt(),
+        winMultiplierClaimed = gameState.winMultiplierClaimed,
+        isWatchingWinMultiplierAd = isWatchingRewardedAd,
+        onWatchWinMultiplierAd = onWatchWinMultiplierAd,
+        isRematchLoading = isRematchLoading,
+        rematchRoomCode = rematchRoomCode,
+        onQuickRematch = onQuickRematch,
         onWatchReplay = onWatchReplay,
         onPlayAgain = onRestart,
         onBackToMenu = onExitToMenu,
@@ -479,6 +752,8 @@ fun GameScreen(
 private fun GameTopBar(
   gameState: LudoGameUiState,
   isMuted: Boolean,
+  showQuickChatToggle: Boolean = false,
+  onToggleQuickChat: () -> Unit = {},
   onPause: () -> Unit,
   onToggleMute: () -> Unit,
   onOpenRules: () -> Unit,
@@ -537,6 +812,23 @@ private fun GameTopBar(
     }
 
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+      if (showQuickChatToggle) {
+        IconButton(
+          onClick = onToggleQuickChat,
+          modifier = Modifier
+            .size(48.dp)
+            .testTag("quick_chat_toggle_button"),
+          colors = IconButtonDefaults.iconButtonColors(
+            containerColor = ArenaSurfaceElevated,
+            contentColor = GoldAccent,
+          ),
+        ) {
+          Icon(
+            imageVector = Icons.AutoMirrored.Rounded.Chat,
+            contentDescription = "Quick chat and emotes",
+          )
+        }
+      }
       IconButton(
         onClick = onOpenRules,
         modifier = Modifier

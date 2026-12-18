@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -64,6 +66,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -85,11 +88,14 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.onGoogleSignInClicked
+import com.example.data.FriendRecord
 import com.example.data.LudoStats
 import com.example.data.OnlineMember
 import com.example.data.OnlineRoom
+import com.example.data.RoomInviteRecord
 import com.example.game.MatchConfig
 import com.example.game.PlayerColor
+import com.example.security.ProductionLockdownStatus
 import com.example.ui.theme.ArenaBackground
 import com.example.ui.theme.ArenaBackgroundDeep
 import com.example.ui.theme.ArenaOutline
@@ -140,6 +146,14 @@ fun OnlineLobbyScreen(
   onSyncTourneyMatch: (String, String) -> Unit = { _, _ -> },
   onClaimTourneyPayout: (String) -> Unit = {},
   onDismissTourneyMessages: () -> Unit = {},
+  productionLockdownStatus: ProductionLockdownStatus = ProductionLockdownStatus(),
+  rejoinableRoom: OnlineRoom? = null,
+  friends: List<FriendRecord> = emptyList(),
+  incomingRoomInvites: List<RoomInviteRecord> = emptyList(),
+  onStartMatchWithBots: () -> Unit = {},
+  onRejoinRoom: (OnlineRoom) -> Unit = {},
+  onRespondRoomInvite: (RoomInviteRecord, Boolean) -> Unit = { _, _ -> },
+  onOpenFriendsDialog: () -> Unit = {},
 ) {
   BackHandler { onBack() }
 
@@ -198,8 +212,21 @@ fun OnlineLobbyScreen(
           }
         }
 
+        if (productionLockdownStatus.blocked) {
+          ProductionLockdownCard(status = productionLockdownStatus)
+        }
+
         if (currentUser == null) {
           OnlineGoogleSignInGate(stats = stats)
+        } else if (productionLockdownStatus.blocked && onlineState.activeRoom == null) {
+          OutlinedButton(
+            onClick = onBack,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, ArenaOutline),
+          ) {
+            Text("Back to Offline & Bluetooth", color = ArenaTextPrimary, fontWeight = FontWeight.Bold)
+          }
         } else {
           key(currentUser.uid) {
             if (onlineState.activeRoom == null) {
@@ -295,6 +322,10 @@ fun OnlineLobbyScreen(
                 uid = currentUser.uid,
                 onlineState = onlineState,
                 setupConfig = setupConfig,
+                productionLockdownBlocked = productionLockdownStatus.blocked,
+                rejoinableRoom = rejoinableRoom,
+                friendsCount = friends.size,
+                incomingRoomInvites = incomingRoomInvites,
                 onRoomCodeInputChange = onRoomCodeInputChange,
                 onFindRandomMatchWithPrefs = onFindRandomMatchWithPrefs,
                 onCreateRoom = onCreateRoom,
@@ -302,6 +333,10 @@ fun OnlineLobbyScreen(
                 onUpdateHostRoomConfig = onUpdateHostRoomConfig,
                 onLeaveRoom = onLeaveRoom,
                 onStartMatch = onStartMatch,
+                onStartMatchWithBots = onStartMatchWithBots,
+                onRejoinRoom = onRejoinRoom,
+                onRespondRoomInvite = onRespondRoomInvite,
+                onOpenFriendsDialog = onOpenFriendsDialog,
                 onPlayerCountChange = onPlayerCountChange,
                 onTokensPerPlayerChange = onTokensPerPlayerChange,
                 onHostColorSelected = onHostColorSelected,
@@ -524,10 +559,14 @@ private fun OnlineGoogleSignInGate(stats: LudoStats) {
 }
 
 @Composable
-private fun AuthenticatedOnlineLobby(
+internal fun AuthenticatedOnlineLobby(
   uid: String,
   onlineState: OnlineUiState,
   setupConfig: MatchConfig,
+  productionLockdownBlocked: Boolean,
+  rejoinableRoom: OnlineRoom?,
+  friendsCount: Int,
+  incomingRoomInvites: List<RoomInviteRecord>,
   onRoomCodeInputChange: (String) -> Unit,
   onFindRandomMatchWithPrefs: (Int, Int) -> Unit,
   onCreateRoom: (Boolean) -> Unit,
@@ -535,6 +574,10 @@ private fun AuthenticatedOnlineLobby(
   onUpdateHostRoomConfig: (Boolean, Int, Int, PlayerColor) -> Unit,
   onLeaveRoom: () -> Unit,
   onStartMatch: () -> Unit,
+  onStartMatchWithBots: () -> Unit,
+  onRejoinRoom: (OnlineRoom) -> Unit,
+  onRespondRoomInvite: (RoomInviteRecord, Boolean) -> Unit,
+  onOpenFriendsDialog: () -> Unit,
   onPlayerCountChange: (Int) -> Unit,
   onTokensPerPlayerChange: (Int) -> Unit,
   onHostColorSelected: (PlayerColor) -> Unit,
@@ -573,11 +616,124 @@ private fun AuthenticatedOnlineLobby(
       uid = uid,
       room = activeRoom,
       isBusy = onlineState.isBusy,
+      friendsCount = friendsCount,
       onUpdateHostRoomConfig = onUpdateHostRoomConfig,
       onStartMatch = onStartMatch,
+      onStartMatchWithBots = onStartMatchWithBots,
+      onOpenFriendsDialog = onOpenFriendsDialog,
       onLeaveRoom = onLeaveRoom,
     )
     return
+  }
+
+  if (rejoinableRoom != null) {
+    Card(
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("online_rejoin_room_card"),
+      shape = RoundedCornerShape(18.dp),
+      colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+      border = BorderStroke(1.4.dp, MintSuccess.copy(alpha = 0.85f)),
+    ) {
+      Column(
+        modifier = Modifier.padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Text(
+          text = "Active Online Match in Progress (${rejoinableRoom.roomCode})",
+          style = MaterialTheme.typography.titleSmall,
+          color = MintSuccess,
+          fontWeight = FontWeight.Bold,
+        )
+        Text(
+          text = "Reconnect within the 60s grace window to resume your match without forfeiting.",
+          style = MaterialTheme.typography.bodySmall,
+          color = ArenaTextSecondary,
+        )
+        Button(
+          onClick = { onRejoinRoom(rejoinableRoom) },
+          enabled = !onlineState.isBusy && !productionLockdownBlocked,
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag("online_rejoin_room_button"),
+          shape = RoundedCornerShape(14.dp),
+          colors = ButtonDefaults.buttonColors(containerColor = MintSuccess, contentColor = Color(0xFF06210E)),
+        ) {
+          Text("Rejoin Match", fontWeight = FontWeight.Bold)
+        }
+      }
+    }
+  }
+
+  if (incomingRoomInvites.isNotEmpty()) {
+    Card(
+      modifier = Modifier.fillMaxWidth(),
+      shape = RoundedCornerShape(18.dp),
+      colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+      border = BorderStroke(1.2.dp, GoldAccent.copy(alpha = 0.8f)),
+    ) {
+      Column(
+        modifier = Modifier.padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Text(
+          text = "Friend Room Invites (${incomingRoomInvites.size})",
+          style = MaterialTheme.typography.titleSmall,
+          color = GoldAccent,
+          fontWeight = FontWeight.Bold,
+        )
+        incomingRoomInvites.forEach { inv ->
+          Surface(
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("online_room_invite_card_${inv.roomCode}"),
+            shape = RoundedCornerShape(12.dp),
+            color = ArenaSurfaceElevated,
+            border = BorderStroke(1.dp, ArenaOutline),
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "${inv.fromName} invited you",
+                  style = MaterialTheme.typography.labelLarge,
+                  color = ArenaTextPrimary,
+                  fontWeight = FontWeight.Bold,
+                )
+                Text(
+                  text = "Room ${inv.roomCode} • ${inv.maxPlayers}P",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = GoldAccent,
+                )
+              }
+              Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                IconButton(
+                  onClick = { onRespondRoomInvite(inv, false) },
+                  enabled = !onlineState.isBusy,
+                  modifier = Modifier.size(48.dp),
+                ) {
+                  Icon(imageVector = Icons.Rounded.Close, contentDescription = "Decline invite", tint = RedPalette.highlight)
+                }
+                IconButton(
+                  onClick = { onRespondRoomInvite(inv, true) },
+                  enabled = !onlineState.isBusy && !productionLockdownBlocked,
+                  modifier = Modifier.size(48.dp),
+                  colors = IconButtonDefaults.iconButtonColors(containerColor = MintSuccess, contentColor = Color(0xFF06210E)),
+                ) {
+                  Icon(imageVector = Icons.Rounded.Check, contentDescription = "Join invited room")
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
 
   var publicRoomToggle by remember { mutableStateOf(true) }
@@ -697,7 +853,7 @@ private fun AuthenticatedOnlineLobby(
 
       Button(
         onClick = { onFindRandomMatchWithPrefs(randomPrefPlayers, randomPrefTokens) },
-        enabled = !onlineState.isBusy,
+        enabled = !onlineState.isBusy && !productionLockdownBlocked,
         modifier = Modifier
           .fillMaxWidth()
           .height(52.dp)
@@ -753,7 +909,7 @@ private fun AuthenticatedOnlineLobby(
       )
       Button(
         onClick = { onCreateRoom(publicRoomToggle) },
-        enabled = !onlineState.isBusy,
+        enabled = !onlineState.isBusy && !productionLockdownBlocked,
         modifier = Modifier
           .fillMaxWidth()
           .height(52.dp)
@@ -821,7 +977,7 @@ private fun AuthenticatedOnlineLobby(
             focusManager.clearFocus()
             onJoinRoomByCode(onlineState.roomCodeInput)
           },
-          enabled = !onlineState.isBusy && onlineState.roomCodeInput.trim().length >= 4,
+          enabled = !onlineState.isBusy && !productionLockdownBlocked && onlineState.roomCodeInput.trim().length >= 4,
           modifier = Modifier.height(54.dp).testTag("online_join_code_button"),
           shape = RoundedCornerShape(14.dp),
           colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color(0xFF231900)),
@@ -920,15 +1076,45 @@ private fun ActiveOnlineRoomContent(
   uid: String,
   room: OnlineRoom,
   isBusy: Boolean,
+  friendsCount: Int,
   onUpdateHostRoomConfig: (Boolean, Int, Int, PlayerColor) -> Unit,
   onStartMatch: () -> Unit,
+  onStartMatchWithBots: () -> Unit,
+  onOpenFriendsDialog: () -> Unit,
   onLeaveRoom: () -> Unit,
 ) {
   val context = LocalContext.current
   val isHost = room.hostUid == uid
 
+  val waitAnchorMs = remember(room.roomCode, room.createdAtMs) {
+    if (room.createdAtMs > 0L) room.createdAtMs else System.currentTimeMillis()
+  }
+  var remainingBotWaitSec by remember(room.roomCode, waitAnchorMs) {
+    val remMs = (waitAnchorMs + 20_000L - System.currentTimeMillis()).coerceAtLeast(0L)
+    mutableLongStateOf((remMs + 999L) / 1000L)
+  }
+  var autoTriggeredBotsForCode by remember(room.roomCode) { mutableStateOf<String?>(null) }
+
+  LaunchedEffect(room.roomCode, room.status, room.members.size, isHost, waitAnchorMs) {
+    if (room.isQuickMatch && room.status == "waiting" && isHost && room.members.size < room.maxPlayers) {
+      while (true) {
+        val remMs = (waitAnchorMs + 20_000L - System.currentTimeMillis()).coerceAtLeast(0L)
+        val sec = (remMs + 999L) / 1000L
+        remainingBotWaitSec = sec
+        if (sec <= 0L) {
+          if (autoTriggeredBotsForCode != room.roomCode && !isBusy) {
+            autoTriggeredBotsForCode = room.roomCode
+            onStartMatchWithBots()
+          }
+          break
+        }
+        kotlinx.coroutines.delay(1000L)
+      }
+    }
+  }
+
   if (room.isQuickMatch) {
-    // Firebase-Hosted Random Matchmaking Radar (no manual room code / host settings / start button)
+    // Firebase-Hosted Random Matchmaking Radar (20s bot backfill enabled)
     Card(
       modifier = Modifier
         .fillMaxWidth()
@@ -974,10 +1160,34 @@ private fun ActiveOnlineRoomContent(
           color = GoldAccent,
         )
         Text(
-          text = "Hosted automatically by Firebase. Colors are assigned randomly when players connect.",
+          text = if (isHost && room.members.size < room.maxPlayers) {
+            if (remainingBotWaitSec > 0L) {
+              "Bot backfill unlocks in ${remainingBotWaitSec}s if seats remain open."
+            } else {
+              "Matchmaking wait elapsed — ready to fill empty seats with Royal Bots."
+            }
+          } else {
+            "Hosted automatically by Firebase. Colors are assigned randomly when players connect."
+          },
           style = MaterialTheme.typography.bodySmall,
           color = ArenaTextSecondary,
         )
+        if (isHost && room.members.size < room.maxPlayers && remainingBotWaitSec <= 0L) {
+          Button(
+            onClick = onStartMatchWithBots,
+            enabled = !isBusy,
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("online_start_with_bots_button"),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color(0xFF231900)),
+          ) {
+            Icon(imageVector = Icons.Rounded.SmartToy, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Fill Empty Seats with Bots", fontWeight = FontWeight.Bold)
+          }
+        }
       }
     }
   } else {
@@ -1129,6 +1339,27 @@ private fun ActiveOnlineRoomContent(
           )
         }
       }
+    }
+  }
+
+  if (!room.isQuickMatch && room.members.size < room.maxPlayers && !room.isTournamentMatch) {
+    OutlinedButton(
+      onClick = onOpenFriendsDialog,
+      enabled = !isBusy,
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 48.dp)
+        .testTag("online_invite_friend_button"),
+      shape = RoundedCornerShape(14.dp),
+      border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.7f)),
+      colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldAccent),
+    ) {
+      Icon(imageVector = Icons.Rounded.GroupAdd, contentDescription = null)
+      Spacer(modifier = Modifier.width(8.dp))
+      Text(
+        text = if (friendsCount > 0) "Invite Friend ($friendsCount)" else "Add & Invite Friends",
+        fontWeight = FontWeight.Bold,
+      )
     }
   }
 
