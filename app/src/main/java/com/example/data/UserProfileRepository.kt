@@ -86,6 +86,7 @@ data class UserProfile(
 class UserProfileRepository(
   private val db: FirebaseFirestore,
   private val auth: FirebaseAuth = Firebase.auth,
+  private val backendApi: BackendApiClient = BackendApiClient(),
 ) {
   constructor(context: Context) : this(
     FirebaseFirestore.getInstance(
@@ -386,6 +387,15 @@ class UserProfileRepository(
       val userRef = db.collection("users").document(uid)
       val lbRef = db.collection("leaderboard").document(uid)
       docPath = userRef.path
+
+      // Prefer backend hard-deletion so subcollections, reciprocal friends, clubs,
+      // /users_private, /leaderboard, /users, and Firebase Auth record are all purged.
+      if (backendApi.isConfigured()) {
+        val backendRes = backendApi.deleteOwnAccount()
+        if (backendRes.isSuccess) {
+          return Result.success(Unit)
+        }
+      }
 
       db.runTransaction { tx ->
         val snap = tx.get(userRef)

@@ -908,6 +908,18 @@
     "/room_invites/{inviteId}": {
       "schema": { "type": "object" },
       "description": "Direct friend waiting-room invites readable only by sender and recipient."
+    },
+    "/clubs/{clubId}": {
+      "schema": { "type": "object" },
+      "description": "Social clubs managed by Cloud Functions transactions."
+    },
+    "/clubs/{clubId}/members/{memberUid}": {
+      "schema": { "type": "object" },
+      "description": "Social club membership roster and role assignments."
+    },
+    "/clubs/{clubId}/messages/{msgId}": {
+      "schema": { "type": "object" },
+      "description": "Social club chat messages readable only by club members and admins."
     }
   }
 }

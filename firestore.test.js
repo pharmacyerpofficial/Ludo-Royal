@@ -2030,3 +2030,51 @@ test("Backend-Only Admin Verification, Private Country, Trophy History, Ad Analy
     aliceDb.collection("online_rooms").doc("RM4455").collection("chat_events").doc("chat_fake").set({ presetId: "nice_roll" })
   );
 });
+
+test("Clubs: signed-in read on club & members, member-only read on messages, zero direct client writes", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("clubs").doc("clb_test1").set({
+      id: "clb_test1",
+      name: "Royal Aces",
+      tag: "ACES",
+      leaderUid: ALICE_UID,
+      memberUids: [ALICE_UID],
+      memberCount: 1,
+    });
+    await db.collection("clubs").doc("clb_test1").collection("members").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "Alice",
+      role: "LEADER",
+    });
+    await db.collection("clubs").doc("clb_test1").collection("messages").doc("msg_1").set({
+      id: "msg_1",
+      clubId: "clb_test1",
+      senderUid: ALICE_UID,
+      text: "Hello club!",
+      createdAtMs: Date.now(),
+    });
+  });
+
+  // Unauthenticated reads denied
+  await assertFails(unauthDb.collection("clubs").doc("clb_test1").get());
+  await assertFails(unauthDb.collection("clubs").doc("clb_test1").collection("members").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("clubs").doc("clb_test1").collection("messages").doc("msg_1").get());
+
+  // Signed-in reads allowed for club summary & roster; messages restricted to club members
+  await assertSucceeds(aliceDb.collection("clubs").doc("clb_test1").get());
+  await assertSucceeds(charlieDb.collection("clubs").doc("clb_test1").get());
+  await assertSucceeds(charlieDb.collection("clubs").doc("clb_test1").collection("members").doc(ALICE_UID).get());
+  await assertSucceeds(aliceDb.collection("clubs").doc("clb_test1").collection("messages").doc("msg_1").get());
+  await assertFails(charlieDb.collection("clubs").doc("clb_test1").collection("messages").doc("msg_1").get());
+
+  // Direct client writes strictly denied
+  await assertFails(aliceDb.collection("clubs").doc("clb_fake").set({ name: "Fake" }));
+  await assertFails(aliceDb.collection("clubs").doc("clb_test1").collection("members").doc(CHARLIE_UID).set({ uid: CHARLIE_UID }));
+  await assertFails(aliceDb.collection("clubs").doc("clb_test1").collection("messages").doc("msg_fake").set({ text: "Tamper" }));
+});
+

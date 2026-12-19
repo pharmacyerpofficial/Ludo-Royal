@@ -38,6 +38,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -61,6 +62,7 @@ import com.example.game.BoardGeometry
 import com.example.game.BoardLayout
 import com.example.game.ChessPromotion
 import com.example.game.HexCellFrame
+import com.example.game.LudoEngine
 import com.example.game.LudoRules
 import com.example.game.PlayerColor
 import com.example.game.PlayerConfig
@@ -360,6 +362,7 @@ fun LudoBoardCanvas(
   modifier: Modifier = Modifier,
   boardThemeId: String = "board_classic",
   tokenStyleId: String = "token_classic",
+  selectedDiceValue: Int = 0,
 ) {
   val boardTheme = remember(boardThemeId) { boardThemePalette(boardThemeId) }
   var boardPixelSize by remember { mutableStateOf(IntSize.Zero) }
@@ -499,6 +502,44 @@ fun LudoBoardCanvas(
         isLegal = token.color == currentTurnColor && token.id in legalTokenIds,
         isMoving = isMoving,
       )
+    }
+  }
+
+  val movePreviews = remember(
+    renderedTargets,
+    selectedDiceValue,
+    activeMovingTokens,
+    currentTurnColor,
+    rules,
+    layout,
+  ) {
+    if (selectedDiceValue !in 1..6 || activeMovingTokens != null) {
+      emptyList()
+    } else {
+      renderedTargets
+        .filter { it.isLegal && !it.token.isFinished }
+        .map { rt ->
+          val destProgress = LudoEngine.targetProgress(
+            fromProgress = rt.token.progress,
+            diceValue = selectedDiceValue,
+            rules = rules,
+            layout = layout,
+          )
+          val destNorm = BoardGeometry.tokenCenterNormalized(
+            color = rt.token.color,
+            tokenId = rt.token.id,
+            progress = destProgress,
+            layout = layout,
+            tokensPerPlayer = rules.tokensPerPlayer,
+            finishedSlotIndex = (finishedCounters[rt.token.color]?.size ?: 0).coerceAtMost(3),
+            boardSlot = rt.token.boardSlot,
+          )
+          Triple(
+            Pair(rt.targetX, rt.targetY),
+            destNorm,
+            rt.token.color,
+          )
+        }
     }
   }
 
@@ -722,12 +763,40 @@ fun LudoBoardCanvas(
               topLeft = yardTopLeft,
               size = yardSize,
             )
+            // Outer warm halo stroke for active turn readability
+            drawRoundRect(
+              color = GoldAccent.copy(alpha = 0.25f + pulseProgress * 0.22f),
+              topLeft = Offset(yardTopLeft.x - 2f, yardTopLeft.y - 2f),
+              size = Size(yardSize.width + 4f, yardSize.height + 4f),
+              cornerRadius = CornerRadius(cell * 0.24f, cell * 0.24f),
+              style = Stroke(width = 6f),
+            )
             drawRect(
-              color = GoldAccent.copy(alpha = 0.55f + pulseProgress * 0.35f),
+              color = GoldAccent.copy(alpha = 0.65f + pulseProgress * 0.30f),
               topLeft = yardTopLeft,
               size = yardSize,
               style = Stroke(width = 3f),
             )
+            // Subtle glowing corner beacons
+            val beaconR = cell * (0.14f + pulseProgress * 0.04f)
+            val corners = listOf(
+              yardTopLeft,
+              Offset(yardTopLeft.x + yardSize.width, yardTopLeft.y),
+              Offset(yardTopLeft.x, yardTopLeft.y + yardSize.height),
+              Offset(yardTopLeft.x + yardSize.width, yardTopLeft.y + yardSize.height),
+            )
+            corners.forEach { c ->
+              drawCircle(
+                color = GoldAccent.copy(alpha = 0.85f),
+                radius = beaconR,
+                center = c,
+              )
+              drawCircle(
+                color = Color.White.copy(alpha = 0.7f + pulseProgress * 0.25f),
+                radius = beaconR * 0.45f,
+                center = c,
+              )
+            }
           }
         }
         blockedTrackSquares.forEach { idx ->
@@ -745,7 +814,13 @@ fun LudoBoardCanvas(
           val (nx, ny) = BoardGeometry.hexYardCenterNormalized(currentTurnColor)
           val center = Offset(nx * boardSize, ny * boardSize)
           drawCircle(
-            color = GoldAccent.copy(alpha = 0.28f + pulseProgress * 0.28f),
+            color = Color.White.copy(alpha = 0.18f + pulseProgress * 0.18f),
+            radius = cell * (1.84f + pulseProgress * 0.08f),
+            center = center,
+            style = Stroke(width = cell * 0.06f),
+          )
+          drawCircle(
+            color = GoldAccent.copy(alpha = 0.36f + pulseProgress * 0.32f),
             radius = cell * 1.72f,
             center = center,
             style = Stroke(width = cell * 0.14f),
@@ -774,13 +849,19 @@ fun LudoBoardCanvas(
         val alpha = (1f - progress).coerceIn(0f, 1f)
         val burstCenter = Offset(captureBurst.x * boardSize, captureBurst.y * boardSize)
         drawCircle(
+          color = GoldAccent.copy(alpha = alpha * 0.45f),
+          radius = radius * 1.3f,
+          center = burstCenter,
+          style = Stroke(width = cell * 0.06f),
+        )
+        drawCircle(
           color = captureBurst.victimColor.palette().primary.copy(alpha = alpha * 0.75f),
           radius = radius,
           center = burstCenter,
           style = Stroke(width = cell * 0.14f),
         )
         drawCircle(
-          color = GoldAccent.copy(alpha = alpha * 0.8f),
+          color = GoldAccent.copy(alpha = alpha * 0.85f),
           radius = radius * 0.65f,
           center = burstCenter,
           style = Stroke(width = cell * 0.08f),
@@ -799,6 +880,44 @@ fun LudoBoardCanvas(
           center = rippleCenter,
           style = Stroke(width = cell * 0.09f),
         )
+      }
+
+      // Move-preview dashed guide line + destination ghost rings for legal tokens
+      if (movePreviews.isNotEmpty()) {
+        val dashEffect = PathEffect.dashPathEffect(floatArrayOf(cell * 0.16f, cell * 0.12f), 0f)
+        val ghostAlpha = 0.55f + pulseProgress * 0.35f
+        movePreviews.forEach { (fromNorm, destNorm, color) ->
+          val fromPx = Offset(fromNorm.first * boardSize, fromNorm.second * boardSize)
+          val destPx = Offset(destNorm.first * boardSize, destNorm.second * boardSize)
+          val previewColor = color.palette().highlight
+          drawLine(
+            color = previewColor.copy(alpha = ghostAlpha * 0.65f),
+            start = fromPx,
+            end = destPx,
+            strokeWidth = (cell * 0.07f).coerceAtLeast(2f),
+            cap = StrokeCap.Round,
+            pathEffect = dashEffect,
+          )
+          drawCircle(
+            color = GoldAccent.copy(alpha = ghostAlpha * 0.25f),
+            radius = cell * 0.38f,
+            center = destPx,
+          )
+          drawCircle(
+            color = GoldAccent.copy(alpha = ghostAlpha),
+            radius = cell * 0.38f,
+            center = destPx,
+            style = Stroke(
+              width = (cell * 0.075f).coerceAtLeast(2f),
+              pathEffect = PathEffect.dashPathEffect(floatArrayOf(cell * 0.15f, cell * 0.1f), 0f),
+            ),
+          )
+          drawCircle(
+            color = previewColor.copy(alpha = ghostAlpha),
+            radius = cell * 0.13f,
+            center = destPx,
+          )
+        }
       }
 
       // Pawns (coordinates are normalized 0..1)

@@ -17,7 +17,12 @@ import com.example.data.AdPlacementConfig
 import com.example.data.AdminAdAnalyticsRow
 import com.example.data.AdminPlayerDetail
 import com.example.data.AdminPlayerSummary
+import com.example.data.AdminTelemetrySnapshot
 import com.example.data.ArchivedSeasonRanking
+import com.example.data.ClubFeedSnapshot
+import com.example.data.ClubMemberRecord
+import com.example.data.ClubMessageRecord
+import com.example.data.ClubSummary
 import com.example.data.CoCSeasonConfig
 import com.example.data.FriendRecord
 import com.example.data.InboxNotificationItem
@@ -28,10 +33,12 @@ import com.example.data.OnlineMember
 import com.example.data.OnlineRoom
 import com.example.data.PlayerValueBreakdown
 import com.example.data.PlayerValueCalculator
+import com.example.data.PresenceState
 import com.example.data.RoomChatEvent
 import com.example.data.RoomInviteRecord
 import com.example.data.SeasonRecapInfo
 import com.example.data.SeasonSystem
+import com.example.data.ShopCategory
 import com.example.data.TrophyHistoryEntry
 import com.example.game.AiDifficulty
 import com.example.game.LudoEngine
@@ -46,7 +53,11 @@ import com.example.security.ProductionSecurityGate
 import com.example.ui.AdminAdAnalyticsSection
 import com.example.ui.AdminLiveOpsSection
 import com.example.ui.AdminPlayerDetailsDialog
+import com.example.ui.AdminTelemetrySection
 import com.example.ui.AuthenticatedOnlineLobby
+import com.example.ui.ClubsDialog
+import com.example.ui.CosmeticPreviewDialog
+import com.example.ui.CosmeticPreviewItem
 import com.example.ui.FriendsAndInvitesDialog
 import com.example.ui.GameScreen
 import com.example.ui.HubTab
@@ -54,6 +65,7 @@ import com.example.ui.LudoGameUiState
 import com.example.ui.OfflineSetupScreen
 import com.example.ui.OnlineUiState
 import com.example.ui.PlayHubScreen
+import com.example.ui.PresenceIndicatorBadge
 import com.example.ui.SeasonRecapDialog
 import com.example.ui.TurnPhase
 import com.example.ui.WinScreenOverlay
@@ -861,7 +873,8 @@ class FeatureAndSecurityTest {
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("friends_invites_dialog", useUnmergedTree = true).assertIsDisplayed()
     composeRule.onNodeWithTag("add_friend_uid_input", useUnmergedTree = true).assertIsDisplayed()
-    composeRule.onNodeWithTag("send_friend_request_button", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("search_players_button", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("copy_my_friend_id_button", useUnmergedTree = true).assertIsDisplayed()
   }
 
   @Test
@@ -1054,5 +1067,430 @@ class FeatureAndSecurityTest {
     composeRule.onNodeWithTag("admin_send_notification_button", useUnmergedTree = true)
       .performScrollTo()
       .assertIsDisplayed()
+  }
+
+  @Test
+  fun `cosmetic preview dialog rolls dice sample and shows primary action button`() {
+    val dieItem = CosmeticPreviewItem(
+      id = "dice_ruby",
+      title = "Ruby Dice",
+      subtitle = "Faceted crimson die",
+      cost = 780,
+      category = ShopCategory.DICE,
+      swatchColor = androidx.compose.ui.graphics.Color(0xFFC62828),
+      accentColor = androidx.compose.ui.graphics.Color(0xFFFFD54F),
+    )
+
+    composeRule.setContent {
+      LudoRoyaleTheme {
+        CosmeticPreviewDialog(
+          visible = true,
+          item = dieItem,
+          owned = false,
+          equipped = false,
+          canAfford = true,
+          requiresSignIn = false,
+          equippedBoardThemeId = "board_classic",
+          onPrimaryAction = {},
+          onDismiss = {},
+        )
+      }
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("cosmetic_preview_dialog", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("cosmetic_preview_die_label", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("cosmetic_preview_roll_die", useUnmergedTree = true).performClick()
+    composeRule.onNodeWithTag("cosmetic_preview_action_button", useUnmergedTree = true).assertIsDisplayed()
+  }
+
+  @Test
+  fun `clubs dialog renders club roster, presence badge, and chat input`() {
+    val snapshot = ClubFeedSnapshot(
+      myClub = ClubSummary(
+        id = "clb_1",
+        name = "Royal Aces",
+        tag = "ACES",
+        description = "Daily tournament squad",
+        leaderUid = "alice",
+        memberCount = 2,
+        totalTrophies = 4200,
+      ),
+      myClubMembers = listOf(
+        ClubMemberRecord(uid = "alice", displayName = "Alice", role = "LEADER", trophies = 2400, presenceStatus = PresenceState.ONLINE),
+        ClubMemberRecord(uid = "bob", displayName = "Bob", role = "MEMBER", trophies = 1800, presenceStatus = PresenceState.IN_MATCH),
+      ),
+      myClubMessages = listOf(
+        ClubMessageRecord(id = "m1", clubId = "clb_1", senderUid = "bob", senderName = "Bob", text = "Ready for finals?"),
+      ),
+    )
+
+    composeRule.setContent {
+      LudoRoyaleTheme {
+        androidx.compose.foundation.layout.Column {
+          PresenceIndicatorBadge(status = PresenceState.IN_MATCH, roomCode = "RM99")
+          ClubsDialog(
+            visible = true,
+            myUid = "alice",
+            snapshot = snapshot,
+            isBusy = false,
+            statusMessage = null,
+            onRefresh = {},
+            onCreateClub = { _, _, _, _ -> },
+            onJoinClub = {},
+            onLeaveClub = {},
+            onSendMessage = { _, _ -> },
+            onDismiss = {},
+          )
+        }
+      }
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("clubs_dialog", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("club_member_alice", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("club_chat_input", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithTag("club_chat_send_button", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun `admin telemetry section renders probe button and deployment checks`() {
+    var probed = false
+    composeRule.setContent {
+      LudoRoyaleTheme {
+        AdminTelemetrySection(
+          telemetry = AdminTelemetrySnapshot(
+            backendVersion = "2.1.0",
+            firestoreOk = true,
+            enforceAppCheck = true,
+            admobSsvKeyConfigured = true,
+            probeLatencyMs = 42L,
+            totalUsers = 120,
+            activeUsers24h = 34,
+            activeRooms = 5,
+            openTournaments = 2,
+            clubsCount = 9,
+            openReportsCount = 1,
+          ),
+          isLoading = false,
+          onRunHealthProbe = { probed = true },
+        )
+      }
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("admin_telemetry_section", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("admin_run_health_probe_button", useUnmergedTree = true).performClick()
+    assertTrue(probed)
+    composeRule.onNode(hasText("v2.1.0", substring = true), useUnmergedTree = true).assertIsDisplayed()
+  }
+
+  @Test
+  @Config(qualifiers = "w800dp-h1000dp")
+  fun `play hub uses navigation rail on tablet screens and shows clubs entry`() {
+    composeRule.setContent {
+      LudoRoyaleTheme {
+        PlayHubScreen(
+          activeTab = HubTab.PLAY,
+          stats = LudoStats(profileName = "TabletChamp"),
+          onSelectTab = {},
+          onBackToWelcome = {},
+          onOpenOfflineSetup = {},
+          onOpenOnline = {},
+          onOpenBluetooth = {},
+          onOpenRules = {},
+          onToggleMusic = {},
+          onToggleSound = {},
+          onToggleVibration = {},
+          onPurchaseOrEquipShopItem = { _, _, _ -> },
+          onResetStats = {},
+        )
+      }
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("hub_nav_rail", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("hub_bottom_nav", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithTag("hub_open_clubs_button", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun `online game screen displays afk strike and bot conversion badges`() {
+    val config = MatchConfig(
+      playerCount = 2,
+      seats = listOf(
+        SeatConfig(seatIndex = 0, isBot = false, difficulty = AiDifficulty.MEDIUM, name = "Alice", color = PlayerColor.RED),
+        SeatConfig(seatIndex = 1, isBot = true, difficulty = AiDifficulty.MEDIUM, name = "Bob (Bot)", color = PlayerColor.GREEN),
+      ),
+    )
+    val players = LudoEngine.buildPlayers(config)
+    val onlineState = LudoGameUiState(
+      config = config,
+      players = players,
+      tokens = LudoEngine.initialTokens(players, 4),
+      currentTurnColor = PlayerColor.RED,
+      phase = TurnPhase.WAITING_FOR_ROLL,
+      isOnlineMatch = true,
+      localOnlineColor = PlayerColor.RED,
+      missedTurnsByUid = mapOf("alice" to 1),
+      afkConvertedUids = listOf("bob"),
+    )
+
+    composeRule.setContent {
+      LudoRoyaleTheme {
+        GameScreen(
+          gameState = onlineState,
+          isMuted = false,
+          roomMembers = listOf(
+            OnlineMember(uid = "alice", name = "Alice", color = PlayerColor.RED),
+            OnlineMember(uid = "bob", name = "Bob", color = PlayerColor.GREEN),
+          ),
+          localUid = "alice",
+          onRollDice = {},
+          onSelectDie = {},
+          onSkipMove = {},
+          onTokenTap = {},
+          onPause = {},
+          onResume = {},
+          onRestart = {},
+          onExitToMenu = {},
+          onToggleMute = {},
+          onOpenRules = {},
+        )
+      }
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("player_afk_badge_red", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("player_afk_badge_green", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNode(hasText("AFK 1/2", substring = true), useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNode(hasText("BOT", substring = true), useUnmergedTree = true).assertIsDisplayed()
+  }
+
+  @Test
+  fun `clash royale hub launches quick blitz and switches mode presets`() {
+    var startedMode: com.example.ui.QuickPlayMode? = null
+    var startedPreset: com.example.ui.QuickRulePreset? = null
+    composeRule.setContent {
+      LudoRoyaleTheme {
+        PlayHubScreen(
+          activeTab = HubTab.PLAY,
+          stats = LudoStats(profileName = "QuickPlayer"),
+          onSelectTab = {},
+          onBackToWelcome = {},
+          onOpenOfflineSetup = {},
+          onOpenOnline = {},
+          onOpenBluetooth = {},
+          onOpenRules = {},
+          onToggleMusic = {},
+          onToggleSound = {},
+          onToggleVibration = {},
+          onPurchaseOrEquipShopItem = { _, _, _ -> },
+          onResetStats = {},
+          onQuickStartMatch = { mode, preset ->
+            startedMode = mode
+            startedPreset = preset
+          },
+        )
+      }
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("hub_arena_battle_card", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithTag("hub_mode_pass_and_play", useUnmergedTree = true).performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("hub_preset_capture_rush", useUnmergedTree = true).performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("hub_quick_battle_button", useUnmergedTree = true).performScrollTo().performClick()
+    composeRule.waitForIdle()
+    assertEquals(com.example.ui.QuickPlayMode.PASS_AND_PLAY, startedMode)
+    assertEquals(com.example.ui.QuickRulePreset.CAPTURE_RUSH, startedPreset)
+    composeRule.onNodeWithTag("menu_offline_button", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithTag("hub_open_clubs_button", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun `clubs dialog shows ranked leaderboard tab and direct member challenge button`() {
+    var challengedPair: Pair<String, String>? = null
+    val myClub = ClubSummary(id = "clb_1", name = "Crown Squad", tag = "CRN", memberCount = 12, totalTrophies = 4200)
+    val topClub = ClubSummary(id = "clb_2", name = "Royal Titans", tag = "TIT", memberCount = 24, totalTrophies = 9800)
+    val snapshot = ClubFeedSnapshot(
+      myClub = myClub,
+      openClubs = listOf(myClub, topClub),
+      myClubMembers = listOf(
+        ClubMemberRecord(uid = "alice", displayName = "Alice", role = "LEADER", trophies = 2400, presenceStatus = PresenceState.ONLINE),
+        ClubMemberRecord(uid = "bob", displayName = "Bob", role = "MEMBER", trophies = 1800, presenceStatus = PresenceState.ONLINE),
+      ),
+    )
+
+    composeRule.setContent {
+      LudoRoyaleTheme {
+        ClubsDialog(
+          visible = true,
+          myUid = "alice",
+          snapshot = snapshot,
+          isBusy = false,
+          statusMessage = null,
+          onRefresh = {},
+          onCreateClub = { _, _, _, _ -> },
+          onJoinClub = {},
+          onLeaveClub = {},
+          onSendMessage = { _, _ -> },
+          onChallengePlayer = { uid, name -> challengedPair = uid to name },
+          onDismiss = {},
+        )
+      }
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("club_challenge_member_bob", useUnmergedTree = true).performScrollTo().performClick()
+    assertEquals("bob" to "Bob", challengedPair)
+
+    composeRule.onNodeWithTag("clubs_tab_leaderboard", useUnmergedTree = true).performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("club_rank_row_clb_2", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    composeRule.onNode(hasText("#1", substring = true), useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    composeRule.onNode(hasText("Royal Titans", substring = true), useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun `game screen displays kid-friendly turn hint and renders move preview safely`() {
+    val config = MatchConfig(
+      playerCount = 2,
+      seats = listOf(
+        SeatConfig(seatIndex = 0, isBot = false, difficulty = AiDifficulty.MEDIUM, name = "KidPlayer", color = PlayerColor.RED),
+        SeatConfig(seatIndex = 1, isBot = true, difficulty = AiDifficulty.MEDIUM, name = "Bot", color = PlayerColor.YELLOW),
+      ),
+      rules = com.example.game.LudoRules.classic().copy(tokensPerPlayer = 2),
+    )
+    val players = LudoEngine.buildPlayers(config)
+    val state = LudoGameUiState(
+      config = config,
+      players = players,
+      tokens = mapOf(
+        PlayerColor.RED to listOf(
+          com.example.game.TokenState(id = 0, color = PlayerColor.RED, progress = 5, boardSlot = 0),
+          com.example.game.TokenState(id = 1, color = PlayerColor.RED, progress = -1, boardSlot = 0),
+        ),
+        PlayerColor.YELLOW to listOf(
+          com.example.game.TokenState(id = 0, color = PlayerColor.YELLOW, progress = -1, boardSlot = 2),
+          com.example.game.TokenState(id = 1, color = PlayerColor.YELLOW, progress = -1, boardSlot = 2),
+        ),
+      ),
+      currentTurnColor = PlayerColor.RED,
+      phase = TurnPhase.CHOOSING_TOKEN,
+      diceValues = listOf(4),
+      remainingDice = listOf(4),
+      selectedDieIndex = 0,
+      legalTokenIds = listOf(0),
+    )
+
+    composeRule.setContent {
+      LudoRoyaleTheme {
+        GameScreen(
+          gameState = state,
+          isMuted = false,
+          onRollDice = {},
+          onSelectDie = {},
+          onSkipMove = {},
+          onTokenTap = {},
+          onPause = {},
+          onResume = {},
+          onRestart = {},
+          onExitToMenu = {},
+          onToggleMute = {},
+          onOpenRules = {},
+        )
+      }
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("game_turn_hint_pill", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNode(hasText("Tap a glowing piece", substring = true), useUnmergedTree = true).assertIsDisplayed()
+  }
+
+  @Test
+  fun `friends dialog exposes copyable friend id search and one-tap add for suggested players`() {
+    var addedUid: String? = null
+    composeRule.setContent {
+      LudoRoyaleTheme {
+        FriendsAndInvitesDialog(
+          visible = true,
+          myUid = "user_alpha_1234567890",
+          friends = emptyList(),
+          friendRequests = emptyList(),
+          roomInvites = emptyList(),
+          activeWaitingRoomCode = null,
+          isBusy = false,
+          statusMessage = null,
+          suggestedPlayers = listOf(
+            com.example.data.PlayerSearchResult(
+              uid = "user_beta_9876543210",
+              shortCode = "USER_BET",
+              displayName = "Rival King",
+              avatarId = 1,
+              trophies = 3200,
+              leagueTitle = "Gold I",
+            ),
+          ),
+          onSendFriendRequest = { addedUid = it },
+          onRespondFriendRequest = { _, _ -> },
+          onRemoveFriend = {},
+          onSendRoomInvite = { _, _ -> },
+          onRespondRoomInvite = { _, _ -> },
+          onDismiss = {},
+        )
+      }
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("copy_my_friend_id_button", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("search_players_button", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("add_suggested_friend_user_beta_9876543210", useUnmergedTree = true)
+      .performScrollTo()
+      .performClick()
+    composeRule.waitForIdle()
+    assertEquals("user_beta_9876543210", addedUid)
+  }
+
+  @Test
+  fun `admin player details dialog exposes permanent delete button for other players only`() {
+    var deletedUid: String? = null
+    val detail = com.example.data.AdminPlayerDetail(
+      uid = "player_target_1",
+      displayName = "Target Player",
+      avatarId = 0,
+      coins = 500,
+      trophies = 1200,
+      leagueTitle = "Silver I",
+      gamesPlayed = 10,
+      gamesWon = 5,
+      onlineGamesPlayed = 8,
+      onlineWins = 4,
+      totalPlayTimeSeconds = 3600L,
+      sessionsPlayed = 4,
+      countryCode = "US",
+      playerValue = com.example.data.PlayerValueBreakdown(score = 450, tierLabel = "Rising"),
+      blocked = false,
+      blockedReason = "",
+      accountStatus = "active",
+      totalAdsWatched = 2,
+      totalRewardedAds = 2,
+      totalAdRewardCoins = 50,
+      adRestrictedNow = false,
+      adRestrictionEndAtMs = 0L,
+      adRestrictionReason = "",
+      trophyHistory = emptyList(),
+    )
+    composeRule.setContent {
+      LudoRoyaleTheme {
+        AdminPlayerDetailsDialog(
+          detail = detail,
+          isLoading = false,
+          isBusy = false,
+          onAdjustTrophies = { _, _, _ -> },
+          onSetAdRestriction = { _, _, _, _, _ -> },
+          onOpenCoinsGrant = {},
+          onToggleBlock = {},
+          onDeletePlayer = { deletedUid = it },
+          isSelf = false,
+          onDismiss = {},
+        )
+      }
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("admin_detail_delete_button", useUnmergedTree = true).performScrollTo().performClick()
+    assertEquals("player_target_1", deletedUid)
   }
 }

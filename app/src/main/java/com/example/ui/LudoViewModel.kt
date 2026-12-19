@@ -21,6 +21,7 @@ import com.example.data.AchievementSpec
 import com.example.data.AdPlacementConfig
 import com.example.data.AdPlacementRepository
 import com.example.data.BackendApiClient
+import com.example.data.ClubFeedSnapshot
 import com.example.data.CoinEconomyCatalog
 import com.example.data.CoinEconomyRepository
 import com.example.data.DailyLoginCatalog
@@ -46,6 +47,7 @@ import com.example.data.OnlineMatchRepository
 import com.example.data.OnlineRoom
 import com.example.data.OnlineTournament
 import com.example.data.OnlineTournamentRepository
+import com.example.data.PresenceState
 import com.example.data.RankRewardSpec
 import com.example.data.ReplayEventType
 import com.example.data.ReplayFrame
@@ -55,6 +57,7 @@ import com.example.data.RoomInviteRecord
 import com.example.data.SeasonRecapInfo
 import com.example.data.SeasonSystem
 import com.example.data.ShopCategory
+import com.example.data.PlayerSearchResult
 import com.example.data.SocialRepository
 import com.example.data.UserProfile
 import com.example.data.UserProfileRepository
@@ -89,6 +92,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -120,6 +124,19 @@ enum class HubTab {
   STATS,
   RANK,
   PROFILE,
+}
+
+enum class QuickPlayMode(val label: String) {
+  BOTS("vs Bots"),
+  PASS_AND_PLAY("Pass & Play"),
+  ONLINE("Online"),
+  BLUETOOTH("Bluetooth"),
+}
+
+enum class QuickRulePreset(val label: String, val badge: String) {
+  BLITZ("Blitz", "2 pcs"),
+  CLASSIC("Classic", "4 pcs"),
+  CAPTURE_RUSH("Rush", "3 pcs"),
 }
 
 enum class TurnPhase {
@@ -189,6 +206,9 @@ data class LudoGameUiState(
   val standings: List<PlayerStanding> = emptyList(),
   val turnCount: Int = 1,
   val turnTimerRemainingSec: Int = 0,
+  val turnDeadlineMs: Long = 0L,
+  val missedTurnsByUid: Map<String, Int> = emptyMap(),
+  val afkConvertedUids: List<String> = emptyList(),
   val capturesByPlayer: Map<PlayerColor, Int> = emptyMap(),
   val sixesByPlayer: Map<PlayerColor, Int> = emptyMap(),
   val lastMatchRank: Int = 0,
@@ -300,6 +320,21 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
 
   private val _socialStatusMessage = MutableStateFlow<String?>(null)
   val socialStatusMessage: StateFlow<String?> = _socialStatusMessage.asStateFlow()
+
+  private val _playerSearchResults = MutableStateFlow<List<PlayerSearchResult>>(emptyList())
+  val playerSearchResults: StateFlow<List<PlayerSearchResult>> = _playerSearchResults.asStateFlow()
+
+  private val _playerSearchBusy = MutableStateFlow(false)
+  val playerSearchBusy: StateFlow<Boolean> = _playerSearchBusy.asStateFlow()
+
+  private val _clubsSnapshot = MutableStateFlow(ClubFeedSnapshot())
+  val clubsSnapshot: StateFlow<ClubFeedSnapshot> = _clubsSnapshot.asStateFlow()
+
+  private val _clubsBusy = MutableStateFlow(false)
+  val clubsBusy: StateFlow<Boolean> = _clubsBusy.asStateFlow()
+
+  private val _clubsStatusMessage = MutableStateFlow<String?>(null)
+  val clubsStatusMessage: StateFlow<String?> = _clubsStatusMessage.asStateFlow()
 
   private val _isRematchLoading = MutableStateFlow(false)
   val isRematchLoading: StateFlow<Boolean> = _isRematchLoading.asStateFlow()
@@ -485,6 +520,8 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
   private var roomInvitesJob: Job? = null
   private var roomChatJob: Job? = null
   private var onlinePresenceHeartbeatJob: Job? = null
+  private var onlineTurnCountdownJob: Job? = null
+  private var lastTimeoutTriggeredSeq: Int = -1
   private val seenChatEventIds = mutableSetOf<String>()
   private var bluetoothGuestQueueJob: Job? = null
   private var bluetoothGuestResultQueue: Channel<BluetoothMessage> = Channel(Channel.UNLIMITED)
@@ -525,6 +562,16 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
   val tokenReturnScreen: StateFlow<AppScreen> = _tokenReturnScreen.asStateFlow()
 
   init {
+    viewModelScope.launch {
+      _economyMessage.collectLatest { msg ->
+        if (!msg.isNullOrBlank()) {
+          delay(3800L)
+          if (_economyMessage.value == msg) {
+            _economyMessage.value = null
+          }
+        }
+      }
+    }
     viewModelScope.launch {
       statsRepository.statsFlow.collect { currentStats ->
         soundEngine.isMuted = currentStats.isMuted
@@ -738,6 +785,9 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
           onlineRepository.sendHeartbeat(activeOnlineRoomCode)
         }
+        pingPresence(PresenceState.IN_MATCH, activeOnlineRoomCode)
+      } else if (onlineLocalUid != null && backendApiClient.isConfigured()) {
+        pingPresence(PresenceState.ONLINE, "")
       }
       val bt = bluetoothManager.uiState.value
       if (bt.role == BluetoothRole.HOST && bt.connectedGuests.isNotEmpty() && stats.value.isMusicEnabled) {
@@ -752,6 +802,9 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
           onlineRepository.markDisconnected(activeOnlineRoomCode)
         }
+      }
+      if (onlineLocalUid != null && backendApiClient.isConfigured()) {
+        pingPresence(PresenceState.OFFLINE, "")
       }
       viewModelScope.launch {
         flushElapsedPlaytime(markOnline = false, incrementSession = false)
@@ -813,6 +866,8 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       _friends.value = emptyList()
       _friendRequests.value = emptyList()
       _incomingRoomInvites.value = emptyList()
+      _clubsSnapshot.value = ClubFeedSnapshot()
+      _clubsStatusMessage.value = null
       _rejoinableRoom.value = null
       _seasonRecap.value = null
       _showSeasonRecapDialog.value = false
@@ -856,6 +911,9 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       startObservingOnlineTournaments()
       startObservingSocialAndLiveOps(uid)
       checkRejoinableAndSeasonRecap(uid)
+      if (backendApiClient.isConfigured()) {
+        pingPresence(PresenceState.ONLINE, "")
+      }
     }
     if (_screen.value == AppScreen.ONLINE_LOBBY && _onlineState.value.activeRoom == null) {
       if (onlineChanged || onlinePublicRoomsJob == null) {
@@ -1262,6 +1320,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
 
   fun openPlayHub(tab: HubTab = HubTab.PLAY) {
     soundEngine.playUiTap()
+    _economyMessage.value = null
     _hubTab.value = tab
     _screen.value = AppScreen.PLAY_HUB
     if (onlineLocalUid != null && (tab == HubTab.SHOP || tab == HubTab.PROFILE || tab == HubTab.STATS)) {
@@ -1271,6 +1330,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
 
   fun selectHubTab(tab: HubTab) {
     soundEngine.playUiTap()
+    _economyMessage.value = null
     _hubTab.value = tab
     if (onlineLocalUid != null && (tab == HubTab.SHOP || tab == HubTab.PROFILE || tab == HubTab.STATS)) {
       refreshOnlineDailyQuests()
@@ -1279,6 +1339,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
 
   fun backToWelcome() {
     soundEngine.playUiTap()
+    _economyMessage.value = null
     _screen.value = AppScreen.WELCOME
   }
 
@@ -2756,6 +2817,52 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       config
     }
     startMatchInternal(config = styledConfig, isBluetooth = false, isOnline = false, localColor = null)
+  }
+
+  fun quickStartMatch(mode: QuickPlayMode, preset: QuickRulePreset) {
+    val rules = when (preset) {
+      QuickRulePreset.BLITZ -> LudoRules.classic().copy(
+        tokensPerPlayer = 2,
+        needSixToLeaveHome = false,
+        needOneOrSixToLeaveHome = true,
+        turnTimerSeconds = 15,
+      )
+      QuickRulePreset.CLASSIC -> LudoRules.classic().copy(
+        tokensPerPlayer = 4,
+      )
+      QuickRulePreset.CAPTURE_RUSH -> LudoRules.classic().copy(
+        tokensPerPlayer = 3,
+        needSixToLeaveHome = false,
+        needOneOrSixToLeaveHome = true,
+        extraTurnOnCapture = true,
+        exactRollToCenter = false,
+      )
+    }
+
+    when (mode) {
+      QuickPlayMode.BOTS -> {
+        val playerName = stats.value.profileName.ifBlank { "Player 1" }
+        val baseSeats = MatchConfig.defaultSeats().mapIndexed { idx, seat ->
+          if (idx == 0) seat.copy(isBot = false, name = playerName)
+          else seat.copy(isBot = true, difficulty = AiDifficulty.MEDIUM)
+        }
+        val cfg = MatchConfig(playerCount = 4, seats = baseSeats, rules = rules)
+        _setupConfig.value = cfg
+        startMatch(cfg)
+      }
+      QuickPlayMode.PASS_AND_PLAY -> {
+        val playerName = stats.value.profileName.ifBlank { "Player 1" }
+        val baseSeats = MatchConfig.defaultSeats().mapIndexed { idx, seat ->
+          if (idx == 0) seat.copy(isBot = false, name = playerName)
+          else seat.copy(isBot = false, name = "Player ${idx + 1}")
+        }
+        val cfg = MatchConfig(playerCount = 2, seats = baseSeats, rules = rules)
+        _setupConfig.value = cfg
+        startMatch(cfg)
+      }
+      QuickPlayMode.ONLINE -> openOnlineLobby(onlineLocalUid)
+      QuickPlayMode.BLUETOOTH -> openBluetoothLobby()
+    }
   }
 
   private fun startMatchInternal(
@@ -4777,6 +4884,9 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     roomChatJob = null
     onlinePresenceHeartbeatJob?.cancel()
     onlinePresenceHeartbeatJob = null
+    onlineTurnCountdownJob?.cancel()
+    onlineTurnCountdownJob = null
+    lastTimeoutTriggeredSeq = -1
     seenChatEventIds.clear()
     _roomChatEvents.value = emptyList()
   }
@@ -4929,6 +5039,35 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
 
           _onlineState.update { it.copy(activeRoom = latest) }
 
+          if (latest.status == "playing" && onlineMatchStartedForRoomCode == latest.roomCode && _gameState.value.isOnlineMatch) {
+            val afkSet = latest.afkConvertedUids.toSet()
+            _gameState.update { state ->
+              val updatedPlayers = state.players.mapIndexed { idx, p ->
+                val memberUid = latest.members.getOrNull(idx)?.uid
+                if (memberUid != null && memberUid in afkSet && !p.isAi) {
+                  p.copy(
+                    isAi = true,
+                    name = if (p.name.endsWith("(Bot)")) p.name else "${p.name} (Bot)",
+                  )
+                } else {
+                  p
+                }
+              }
+              val remSec = if (latest.turnDeadlineMs > 0L) {
+                ((latest.turnDeadlineMs - System.currentTimeMillis()).coerceAtLeast(0L) / 1000L).toInt()
+              } else {
+                state.turnTimerRemainingSec
+              }
+              state.copy(
+                players = updatedPlayers,
+                turnDeadlineMs = latest.turnDeadlineMs,
+                missedTurnsByUid = latest.missedTurnsByUid,
+                afkConvertedUids = latest.afkConvertedUids,
+                turnTimerRemainingSec = if (onlineRepository.isTrustedBackendConfigured && latest.turnDeadlineMs > 0L) remSec else state.turnTimerRemainingSec,
+              )
+            }
+          }
+
           val uid = onlineLocalUid
           if (latest.isQuickMatch &&
             latest.status == "waiting" &&
@@ -4949,6 +5088,9 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
             claimedFinishedRoomCode != latest.roomCode
           ) {
             claimedFinishedRoomCode = latest.roomCode
+            if (backendApiClient.isConfigured()) {
+              pingPresence(PresenceState.ONLINE, "")
+            }
             viewModelScope.launch {
               if (latest.isQuickMatch) {
                 coinEconomyRepository.claimRandomMatchReward(latest.roomCode)
@@ -4964,6 +5106,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
           if (latest.status == "playing" && uid != null && onlineMatchStartedForRoomCode != latest.roomCode) {
             if (uid in latest.memberUids) {
               onlineMatchStartedForRoomCode = latest.roomCode
+              lastTimeoutTriggeredSeq = -1
               val matchConfig = latest.buildMatchConfig()
               val myIdx = latest.members.indexOfFirst { it.uid == uid }.coerceAtLeast(0)
               val assignedColor = matchConfig.seats.getOrNull(myIdx)?.color ?: PlayerColor.RED
@@ -4979,6 +5122,10 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
               startObservingOnlineEvents(latest.roomCode)
               startObservingRoomChat(latest.roomCode)
               startOnlinePresenceHeartbeat(latest.roomCode)
+              startOnlineTurnDeadlineMonitor(latest.roomCode)
+              if (backendApiClient.isConfigured()) {
+                pingPresence(PresenceState.IN_MATCH, latest.roomCode)
+              }
               _rejoinableRoom.value = null
               startMatchInternal(
                 config = matchConfig,
@@ -4987,9 +5134,42 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
                 localColor = assignedColor,
                 tournamentMatchLabel = resolveOnlineTournamentLabel(latest),
               )
+              _gameState.update {
+                it.copy(
+                  turnDeadlineMs = latest.turnDeadlineMs,
+                  missedTurnsByUid = latest.missedTurnsByUid,
+                  afkConvertedUids = latest.afkConvertedUids,
+                )
+              }
             }
           }
         }
+    }
+  }
+
+  private fun startOnlineTurnDeadlineMonitor(roomCode: String) {
+    onlineTurnCountdownJob?.cancel()
+    if (!onlineRepository.isTrustedBackendConfigured) return
+    onlineTurnCountdownJob = viewModelScope.launch {
+      while (true) {
+        delay(1000L)
+        val g = _gameState.value
+        val room = _onlineState.value.activeRoom
+        if (!g.isOnlineMatch || g.phase == TurnPhase.GAME_OVER || room == null || room.status != "playing") {
+          break
+        }
+        val deadlineMs = g.turnDeadlineMs.takeIf { it > 0L } ?: room.turnDeadlineMs
+        if (deadlineMs <= 0L) continue
+        val nowMs = System.currentTimeMillis()
+        val remSec = ((deadlineMs - nowMs).coerceAtLeast(0L) / 1000L).toInt()
+        if (g.turnTimerRemainingSec != remSec) {
+          _gameState.update { it.copy(turnTimerRemainingSec = remSec) }
+        }
+        if (nowMs >= deadlineMs + 500L && lastTimeoutTriggeredSeq != room.seq && appInForeground) {
+          lastTimeoutTriggeredSeq = room.seq
+          onlineRepository.timeoutOnlineTurn(roomCode)
+        }
+      }
     }
   }
 
@@ -5072,6 +5252,31 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
               }
             }
           }
+          "TURN_TIMEOUT_AUTOPLAY" -> {
+            _gameState.update {
+              it.copy(
+                statusMessage = "${event.playerColor.displayName} timed out — auto-played turn.",
+              )
+            }
+          }
+          "PLAYER_CONVERTED_TO_BOT" -> {
+            _gameState.update { state ->
+              val updatedPlayers = state.players.map { p ->
+                if (p.color == event.playerColor) {
+                  p.copy(
+                    isAi = true,
+                    name = if (p.name.endsWith("(Bot)")) p.name else "${p.name} (Bot)",
+                  )
+                } else {
+                  p
+                }
+              }
+              state.copy(
+                players = updatedPlayers,
+                statusMessage = "${event.playerColor.displayName} missed 2 turns — converted to Bot.",
+              )
+            }
+          }
           "PLAYER_LEFT" -> {
             turnJob?.join()
             if (onlineRepository.isTrustedBackendConfigured) {
@@ -5117,7 +5322,15 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
           for (event in events) {
             if (!processedOnlineEventIds.add(event.id)) continue
             if (backendMode) {
-              if (event.kind in setOf("ROLL_RESULT", "SELECT_DIE_RESULT", "MOVE_RESULT", "SKIP_RESULT", "PLAYER_LEFT") &&
+              if (event.kind in setOf(
+                  "ROLL_RESULT",
+                  "SELECT_DIE_RESULT",
+                  "MOVE_RESULT",
+                  "SKIP_RESULT",
+                  "TURN_TIMEOUT_AUTOPLAY",
+                  "PLAYER_CONVERTED_TO_BOT",
+                  "PLAYER_LEFT",
+                ) &&
                 event.seq > onlineGuestLastSeq
               ) {
                 onlineGuestLastSeq = event.seq
@@ -5657,6 +5870,34 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     _showSeasonRecapDialog.value = false
   }
 
+  fun searchPlayersForFriends(query: String) {
+    val uid = onlineLocalUid
+    val friendUids = _friends.value.map { it.uid }.toSet()
+    val pendingUids = _friendRequests.value
+      .filter { it.status == "pending" }
+      .flatMap { listOf(it.fromUid, it.toUid) }
+      .filter { it != uid }
+      .toSet()
+    _playerSearchBusy.value = true
+    viewModelScope.launch {
+      socialRepository.searchPlayers(
+        query = query,
+        excludeUid = uid,
+        friendUids = friendUids,
+        pendingUids = pendingUids,
+      ).onSuccess { list ->
+        _playerSearchResults.value = list
+      }.onFailure { err ->
+        _socialStatusMessage.value = err.localizedMessage ?: "Unable to search players right now."
+      }
+      _playerSearchBusy.value = false
+    }
+  }
+
+  fun clearPlayerSearchResults() {
+    _playerSearchResults.value = emptyList()
+  }
+
   fun sendFriendRequest(targetUid: String) {
     checkOnlineLockdownBlockMessage()?.let { reason ->
       _socialStatusMessage.value = reason
@@ -5667,6 +5908,9 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       socialRepository.sendFriendRequest(targetUid).onSuccess {
         _socialStatusMessage.value = "Friend request sent!"
+        _playerSearchResults.update { list ->
+          list.map { if (it.uid == targetUid) it.copy(isPending = true) else it }
+        }
       }.onFailure { err ->
         _socialStatusMessage.value = err.localizedMessage ?: "Failed to send friend request."
       }
@@ -5717,6 +5961,27 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun challengePlayer(targetUid: String, targetName: String) {
+    checkOnlineLockdownBlockMessage()?.let { reason ->
+      _socialStatusMessage.value = reason
+      _clubsStatusMessage.value = reason
+      return
+    }
+    val waitingRoom = _onlineState.value.activeRoom?.takeIf {
+      it.status == "waiting" && !it.isQuickMatch && !it.isTournamentMatch
+    }
+    if (waitingRoom != null) {
+      sendRoomInvite(targetUid, waitingRoom.roomCode)
+      _clubsStatusMessage.value = "Sent challenge to $targetName for room ${waitingRoom.roomCode}!"
+    } else {
+      val hint = "Create a private room to send your challenge to $targetName!"
+      _socialStatusMessage.value = hint
+      _clubsStatusMessage.value = hint
+      _onlineState.update { it.copy(statusMessage = hint, errorMessage = null) }
+      openOnlineLobby(onlineLocalUid)
+    }
+  }
+
   fun respondRoomInvite(invite: RoomInviteRecord, accept: Boolean) {
     if (accept) {
       checkOnlineLockdownBlockMessage()?.let { reason ->
@@ -5754,6 +6019,113 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       }.onFailure { err ->
         _socialStatusMessage.value = err.localizedMessage ?: "Unable to respond to room invite."
       }
+    }
+  }
+
+  fun pingPresence(status: PresenceState, currentRoomCode: String = "") {
+    if (onlineLocalUid == null || !backendApiClient.isConfigured()) return
+    viewModelScope.launch {
+      socialRepository.updatePresence(status, currentRoomCode)
+    }
+  }
+
+  fun refreshFriendsPresence() {
+    if (onlineLocalUid == null || !backendApiClient.isConfigured()) return
+    viewModelScope.launch {
+      socialRepository.fetchFriendsPresence().onSuccess { enriched ->
+        if (enriched.isNotEmpty() || _friends.value.isEmpty()) {
+          _friends.value = enriched
+        }
+      }
+    }
+  }
+
+  fun refreshClubs(query: String = "") {
+    if (onlineLocalUid == null) {
+      _clubsStatusMessage.value = "Sign in with Google to view and join clubs."
+      return
+    }
+    _clubsBusy.value = true
+    _clubsStatusMessage.value = null
+    viewModelScope.launch {
+      socialRepository.listClubs(query).onSuccess { snap ->
+        _clubsSnapshot.value = snap
+      }.onFailure { err ->
+        _clubsStatusMessage.value = err.localizedMessage ?: "Failed to load clubs."
+      }
+      _clubsBusy.value = false
+    }
+  }
+
+  fun createClub(name: String, tag: String, description: String, minTrophies: Int) {
+    checkOnlineLockdownBlockMessage()?.let { reason ->
+      _clubsStatusMessage.value = reason
+      return
+    }
+    _clubsBusy.value = true
+    _clubsStatusMessage.value = null
+    viewModelScope.launch {
+      socialRepository.createClub(
+        name = name.trim(),
+        tag = tag.trim().uppercase(),
+        description = description.trim(),
+        minTrophies = minTrophies.coerceAtLeast(0),
+      ).onSuccess { club ->
+        _clubsStatusMessage.value = "Club ${club.name} created!"
+        socialRepository.listClubs("").onSuccess { _clubsSnapshot.value = it }
+      }.onFailure { err ->
+        _clubsStatusMessage.value = err.localizedMessage ?: "Could not create club."
+      }
+      _clubsBusy.value = false
+    }
+  }
+
+  fun joinClub(clubId: String) {
+    checkOnlineLockdownBlockMessage()?.let { reason ->
+      _clubsStatusMessage.value = reason
+      return
+    }
+    _clubsBusy.value = true
+    _clubsStatusMessage.value = null
+    viewModelScope.launch {
+      socialRepository.joinClub(clubId).onSuccess { club ->
+        _clubsStatusMessage.value = "Joined ${club.name}!"
+        socialRepository.listClubs("").onSuccess { _clubsSnapshot.value = it }
+      }.onFailure { err ->
+        _clubsStatusMessage.value = err.localizedMessage ?: "Could not join club."
+      }
+      _clubsBusy.value = false
+    }
+  }
+
+  fun leaveClub() {
+    _clubsBusy.value = true
+    _clubsStatusMessage.value = null
+    viewModelScope.launch {
+      socialRepository.leaveClub().onSuccess {
+        _clubsStatusMessage.value = "You left the club."
+        socialRepository.listClubs("").onSuccess { _clubsSnapshot.value = it }
+      }.onFailure { err ->
+        _clubsStatusMessage.value = err.localizedMessage ?: "Could not leave club."
+      }
+      _clubsBusy.value = false
+    }
+  }
+
+  fun sendClubMessage(clubId: String, text: String) {
+    val clean = text.trim()
+    if (clean.isEmpty()) return
+    _clubsBusy.value = true
+    _clubsStatusMessage.value = null
+    viewModelScope.launch {
+      socialRepository.sendClubMessage(clubId, clean).onSuccess { msg ->
+        _clubsSnapshot.update { snap ->
+          snap.copy(myClubMessages = snap.myClubMessages + msg)
+        }
+      }.onFailure { err ->
+        _clubsStatusMessage.value = err.localizedMessage ?: "Could not send message."
+      }
+      _clubsBusy.value = false
     }
   }
 }

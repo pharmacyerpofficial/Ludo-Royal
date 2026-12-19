@@ -89,6 +89,9 @@ exports.api = onRequest(async (req, res) => {
       case "match/forfeit":
         data = await matchService.forfeitOnlineMatch(db, uid, body);
         break;
+      case "match/timeoutTurn":
+        data = await matchService.timeoutOnlineTurn(db, uid, body);
+        break;
       case "match/heartbeat":
         data = await matchService.heartbeatRoom(db, uid, body);
         break;
@@ -104,6 +107,9 @@ exports.api = onRequest(async (req, res) => {
       case "match/quickChat":
         data = await matchService.sendRoomQuickChat(db, uid, body);
         break;
+      case "social/searchPlayers":
+        data = await socialService.searchPlayers(db, uid, body);
+        break;
       case "social/sendFriendRequest":
         data = await socialService.sendFriendRequest(db, uid, body);
         break;
@@ -118,6 +124,27 @@ exports.api = onRequest(async (req, res) => {
         break;
       case "social/respondRoomInvite":
         data = await socialService.respondRoomInvite(db, uid, body);
+        break;
+      case "social/presence":
+        data = await socialService.updatePresence(db, uid, body);
+        break;
+      case "social/friendsPresence":
+        data = await socialService.listFriendsWithPresence(db, uid, body);
+        break;
+      case "social/createClub":
+        data = await socialService.createClub(db, uid, body);
+        break;
+      case "social/listClubs":
+        data = await socialService.listClubs(db, uid, body);
+        break;
+      case "social/joinClub":
+        data = await socialService.joinClub(db, uid, body);
+        break;
+      case "social/leaveClub":
+        data = await socialService.leaveClub(db, uid, body);
+        break;
+      case "social/sendClubMessage":
+        data = await socialService.sendClubMessage(db, uid, body);
         break;
       case "season/recap":
         data = await getPlayerSeasonRecap(db, uid);
@@ -149,8 +176,14 @@ exports.api = onRequest(async (req, res) => {
         });
         break;
       }
+      case "profile/deleteAccount":
+        data = await adminService.deleteOwnAccount(db, uid, { authAdmin: getAuth(app) });
+        break;
       case "admin/playerDetails":
         data = await adminService.getAdminPlayerDetails(db, uid, body);
+        break;
+      case "admin/deletePlayer":
+        data = await adminService.deletePlayerAccount(db, uid, email, { ...body, authAdmin: getAuth(app) });
         break;
       case "admin/adjustTrophies":
         data = await adminService.adjustPlayerTrophies(db, uid, email, body);
@@ -175,6 +208,12 @@ exports.api = onRequest(async (req, res) => {
         break;
       case "admin/sendNotification":
         data = await adminService.sendLiveOpsNotification(db, uid, email, body);
+        break;
+      case "system/health":
+        data = await adminService.getSystemHealth(db, body);
+        break;
+      case "admin/telemetry":
+        data = await adminService.getAdminTelemetry(db, uid, body);
         break;
       default:
         sendJson(res, 404, { error: `Unknown endpoint: ${route}` });

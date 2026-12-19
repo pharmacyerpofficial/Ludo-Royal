@@ -72,6 +72,10 @@ data class OnlineRoom(
   val presenceByUid: Map<String, Long> = emptyMap(),
   val graceDeadlineByUid: Map<String, Long> = emptyMap(),
   val disconnectedUids: List<String> = emptyList(),
+  val turnStartedAtMs: Long = 0L,
+  val turnDeadlineMs: Long = 0L,
+  val missedTurnsByUid: Map<String, Int> = emptyMap(),
+  val afkConvertedUids: List<String> = emptyList(),
 ) {
   val isQuickMatch: Boolean
     get() = matchMode == "random" || matchMode == "quick"
@@ -783,6 +787,9 @@ class OnlineMatchRepository(
   suspend fun forfeitBackendMatch(roomCode: String): Result<BackendMatchActionResponse> =
     backendApi.forfeitMatch(roomCode)
 
+  suspend fun timeoutOnlineTurn(roomCode: String): Result<BackendMatchActionResponse> =
+    backendApi.timeoutTurn(roomCode)
+
   suspend fun sendHeartbeat(roomCode: String): Result<Unit> =
     backendApi.heartbeatRoom(roomCode)
 
@@ -1059,6 +1066,15 @@ class OnlineMatchRepository(
           key to ts
         }.toMap()
       val disconnectedUids = (data["disconnectedUids"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+      val turnStartedAtMs = (data["turnStartedAtMs"] as? Number)?.toLong() ?: 0L
+      val turnDeadlineMs = (data["turnDeadlineMs"] as? Number)?.toLong() ?: 0L
+      val missedTurnsByUid = (data["missedTurnsByUid"] as? Map<*, *>).orEmpty()
+        .mapNotNull { (k, v) ->
+          val key = k as? String ?: return@mapNotNull null
+          val strikes = (v as? Number)?.toInt() ?: return@mapNotNull null
+          key to strikes.coerceAtLeast(0)
+        }.toMap()
+      val afkConvertedUids = (data["afkConvertedUids"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
 
       return OnlineRoom(
         roomCode = roomCode,
@@ -1090,6 +1106,10 @@ class OnlineMatchRepository(
         presenceByUid = presenceByUid,
         graceDeadlineByUid = graceDeadlineByUid,
         disconnectedUids = disconnectedUids,
+        turnStartedAtMs = turnStartedAtMs,
+        turnDeadlineMs = turnDeadlineMs,
+        missedTurnsByUid = missedTurnsByUid,
+        afkConvertedUids = afkConvertedUids,
       )
     }
 

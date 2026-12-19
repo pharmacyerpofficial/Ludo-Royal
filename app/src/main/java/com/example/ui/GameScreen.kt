@@ -224,6 +224,16 @@ fun GameScreen(
   } else {
     gameState.diceValues
   }
+  val selectedDiceValueForPreview = if (canHumanChoose && displayDice.isNotEmpty()) {
+    displayDice.getOrElse(gameState.selectedDieIndex) { displayDice.first() }
+  } else {
+    0
+  }
+  val kidTurnHint = when {
+    canHumanRoll -> "Tap the glowing dice to roll!"
+    canHumanChoose -> "Tap a glowing piece to move it!"
+    else -> null
+  }
 
   LudoColorfulBackground(
     boardThemeId = boardThemeId,
@@ -234,7 +244,7 @@ fun GameScreen(
         .fillMaxSize()
         .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-      val isWideLayout = maxWidth > maxHeight && maxWidth >= 600.dp
+      val isWideLayout = maxWidth >= 720.dp || (maxWidth > maxHeight && maxWidth >= 600.dp)
 
       if (isWideLayout) {
         Row(
@@ -260,6 +270,7 @@ fun GameScreen(
               modifier = Modifier.fillMaxHeight(0.96f),
               boardThemeId = boardThemeId,
               tokenStyleId = tokenStyleId,
+              selectedDiceValue = selectedDiceValueForPreview,
             )
           }
 
@@ -292,6 +303,11 @@ fun GameScreen(
                   horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                   rowPlayers.forEach { p ->
+                    val memberUid = roomMembers.getOrNull(gameState.players.indexOf(p))?.uid
+                    val strikes = if (gameState.isOnlineMatch && memberUid != null) {
+                      gameState.missedTurnsByUid[memberUid] ?: 0
+                    } else 0
+                    val isAfkBot = gameState.isOnlineMatch && memberUid != null && memberUid in gameState.afkConvertedUids
                     PlayerHudCard(
                       player = p,
                       tokens = gameState.tokens[p.color].orEmpty(),
@@ -310,6 +326,8 @@ fun GameScreen(
                       diceThemeId = diceThemeId,
                       diceBoxOnStart = false,
                       winChancePercent = gameState.winChancesByColor[p.color] ?: 0,
+                      afkStrikes = strikes,
+                      isAfkConverted = isAfkBot,
                       onRollDice = onRollDice,
                       onSelectDie = onSelectDie,
                       modifier = Modifier.weight(1f),
@@ -319,6 +337,25 @@ fun GameScreen(
                     Spacer(modifier = Modifier.weight(1f))
                   }
                 }
+              }
+            }
+
+            if (kidTurnHint != null) {
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = ArenaSurfaceElevated,
+                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.8f)),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("game_turn_hint_pill"),
+              ) {
+                Text(
+                  text = kidTurnHint,
+                  style = MaterialTheme.typography.labelLarge,
+                  color = GoldAccent,
+                  fontWeight = FontWeight.Bold,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
               }
             }
 
@@ -356,6 +393,7 @@ fun GameScreen(
             MultiPlayerHudRow(
               colors = listOf(PlayerColor.CYAN, PlayerColor.RED, PlayerColor.GREEN),
               gameState = gameState,
+              roomMembers = roomMembers,
               teamMode = isTeamActive,
               displayDice = displayDice,
               canHumanRoll = canHumanRoll,
@@ -369,6 +407,7 @@ fun GameScreen(
               leftSlot = 0,
               rightSlot = 1,
               gameState = gameState,
+              roomMembers = roomMembers,
               teamMode = isTeamActive,
               displayDice = displayDice,
               canHumanRoll = canHumanRoll,
@@ -397,6 +436,7 @@ fun GameScreen(
               modifier = Modifier.fillMaxWidth(),
               boardThemeId = boardThemeId,
               tokenStyleId = tokenStyleId,
+              selectedDiceValue = selectedDiceValueForPreview,
             )
           }
 
@@ -404,6 +444,7 @@ fun GameScreen(
             MultiPlayerHudRow(
               colors = listOf(PlayerColor.PURPLE, PlayerColor.BLUE, PlayerColor.YELLOW),
               gameState = gameState,
+              roomMembers = roomMembers,
               teamMode = isTeamActive,
               displayDice = displayDice,
               canHumanRoll = canHumanRoll,
@@ -417,6 +458,7 @@ fun GameScreen(
               leftSlot = 3,
               rightSlot = 2,
               gameState = gameState,
+              roomMembers = roomMembers,
               teamMode = isTeamActive,
               displayDice = displayDice,
               canHumanRoll = canHumanRoll,
@@ -425,6 +467,25 @@ fun GameScreen(
               onRollDice = onRollDice,
               onSelectDie = onSelectDie,
             )
+          }
+
+          if (kidTurnHint != null) {
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = ArenaSurfaceElevated,
+              border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.8f)),
+              modifier = Modifier
+                .padding(top = 4.dp)
+                .testTag("game_turn_hint_pill"),
+            ) {
+              Text(
+                text = kidTurnHint,
+                style = MaterialTheme.typography.labelMedium,
+                color = GoldAccent,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+              )
+            }
           }
 
           if (canHumanChoose && (!gameState.config.rules.mustMoveIfAvailable || displayDice.size > 1)) {
@@ -869,6 +930,7 @@ private fun TopBottomHudRow(
   leftSlot: Int,
   rightSlot: Int,
   gameState: LudoGameUiState,
+  roomMembers: List<OnlineMember> = emptyList(),
   teamMode: Boolean,
   displayDice: List<Int>,
   canHumanRoll: Boolean,
@@ -886,6 +948,7 @@ private fun TopBottomHudRow(
     horizontalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     if (leftPlayer != null) {
+      val leftUid = roomMembers.getOrNull(gameState.players.indexOf(leftPlayer))?.uid
       PlayerHudCard(
         player = leftPlayer,
         tokens = gameState.tokens[leftPlayer.color].orEmpty(),
@@ -904,6 +967,8 @@ private fun TopBottomHudRow(
         diceThemeId = diceThemeId,
         diceBoxOnStart = true,
         winChancePercent = gameState.winChancesByColor[leftPlayer.color] ?: 0,
+        afkStrikes = if (gameState.isOnlineMatch && leftUid != null) gameState.missedTurnsByUid[leftUid] ?: 0 else 0,
+        isAfkConverted = gameState.isOnlineMatch && leftUid != null && leftUid in gameState.afkConvertedUids,
         onRollDice = onRollDice,
         onSelectDie = onSelectDie,
         modifier = Modifier.weight(1f),
@@ -913,6 +978,7 @@ private fun TopBottomHudRow(
     }
 
     if (rightPlayer != null) {
+      val rightUid = roomMembers.getOrNull(gameState.players.indexOf(rightPlayer))?.uid
       PlayerHudCard(
         player = rightPlayer,
         tokens = gameState.tokens[rightPlayer.color].orEmpty(),
@@ -931,6 +997,8 @@ private fun TopBottomHudRow(
         diceThemeId = diceThemeId,
         diceBoxOnStart = false,
         winChancePercent = gameState.winChancesByColor[rightPlayer.color] ?: 0,
+        afkStrikes = if (gameState.isOnlineMatch && rightUid != null) gameState.missedTurnsByUid[rightUid] ?: 0 else 0,
+        isAfkConverted = gameState.isOnlineMatch && rightUid != null && rightUid in gameState.afkConvertedUids,
         onRollDice = onRollDice,
         onSelectDie = onSelectDie,
         modifier = Modifier.weight(1f),
@@ -945,6 +1013,7 @@ private fun TopBottomHudRow(
 private fun MultiPlayerHudRow(
   colors: List<PlayerColor>,
   gameState: LudoGameUiState,
+  roomMembers: List<OnlineMember> = emptyList(),
   teamMode: Boolean,
   displayDice: List<Int>,
   canHumanRoll: Boolean,
@@ -962,6 +1031,7 @@ private fun MultiPlayerHudRow(
   ) {
     rowPlayers.forEach { p ->
       if (p != null) {
+        val pUid = roomMembers.getOrNull(gameState.players.indexOf(p))?.uid
         PlayerHudCard(
           player = p,
           tokens = gameState.tokens[p.color].orEmpty(),
@@ -980,6 +1050,8 @@ private fun MultiPlayerHudRow(
           diceThemeId = diceThemeId,
           diceBoxOnStart = false,
           winChancePercent = gameState.winChancesByColor[p.color] ?: 0,
+          afkStrikes = if (gameState.isOnlineMatch && pUid != null) gameState.missedTurnsByUid[pUid] ?: 0 else 0,
+          isAfkConverted = gameState.isOnlineMatch && pUid != null && pUid in gameState.afkConvertedUids,
           onRollDice = onRollDice,
           onSelectDie = onSelectDie,
           modifier = Modifier.weight(1f),
@@ -1010,6 +1082,8 @@ private fun PlayerHudCard(
   diceThemeId: String,
   diceBoxOnStart: Boolean,
   winChancePercent: Int = 0,
+  afkStrikes: Int = 0,
+  isAfkConverted: Boolean = false,
   onRollDice: () -> Unit,
   onSelectDie: (Int) -> Unit,
   modifier: Modifier = Modifier,
@@ -1182,6 +1256,23 @@ private fun PlayerHudCard(
                 maxLines = 1,
                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
               )
+            }
+            if (isAfkConverted || afkStrikes > 0) {
+              Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = RedPalette.primary.copy(alpha = 0.22f),
+                border = BorderStroke(1.dp, RedPalette.highlight),
+                modifier = Modifier.testTag("player_afk_badge_${player.color.name.lowercase()}"),
+              ) {
+                Text(
+                  text = if (isAfkConverted) "BOT" else "AFK $afkStrikes/2",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = RedPalette.highlight,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                  modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                )
+              }
             }
           }
           if (!compact) {

@@ -15,6 +15,22 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+
+@Keep
+enum class PresenceState(val wireValue: String, val label: String) {
+  IN_MATCH("in_match", "In Match"),
+  ONLINE("online", "Online"),
+  OFFLINE("offline", "Offline");
+
+  companion object {
+    fun fromWire(raw: String?): PresenceState = when (raw?.trim()?.lowercase()) {
+      "in_match" -> IN_MATCH
+      "online" -> ONLINE
+      else -> OFFLINE
+    }
+  }
+}
 
 @Keep
 data class FriendRecord(
@@ -24,6 +40,73 @@ data class FriendRecord(
   val trophies: Int = 0,
   val leagueTitle: String = "Bronze III",
   val sinceMs: Long = 0L,
+  val presenceStatus: PresenceState = PresenceState.OFFLINE,
+  val lastSeenAtMs: Long = 0L,
+  val currentRoomCode: String = "",
+  val clubId: String = "",
+  val clubName: String = "",
+)
+
+@Keep
+data class PlayerSearchResult(
+  val uid: String = "",
+  val shortCode: String = "",
+  val displayName: String = "Player",
+  val avatarId: Int = 0,
+  val trophies: Int = 0,
+  val leagueTitle: String = "Bronze III",
+  val isFriend: Boolean = false,
+  val isPending: Boolean = false,
+)
+
+@Keep
+data class ClubSummary(
+  val id: String = "",
+  val name: String = "",
+  val tag: String = "",
+  val description: String = "",
+  val badgeId: String = "badge_royal_crest",
+  val leaderUid: String = "",
+  val leaderName: String = "",
+  val minTrophies: Int = 0,
+  val isOpen: Boolean = true,
+  val memberCount: Int = 0,
+  val totalTrophies: Int = 0,
+  val createdAtMs: Long = 0L,
+)
+
+@Keep
+data class ClubMemberRecord(
+  val uid: String = "",
+  val displayName: String = "Player",
+  val avatarId: Int = 0,
+  val role: String = "MEMBER",
+  val trophies: Int = 0,
+  val leagueTitle: String = "Bronze III",
+  val playerValue: Int = 0,
+  val presenceStatus: PresenceState = PresenceState.OFFLINE,
+  val lastSeenAtMs: Long = 0L,
+)
+
+@Keep
+data class ClubMessageRecord(
+  val id: String = "",
+  val clubId: String = "",
+  val senderUid: String = "",
+  val senderName: String = "Member",
+  val senderRole: String = "MEMBER",
+  val avatarId: Int = 0,
+  val text: String = "",
+  val createdAtMs: Long = 0L,
+)
+
+@Keep
+data class ClubFeedSnapshot(
+  val myClub: ClubSummary? = null,
+  val myClubMembers: List<ClubMemberRecord> = emptyList(),
+  val myClubMessages: List<ClubMessageRecord> = emptyList(),
+  val openClubs: List<ClubSummary> = emptyList(),
+  val loadedAtMs: Long = 0L,
 )
 
 @Keep
@@ -157,6 +240,44 @@ class SocialRepository(
     )
   }
 
+  suspend fun searchPlayers(
+    query: String,
+    excludeUid: String? = auth.currentUser?.uid,
+    friendUids: Set<String> = emptySet(),
+    pendingUids: Set<String> = emptySet(),
+  ): Result<List<PlayerSearchResult>> {
+    val cleanQuery = query.trim().removePrefix("#").lowercase()
+    if (backendApi.isConfigured()) {
+      return backendApi.searchPlayers(cleanQuery)
+    }
+    return runCatching {
+      val snap = db.collection("leaderboard").get().await()
+      snap.documents.mapNotNull { doc ->
+        val targetUid = doc.id.trim()
+        if (targetUid.isBlank() || targetUid == excludeUid) return@mapNotNull null
+        val displayName = (doc.getString("displayName") ?: "Player").take(24)
+        if (displayName.equals("Deleted Player", ignoreCase = true)) return@mapNotNull null
+        val shortCode = formatFriendCode(targetUid)
+        if (cleanQuery.isNotBlank()) {
+          val matchesName = displayName.lowercase().contains(cleanQuery)
+          val matchesId = targetUid.lowercase().startsWith(cleanQuery) || shortCode.lowercase().contains(cleanQuery)
+          if (!matchesName && !matchesId) return@mapNotNull null
+        }
+        PlayerSearchResult(
+          uid = targetUid,
+          shortCode = shortCode,
+          displayName = displayName,
+          avatarId = (doc.getLong("avatarId")?.toInt() ?: 0).coerceIn(0, LudoStats.MAX_AVATAR_ID),
+          trophies = (doc.getLong("trophies")?.toInt() ?: 0).coerceAtLeast(0),
+          leagueTitle = doc.getString("leagueTitle").orEmpty().ifBlank { "Bronze III" },
+          isFriend = targetUid in friendUids,
+          isPending = targetUid in pendingUids,
+        )
+      }.sortedWith(compareByDescending<PlayerSearchResult> { it.trophies }.thenBy { it.displayName })
+        .take(15)
+    }
+  }
+
   suspend fun sendFriendRequest(targetUid: String): Result<Unit> =
     backendApi.sendFriendRequest(targetUid)
 
@@ -179,6 +300,33 @@ class SocialRepository(
 
   suspend fun sendQuickChat(roomCode: String, presetId: String): Result<Unit> =
     backendApi.sendQuickChat(roomCode, presetId)
+
+  suspend fun updatePresence(status: PresenceState, currentRoomCode: String = ""): Result<Unit> =
+    backendApi.updatePresence(status.wireValue, currentRoomCode)
+
+  suspend fun fetchFriendsPresence(): Result<List<FriendRecord>> =
+    backendApi.fetchFriendsPresence()
+
+  suspend fun listClubs(query: String = ""): Result<ClubFeedSnapshot> =
+    backendApi.listClubs(query)
+
+  suspend fun createClub(
+    name: String,
+    tag: String,
+    description: String,
+    badgeId: String = "badge_royal_crest",
+    minTrophies: Int = 0,
+    isOpen: Boolean = true,
+  ): Result<ClubSummary> = backendApi.createClub(name, tag, description, badgeId, minTrophies, isOpen)
+
+  suspend fun joinClub(clubId: String): Result<ClubSummary> =
+    backendApi.joinClub(clubId)
+
+  suspend fun leaveClub(): Result<Unit> =
+    backendApi.leaveClub()
+
+  suspend fun sendClubMessage(clubId: String, text: String): Result<ClubMessageRecord> =
+    backendApi.sendClubMessage(clubId, text)
 
   private fun parseFriend(doc: DocumentSnapshot): FriendRecord? {
     val d = doc.data ?: return null
@@ -240,5 +388,9 @@ class SocialRepository(
       emoji = (d["emoji"] as? String).orEmpty(),
       createdAtMs = (d["createdAtMs"] as? Number)?.toLong() ?: 0L,
     )
+  }
+
+  companion object {
+    fun formatFriendCode(uid: String): String = uid.trim().take(8).uppercase()
   }
 }

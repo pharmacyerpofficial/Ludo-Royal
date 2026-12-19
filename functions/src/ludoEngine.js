@@ -15,6 +15,8 @@ const {
   QUICK_4TH_COINS,
   FIRST_OPENING_BONUS_COINS,
   FIRST_HOME_BONUS_COINS,
+  DEFAULT_ONLINE_TURN_TIMER_SECONDS,
+  AFK_STRIKES_TO_BOT,
   currentUtcDayKey,
 } = require("./constants");
 
@@ -98,12 +100,31 @@ function buildPlayersFromRoom(room) {
   return players;
 }
 
-function buildInitialStateFromRoom(room) {
+function effectiveTurnTimerSeconds(rules = {}) {
+  const configured = Math.round(Number(rules?.turnTimerSeconds || 0));
+  if (configured >= 10) return Math.min(60, configured);
+  return DEFAULT_ONLINE_TURN_TIMER_SECONDS;
+}
+
+function refreshTurnDeadline(state, nowMs = Date.now()) {
+  if (!state || state.phase === "FINISHED") {
+    state.turnStartedAtMs = 0;
+    state.turnDeadlineMs = 0;
+    return state;
+  }
+  const limitSec = effectiveTurnTimerSeconds(state.rules);
+  state.turnStartedAtMs = nowMs;
+  state.turnDeadlineMs = nowMs + limitSec * 1000;
+  return state;
+}
+
+function buildInitialStateFromRoom(room, nowMs = Date.now()) {
   const rules = normalizeRules(room.rules);
   const players = buildPlayersFromRoom(room);
   const tokens = {};
   const capturesByColor = {};
   const actionSummaryByUid = {};
+  const missedTurnsByUid = {};
 
   for (const p of players) {
     tokens[p.color] = Array.from({ length: rules.tokensPerPlayer }, (_, id) => ({
@@ -116,15 +137,18 @@ function buildInitialStateFromRoom(room) {
     capturesByColor[p.color] = 0;
     if (p.uid) {
       actionSummaryByUid[p.uid] = { sixes: 0, captures: 0, homes: 0 };
+      missedTurnsByUid[p.uid] = 0;
     }
   }
 
-  return {
+  const state = {
     rules,
     players,
     tokens,
     capturesByColor,
     actionSummaryByUid,
+    missedTurnsByUid,
+    afkConvertedUids: [],
     currentTurnColor: players[0]?.color || "RED",
     phase: "WAITING_FOR_ROLL",
     seq: Number(room.seq || 0),
@@ -137,6 +161,7 @@ function buildInitialStateFromRoom(room) {
     firstOpeningUid: String(room.firstOpeningUid || ""),
     firstHomeUid: String(room.firstHomeUid || ""),
   };
+  return refreshTurnDeadline(state, nowMs);
 }
 
 function effectiveStartTrackIndex(boardSlot) {
@@ -379,19 +404,26 @@ function sendLeadTokenHome(tokens, color) {
   return updated;
 }
 
-function assertActorTurn(state, uid, { allowBot = false } = {}) {
+function assertActorTurn(state, uid, { allowBot = false, allowTimeoutAuto = false } = {}) {
   if (state.phase === "FINISHED") {
     throw new Error("Online match is already finished.");
   }
   const activePlayer = state.players.find((p) => p.color === state.currentTurnColor);
   if (!activePlayer) throw new Error("Active turn player missing.");
-  if (allowBot && activePlayer.isBot) {
+  if ((allowBot && activePlayer.isBot) || allowTimeoutAuto) {
     return activePlayer;
   }
   if (activePlayer.uid !== uid) {
     throw new Error(`Not your turn (waiting for ${activePlayer.color}).`);
   }
   return activePlayer;
+}
+
+function resetManualAfkStrike(state, actor, { allowBot = false, allowTimeoutAuto = false } = {}) {
+  if (!allowBot && !allowTimeoutAuto && actor && actor.uid) {
+    state.missedTurnsByUid = state.missedTurnsByUid || {};
+    state.missedTurnsByUid[actor.uid] = 0;
+  }
 }
 
 function findUnusedMovableDieIndices(state) {
@@ -405,9 +437,10 @@ function findUnusedMovableDieIndices(state) {
   return out;
 }
 
-function applyRoll(prevState, uid, rngIntFn = defaultRngInt, { allowBot = false } = {}) {
+function applyRoll(prevState, uid, rngIntFn = defaultRngInt, { allowBot = false, allowTimeoutAuto = false } = {}) {
   const state = structuredClone(prevState);
-  const actor = assertActorTurn(state, uid, { allowBot });
+  const actor = assertActorTurn(state, uid, { allowBot, allowTimeoutAuto });
+  resetManualAfkStrike(state, actor, { allowBot, allowTimeoutAuto });
   const senderUid = actor.uid || `BOT_${actor.color}`;
   if (state.phase !== "WAITING_FOR_ROLL") {
     throw new Error("Dice already rolled for this turn phase.");
@@ -488,9 +521,10 @@ function applyRoll(prevState, uid, rngIntFn = defaultRngInt, { allowBot = false 
   };
 }
 
-function applySelectDie(prevState, uid, dieIndex, { allowBot = false } = {}) {
+function applySelectDie(prevState, uid, dieIndex, { allowBot = false, allowTimeoutAuto = false } = {}) {
   const state = structuredClone(prevState);
-  const actor = assertActorTurn(state, uid, { allowBot });
+  const actor = assertActorTurn(state, uid, { allowBot, allowTimeoutAuto });
+  resetManualAfkStrike(state, actor, { allowBot, allowTimeoutAuto });
   const senderUid = actor.uid || `BOT_${actor.color}`;
   if (state.phase !== "CHOOSING_DIE" && state.phase !== "CHOOSING_TOKEN") {
     throw new Error("Cannot select die in current phase.");
@@ -516,9 +550,10 @@ function applySelectDie(prevState, uid, dieIndex, { allowBot = false } = {}) {
   };
 }
 
-function applyMove(prevState, uid, { dieIndex = 0, tokenId, promotionName = "" }, { allowBot = false } = {}) {
+function applyMove(prevState, uid, { dieIndex = 0, tokenId, promotionName = "" }, { allowBot = false, allowTimeoutAuto = false } = {}) {
   const state = structuredClone(prevState);
-  const actor = assertActorTurn(state, uid, { allowBot });
+  const actor = assertActorTurn(state, uid, { allowBot, allowTimeoutAuto });
+  resetManualAfkStrike(state, actor, { allowBot, allowTimeoutAuto });
   const senderUid = actor.uid || `BOT_${actor.color}`;
   if (state.phase !== "CHOOSING_DIE" && state.phase !== "CHOOSING_TOKEN") {
     throw new Error("Must roll dice before moving a token.");
@@ -608,9 +643,10 @@ function applyMove(prevState, uid, { dieIndex = 0, tokenId, promotionName = "" }
   };
 }
 
-function applySkip(prevState, uid, { allowBot = false } = {}) {
+function applySkip(prevState, uid, { allowBot = false, allowTimeoutAuto = false } = {}) {
   const state = structuredClone(prevState);
-  const actor = assertActorTurn(state, uid, { allowBot });
+  const actor = assertActorTurn(state, uid, { allowBot, allowTimeoutAuto });
+  resetManualAfkStrike(state, actor, { allowBot, allowTimeoutAuto });
   const senderUid = actor.uid || `BOT_${actor.color}`;
   if (state.phase === "WAITING_FOR_ROLL") {
     throw new Error("Roll the dice before skipping.");
@@ -803,8 +839,92 @@ function evaluateQuickMatchCoins(settlement, uid) {
   };
 }
 
+function applyTurnTimeout(prevState, rngIntFn = defaultRngInt, nowMs = Date.now()) {
+  if (!prevState || prevState.phase === "FINISHED") {
+    throw new Error("Online match is already finished.");
+  }
+  let state = structuredClone(prevState);
+  const active = state.players.find((p) => p.color === state.currentTurnColor);
+  if (!active || active.isBot || !active.uid) {
+    throw new Error("Active turn does not belong to a human player.");
+  }
+
+  state.missedTurnsByUid = state.missedTurnsByUid || {};
+  state.afkConvertedUids = Array.isArray(state.afkConvertedUids) ? [...state.afkConvertedUids] : [];
+  const nextStrikes = Math.max(0, Number(state.missedTurnsByUid[active.uid] || 0)) + 1;
+  state.missedTurnsByUid[active.uid] = nextStrikes;
+
+  const events = [];
+  const timedOutColor = active.color;
+  const timedOutUid = active.uid;
+
+  if (state.phase === "WAITING_FOR_ROLL") {
+    const rolled = applyRoll(state, timedOutUid, rngIntFn, { allowTimeoutAuto: true });
+    state = rolled.state;
+    events.push(rolled.event);
+  }
+
+  let guard = 0;
+  while (
+    state.phase !== "FINISHED" &&
+    state.currentTurnColor === timedOutColor &&
+    (state.phase === "CHOOSING_DIE" || state.phase === "CHOOSING_TOKEN") &&
+    guard < 4
+  ) {
+    guard += 1;
+    const move = chooseBotMove(state);
+    if (move) {
+      const moved = applyMove(state, timedOutUid, move, { allowTimeoutAuto: true });
+      state = moved.state;
+      events.push(moved.event);
+    } else {
+      const skipped = applySkip(state, timedOutUid, { allowTimeoutAuto: true });
+      state = skipped.state;
+      events.push(skipped.event);
+    }
+  }
+
+  const convertedToBot = nextStrikes >= AFK_STRIKES_TO_BOT;
+  state.seq += 1;
+  if (convertedToBot) {
+    state.players = state.players.map((p) =>
+      p.uid === timedOutUid ? { ...p, isBot: true, afkConverted: true } : p
+    );
+    if (!state.afkConvertedUids.includes(timedOutUid)) {
+      state.afkConvertedUids.push(timedOutUid);
+    }
+    events.push({
+      kind: "PLAYER_CONVERTED_TO_BOT",
+      senderUid: timedOutUid,
+      playerColor: timedOutColor,
+      seq: state.seq,
+      strikes: nextStrikes,
+    });
+  } else {
+    events.push({
+      kind: "TURN_TIMEOUT_AUTOPLAY",
+      senderUid: timedOutUid,
+      playerColor: timedOutColor,
+      seq: state.seq,
+      strikes: nextStrikes,
+    });
+  }
+
+  refreshTurnDeadline(state, nowMs);
+  return {
+    state,
+    events,
+    strikes: nextStrikes,
+    convertedToBot,
+    timedOutUid,
+    timedOutColor,
+  };
+}
+
 module.exports = {
   normalizeRules,
+  effectiveTurnTimerSeconds,
+  refreshTurnDeadline,
   buildPlayersFromRoom,
   buildInitialStateFromRoom,
   canLeaveHome,
@@ -816,6 +936,7 @@ module.exports = {
   applyMove,
   applySkip,
   applyForfeitOrLeave,
+  applyTurnTimeout,
   chooseBotMove,
   computeStandings,
   buildRoomSettlement,

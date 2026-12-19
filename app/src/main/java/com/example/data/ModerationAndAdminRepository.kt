@@ -628,6 +628,45 @@ class ModerationAndAdminRepository(
     }
   }
 
+  suspend fun adminDeletePlayer(
+    targetUid: String,
+    reason: String = "Deleted by admin",
+  ): Result<Unit> {
+    val cleanTarget = targetUid.trim()
+    val userRef = db.collection("users").document(cleanTarget)
+    return try {
+      val adminUid = requireVerifiedAdminUid()
+      if (cleanTarget.isBlank()) throw IllegalArgumentException("Target player ID missing.")
+      if (cleanTarget == adminUid) {
+        throw IllegalArgumentException("You cannot delete your own admin account.")
+      }
+      if (backendApi.isConfigured()) {
+        return backendApi.adminDeletePlayer(
+          targetUid = cleanTarget,
+          reason = reason.trim().ifBlank { "Deleted by admin" }.take(160),
+        )
+      }
+      // Fallback via admin-authorized Firestore delete rules when backend URL is not deployed.
+      runCatching {
+        val friendsSnap = userRef.collection("friends").get().await()
+        for (doc in friendsSnap.documents) doc.reference.delete().await()
+      }
+      runCatching {
+        val inboxSnap = userRef.collection("inbox").get().await()
+        for (doc in inboxSnap.documents) doc.reference.delete().await()
+      }
+      runCatching { db.collection("users_private").document(cleanTarget).delete().await() }
+      runCatching { db.collection("leaderboard").document(cleanTarget).delete().await() }
+      userRef.delete().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, userRef.path)
+      Result.failure(e)
+    }
+  }
+
   suspend fun adminResolveReport(
     reportId: String,
     status: String,

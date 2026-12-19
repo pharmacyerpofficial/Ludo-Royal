@@ -23,14 +23,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonRemove
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -55,7 +58,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,9 +68,11 @@ import com.example.data.FriendRecord
 import com.example.data.FriendRequestRecord
 import com.example.data.InboxNotificationItem
 import com.example.data.LiveOpsBannerConfig
+import com.example.data.PlayerSearchResult
 import com.example.data.RoomInviteRecord
 import com.example.data.SeasonRecapInfo
 import com.example.data.SeasonSystem
+import com.example.data.SocialRepository
 import com.example.security.ProductionLockdownStatus
 import com.example.ui.theme.ArenaOutline
 import com.example.ui.theme.ArenaSurface
@@ -471,19 +478,44 @@ fun FriendsAndInvitesDialog(
   activeWaitingRoomCode: String?,
   isBusy: Boolean,
   statusMessage: String?,
+  suggestedPlayers: List<PlayerSearchResult> = emptyList(),
+  searchResults: List<PlayerSearchResult> = emptyList(),
+  isSearching: Boolean = false,
+  onSearchPlayers: (String) -> Unit = {},
   onSendFriendRequest: (String) -> Unit,
   onRespondFriendRequest: (String, Boolean) -> Unit,
   onRemoveFriend: (String) -> Unit,
   onSendRoomInvite: (String, String) -> Unit,
+  onChallengePlayer: (String, String) -> Unit = { _, _ -> },
   onRespondRoomInvite: (RoomInviteRecord, Boolean) -> Unit,
   onDismiss: () -> Unit,
 ) {
-  var uidInput by remember { mutableStateOf("") }
+  var queryInput by remember { mutableStateOf("") }
+  var hasSearched by remember { mutableStateOf(false) }
+  var copiedFeedback by remember { mutableStateOf(false) }
+  val clipboardManager = LocalClipboardManager.current
   val incomingFriendReqs = remember(friendRequests, myUid) {
     friendRequests.filter { it.toUid == myUid && it.status == "pending" }
   }
   val outgoingFriendReqs = remember(friendRequests, myUid) {
     friendRequests.filter { it.fromUid == myUid && it.status == "pending" }
+  }
+  val friendUidSet = remember(friends) { friends.map { it.uid }.toSet() }
+  val pendingUidSet = remember(friendRequests, myUid) {
+    friendRequests.filter { it.status == "pending" }
+      .flatMap { listOf(it.fromUid, it.toUid) }
+      .filter { it != myUid }
+      .toSet()
+  }
+  val discoveredPlayers = remember(hasSearched, queryInput, searchResults, suggestedPlayers, myUid, friendUidSet, pendingUidSet) {
+    val source = if (hasSearched || queryInput.isNotBlank()) {
+      searchResults
+    } else {
+      suggestedPlayers
+    }
+    source.filter { it.uid != myUid && it.uid !in friendUidSet && !it.displayName.equals("Deleted Player", ignoreCase = true) }
+      .map { it.copy(isPending = it.isPending || it.uid in pendingUidSet) }
+      .take(10)
   }
 
   LudoModalDialog(
@@ -502,7 +534,7 @@ fun FriendsAndInvitesDialog(
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .heightIn(max = 420.dp)
+          .heightIn(max = 460.dp)
           .verticalScroll(rememberScrollState())
           .testTag("friends_invites_dialog"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -514,6 +546,65 @@ fun FriendsAndInvitesDialog(
             color = ArenaTextSecondary,
           )
         } else {
+          // My Copyable Friend ID Card
+          val myFriendCode = remember(myUid) { SocialRepository.formatFriendCode(myUid) }
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = ArenaSurfaceElevated,
+            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.5f)),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "My Friend ID",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = ArenaTextSecondary,
+                )
+                Text(
+                  text = "#$myFriendCode",
+                  style = MaterialTheme.typography.titleMedium,
+                  color = GoldAccent,
+                  fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                  text = myUid,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = ArenaTextSecondary,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              OutlinedButton(
+                onClick = {
+                  clipboardManager.setText(AnnotatedString(myUid))
+                  copiedFeedback = true
+                },
+                modifier = Modifier
+                  .height(48.dp)
+                  .testTag("copy_my_friend_id_button"),
+                border = BorderStroke(1.dp, if (copiedFeedback) MintSuccess else GoldAccent),
+                colors = ButtonDefaults.outlinedButtonColors(
+                  contentColor = if (copiedFeedback) MintSuccess else GoldAccent,
+                ),
+              ) {
+                Icon(
+                  imageVector = if (copiedFeedback) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                  contentDescription = "Copy my Friend ID",
+                  modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (copiedFeedback) "Copied" else "Copy", fontWeight = FontWeight.Bold)
+              }
+            }
+          }
+
           if (!statusMessage.isNullOrBlank()) {
             Surface(
               shape = RoundedCornerShape(10.dp),
@@ -535,9 +626,14 @@ fun FriendsAndInvitesDialog(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             OutlinedTextField(
-              value = uidInput,
-              onValueChange = { uidInput = it.trim().take(64) },
-              label = { Text("Friend Player UID") },
+              value = queryInput,
+              onValueChange = {
+                queryInput = it.take(64)
+                if (it.isBlank()) {
+                  hasSearched = false
+                }
+              },
+              label = { Text("Search name or Friend ID") },
               singleLine = true,
               colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = GoldAccent,
@@ -551,22 +647,130 @@ fun FriendsAndInvitesDialog(
             )
             IconButton(
               onClick = {
-                if (uidInput.isNotBlank()) {
-                  onSendFriendRequest(uidInput)
-                  uidInput = ""
+                val trimmed = queryInput.trim()
+                if (trimmed.isNotBlank()) {
+                  hasSearched = true
+                  onSearchPlayers(trimmed)
                 }
               },
-              enabled = !isBusy && uidInput.isNotBlank(),
+              enabled = !isBusy && !isSearching && queryInput.isNotBlank(),
               modifier = Modifier
                 .size(48.dp)
-                .testTag("send_friend_request_button"),
+                .testTag("search_players_button"),
               colors = IconButtonDefaults.iconButtonColors(
-                containerColor = GoldAccent,
-                contentColor = Color(0xFF231900),
+                containerColor = ArenaSurfaceElevated,
+                contentColor = GoldAccent,
               ),
             ) {
-              Icon(imageVector = Icons.Rounded.PersonAdd, contentDescription = "Add friend")
+              Icon(imageVector = Icons.Rounded.Search, contentDescription = "Search players")
             }
+            if (queryInput.trim().length >= 16 && !queryInput.trim().contains(" ")) {
+              IconButton(
+                onClick = {
+                  onSendFriendRequest(queryInput.trim())
+                  queryInput = ""
+                  hasSearched = false
+                },
+                enabled = !isBusy,
+                modifier = Modifier
+                  .size(48.dp)
+                  .testTag("send_friend_request_button"),
+                colors = IconButtonDefaults.iconButtonColors(
+                  containerColor = GoldAccent,
+                  contentColor = Color(0xFF231900),
+                ),
+              ) {
+                Icon(imageVector = Icons.Rounded.PersonAdd, contentDescription = "Add friend by ID")
+              }
+            }
+          }
+
+          if (isSearching) {
+            Text(
+              text = "Searching players...",
+              style = MaterialTheme.typography.labelSmall,
+              color = GoldAccent,
+            )
+          } else if (discoveredPlayers.isNotEmpty()) {
+            Text(
+              text = if (hasSearched || queryInput.isNotBlank()) "Matching Players" else "Suggested Players",
+              style = MaterialTheme.typography.labelLarge,
+              color = GoldAccent,
+              fontWeight = FontWeight.Bold,
+            )
+            discoveredPlayers.forEach { player ->
+              val (avIcon, avColor) = AVATAR_ICONS[player.avatarId.coerceIn(AVATAR_ICONS.indices)]
+              val avPal = avColor.palette()
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = ArenaSurfaceElevated,
+                border = BorderStroke(1.dp, ArenaOutline),
+              ) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Box(
+                    modifier = Modifier
+                      .size(32.dp)
+                      .clip(CircleShape)
+                      .background(avPal.primary)
+                      .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Icon(imageVector = avIcon, contentDescription = null, tint = avPal.onPrimary, modifier = Modifier.size(16.dp))
+                  }
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = player.displayName,
+                      style = MaterialTheme.typography.labelLarge,
+                      color = ArenaTextPrimary,
+                      fontWeight = FontWeight.Bold,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                      text = "#${player.shortCode.ifBlank { SocialRepository.formatFriendCode(player.uid) }} • ${player.trophies} Trophies",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = ArenaTextSecondary,
+                    )
+                  }
+                  if (player.isPending) {
+                    Text(
+                      text = "Pending",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = GoldAccent,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  } else {
+                    Button(
+                      onClick = { onSendFriendRequest(player.uid) },
+                      enabled = !isBusy,
+                      modifier = Modifier
+                        .height(48.dp)
+                        .testTag("add_suggested_friend_${player.uid}"),
+                      colors = ButtonDefaults.buttonColors(
+                        containerColor = GoldAccent,
+                        contentColor = Color(0xFF231900),
+                      ),
+                    ) {
+                      Icon(imageVector = Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                      Spacer(modifier = Modifier.width(4.dp))
+                      Text("Add", fontWeight = FontWeight.Bold)
+                    }
+                  }
+                }
+              }
+            }
+          } else if (hasSearched) {
+            Text(
+              text = "No matching players found.",
+              style = MaterialTheme.typography.labelSmall,
+              color = ArenaTextSecondary,
+            )
           }
 
           if (roomInvites.isNotEmpty()) {
@@ -736,6 +940,11 @@ fun FriendsAndInvitesDialog(
                       style = MaterialTheme.typography.labelSmall,
                       color = GoldAccent,
                     )
+                    PresenceIndicatorBadge(
+                      status = friend.presenceStatus,
+                      roomCode = friend.currentRoomCode,
+                      modifier = Modifier.testTag("friend_presence_${friend.uid}"),
+                    )
                   }
                   if (!activeWaitingRoomCode.isNullOrBlank()) {
                     IconButton(
@@ -745,6 +954,17 @@ fun FriendsAndInvitesDialog(
                       colors = IconButtonDefaults.iconButtonColors(containerColor = GoldAccent.copy(alpha = 0.2f), contentColor = GoldAccent),
                     ) {
                       Icon(imageVector = Icons.Rounded.Send, contentDescription = "Invite ${friend.displayName} to room")
+                    }
+                  } else {
+                    IconButton(
+                      onClick = { onChallengePlayer(friend.uid, friend.displayName) },
+                      enabled = !isBusy,
+                      modifier = Modifier
+                        .size(48.dp)
+                        .testTag("friend_challenge_${friend.uid}"),
+                      colors = IconButtonDefaults.iconButtonColors(containerColor = GoldAccent.copy(alpha = 0.2f), contentColor = GoldAccent),
+                    ) {
+                      Icon(imageVector = Icons.Rounded.SportsEsports, contentDescription = "Challenge ${friend.displayName}")
                     }
                   }
                   IconButton(

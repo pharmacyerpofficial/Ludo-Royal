@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -51,6 +53,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.MonetizationOn
@@ -69,6 +72,7 @@ import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.TaskAlt
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Warning
 import androidx.credentials.CredentialManager
 import com.google.firebase.auth.FirebaseUser
@@ -84,6 +88,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -130,6 +137,7 @@ import com.example.ads.AdRestrictionState
 import com.example.auth.onGoogleSignInClicked
 import com.example.data.AchievementSpec
 import com.example.data.AdPlacementConfig
+import com.example.data.ClubFeedSnapshot
 import com.example.data.DailyMissionType
 import com.example.data.FriendRecord
 import com.example.data.FriendRequestRecord
@@ -293,6 +301,9 @@ fun PlayHubScreen(
   activeWaitingRoomCode: String? = null,
   socialBusy: Boolean = false,
   socialStatusMessage: String? = null,
+  clubsSnapshot: ClubFeedSnapshot = ClubFeedSnapshot(),
+  clubsBusy: Boolean = false,
+  clubsStatusMessage: String? = null,
   onMarkInboxItemRead: (InboxNotificationItem) -> Unit = {},
   onDismissSeasonRecap: () -> Unit = {},
   onSendFriendRequest: (String) -> Unit = {},
@@ -300,6 +311,19 @@ fun PlayHubScreen(
   onRemoveFriend: (String) -> Unit = {},
   onSendRoomInvite: (String, String) -> Unit = { _, _ -> },
   onRespondRoomInvite: (RoomInviteRecord, Boolean) -> Unit = { _, _ -> },
+  onRefreshPresence: () -> Unit = {},
+  onRefreshClubs: (String) -> Unit = {},
+  onCreateClub: (String, String, String, Int) -> Unit = { _, _, _, _ -> },
+  onJoinClub: (String) -> Unit = {},
+  onLeaveClub: () -> Unit = {},
+  onSendClubMessage: (String, String) -> Unit = { _, _ -> },
+  onQuickStartMatch: (QuickPlayMode, QuickRulePreset) -> Unit = { _, _ -> },
+  onOpenTournament: () -> Unit = {},
+  onChallengePlayer: (String, String) -> Unit = { _, _ -> },
+  playerSearchResults: List<com.example.data.PlayerSearchResult> = emptyList(),
+  playerSearchBusy: Boolean = false,
+  onSearchPlayers: (String) -> Unit = {},
+  onClearPlayerSearch: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -313,6 +337,8 @@ fun PlayHubScreen(
   var showDeleteAccountDialog by remember { mutableStateOf(false) }
   var showInboxDialog by remember { mutableStateOf(false) }
   var showFriendsDialog by remember { mutableStateOf(false) }
+  var showClubsDialog by remember { mutableStateOf(false) }
+  var previewCosmetic by remember { mutableStateOf<ShopCosmetic?>(null) }
   var isDeletingAccount by remember { mutableStateOf(false) }
   var deleteAccountError by remember { mutableStateOf<String?>(null) }
   var autoShownDailyLoginSession by rememberSaveable { mutableStateOf(false) }
@@ -335,6 +361,12 @@ fun PlayHubScreen(
     if (showDeleteAccountDialog && !isDeletingAccount) {
       modalGuard.markDismissed()
       showDeleteAccountDialog = false
+    } else if (previewCosmetic != null) {
+      modalGuard.markDismissed()
+      previewCosmetic = null
+    } else if (showClubsDialog) {
+      modalGuard.markDismissed()
+      showClubsDialog = false
     } else if (showFriendsDialog) {
       modalGuard.markDismissed()
       showFriendsDialog = false
@@ -370,96 +402,143 @@ fun PlayHubScreen(
     modifier = Modifier.fillMaxSize(),
     boardThemeId = stats.equippedBoardTheme,
   ) {
-    Scaffold(
-      containerColor = Color.Transparent,
-      contentWindowInsets = WindowInsets.safeDrawing,
-    bottomBar = {
-      Surface(
-        color = Color(0xFF2144A8),
-        border = BorderStroke(1.dp, ArenaOutline),
-        modifier = Modifier
-          .fillMaxWidth()
-          .testTag("hub_bottom_nav"),
-      ) {
-        val navItems = listOf(
-          Triple(HubTab.PLAY, "Play", Icons.Rounded.SportsEsports) to "nav_play",
-          Triple(HubTab.SHOP, "Shop", Icons.Rounded.Storefront) to "nav_shop",
-          Triple(HubTab.STATS, "Stats", Icons.Rounded.BarChart) to "nav_stats",
-          Triple(HubTab.RANK, stringResource(R.string.nav_rank_label), Icons.Rounded.Leaderboard) to "nav_rank",
-          Triple(HubTab.PROFILE, "Profile", Icons.Rounded.Person) to "nav_profile",
-        )
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 6.dp, vertical = 6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          navItems.forEach { (item, tag) ->
-            val (tab, label, icon) = item
-            val selected = activeTab == tab
-            Column(
-              modifier = Modifier
-                .weight(1f)
-                .minimumInteractiveComponentSize()
-                .clip(RoundedCornerShape(14.dp))
-                .clickable(role = Role.Tab) {
-                  if (activeTab != tab) onSelectTab(tab)
-                }
-                .semantics { this.selected = selected }
-                .padding(vertical = 4.dp)
-                .testTag(tag),
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-              Box(
-                modifier = Modifier
-                  .width(52.dp)
-                  .height(30.dp)
-                  .clip(RoundedCornerShape(15.dp))
-                  .background(if (selected) GoldAccent else Color.Transparent),
-                contentAlignment = Alignment.Center,
-              ) {
-                Icon(
-                  imageVector = icon,
-                  contentDescription = label,
-                  tint = if (selected) Color(0xFF231900) else Color(0xFFD6E2FF),
-                  modifier = Modifier.size(22.dp),
-                )
-              }
-              Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (selected) GoldAccent else Color(0xFFD6E2FF),
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
+    val navItems = listOf(
+      Triple(HubTab.PLAY, "Play", Icons.Rounded.SportsEsports) to "nav_play",
+      Triple(HubTab.SHOP, "Shop", Icons.Rounded.Storefront) to "nav_shop",
+      Triple(HubTab.STATS, "Stats", Icons.Rounded.BarChart) to "nav_stats",
+      Triple(HubTab.RANK, stringResource(R.string.nav_rank_label), Icons.Rounded.Leaderboard) to "nav_rank",
+      Triple(HubTab.PROFILE, "Profile", Icons.Rounded.Person) to "nav_profile",
+    )
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+      val isTabletLayout = maxWidth >= 720.dp
+      Row(modifier = Modifier.fillMaxSize()) {
+        if (isTabletLayout) {
+          NavigationRail(
+            containerColor = Color(0xFF2144A8),
+            contentColor = Color(0xFFD6E2FF),
+            modifier = Modifier
+              .windowInsetsPadding(WindowInsets.safeDrawing)
+              .testTag("hub_nav_rail"),
+          ) {
+            Spacer(modifier = Modifier.height(12.dp))
+            navItems.forEach { (item, tag) ->
+              val (tab, label, icon) = item
+              val selected = activeTab == tab
+              NavigationRailItem(
+                selected = selected,
+                onClick = { if (activeTab != tab) onSelectTab(tab) },
+                icon = {
+                  Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                  )
+                },
+                label = {
+                  Text(
+                    text = label,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                  )
+                },
+                colors = NavigationRailItemDefaults.colors(
+                  selectedIconColor = Color(0xFF231900),
+                  selectedTextColor = GoldAccent,
+                  indicatorColor = GoldAccent,
+                  unselectedIconColor = Color(0xFFD6E2FF),
+                  unselectedTextColor = Color(0xFFD6E2FF),
+                ),
+                modifier = Modifier.testTag(tag),
               )
             }
           }
         }
-      }
-    },
-  ) { innerPadding ->
-    Box(
-      modifier = Modifier
-        .fillMaxSize()
-        .padding(innerPadding),
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .padding(horizontal = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-      ) {
-        Column(
-          modifier = Modifier
-            .widthIn(max = 580.dp)
-            .fillMaxSize()
-            .padding(top = 12.dp),
-          verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        Scaffold(
+          containerColor = Color.Transparent,
+          contentWindowInsets = WindowInsets.safeDrawing,
+          modifier = Modifier.weight(1f),
+          bottomBar = {
+            if (!isTabletLayout) {
+              Surface(
+                color = Color(0xFF2144A8),
+                border = BorderStroke(1.dp, ArenaOutline),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("hub_bottom_nav"),
+              ) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  navItems.forEach { (item, tag) ->
+                    val (tab, label, icon) = item
+                    val selected = activeTab == tab
+                    Column(
+                      modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(role = Role.Tab) {
+                          if (activeTab != tab) onSelectTab(tab)
+                        }
+                        .semantics { this.selected = selected }
+                        .padding(vertical = 4.dp)
+                        .testTag(tag),
+                      horizontalAlignment = Alignment.CenterHorizontally,
+                      verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                      Box(
+                        modifier = Modifier
+                          .width(52.dp)
+                          .height(30.dp)
+                          .clip(RoundedCornerShape(15.dp))
+                          .background(if (selected) GoldAccent else Color.Transparent),
+                        contentAlignment = Alignment.Center,
+                      ) {
+                        Icon(
+                          imageVector = icon,
+                          contentDescription = label,
+                          tint = if (selected) Color(0xFF231900) else Color(0xFFD6E2FF),
+                          modifier = Modifier.size(22.dp),
+                        )
+                      }
+                      Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (selected) GoldAccent else Color(0xFFD6E2FF),
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                  }
+                }
+              }
+            }
+          },
+        ) { innerPadding ->
+          Box(
+            modifier = Modifier
+              .fillMaxSize()
+              .padding(innerPadding),
+          ) {
+            Column(
+              modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 20.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+              Column(
+                modifier = Modifier
+                  .widthIn(max = if (isTabletLayout) 900.dp else 580.dp)
+                  .fillMaxSize()
+                  .padding(top = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
           // Top Header Bar
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -471,21 +550,6 @@ fun PlayHubScreen(
               horizontalArrangement = Arrangement.spacedBy(10.dp),
               modifier = Modifier.weight(1f),
             ) {
-              IconButton(
-                onClick = onBackToWelcome,
-                modifier = Modifier
-                  .size(48.dp)
-                  .testTag("hub_back_button"),
-                colors = IconButtonDefaults.iconButtonColors(
-                  containerColor = ArenaSurfaceElevated,
-                  contentColor = ArenaTextPrimary,
-                ),
-              ) {
-                Icon(
-                  imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                  contentDescription = "Back to main menu",
-                )
-              }
               Text(
                 text = when (activeTab) {
                   HubTab.PLAY -> stringResource(R.string.app_name)
@@ -581,7 +645,10 @@ fun PlayHubScreen(
 
               IconButton(
                 onClick = {
-                  if (modalGuard.canOpen()) showFriendsDialog = true
+                  if (modalGuard.canOpen()) {
+                    onRefreshPresence()
+                    showFriendsDialog = true
+                  }
                 },
                 modifier = Modifier
                   .size(48.dp)
@@ -597,43 +664,28 @@ fun PlayHubScreen(
                 )
               }
 
-              IconButton(
-                onClick = {
-                  if (modalGuard.canOpen()) showBoardThemes = true
-                },
-                modifier = Modifier
-                  .size(48.dp)
-                  .testTag("hub_board_themes_button"),
-                colors = IconButtonDefaults.iconButtonColors(
-                  containerColor = ArenaSurfaceElevated,
-                  contentColor = GoldAccent,
-                ),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Palette,
-                  contentDescription = "Board themes",
-                )
-              }
-
-              IconButton(
-                onClick = onOpenRules,
-                modifier = Modifier
-                  .size(48.dp)
-                  .testTag("hub_rules_button"),
-                colors = IconButtonDefaults.iconButtonColors(
-                  containerColor = ArenaSurfaceElevated,
-                  contentColor = ArenaTextPrimary,
-                ),
-              ) {
-                Icon(
-                  imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
-                  contentDescription = "Ludo rules",
-                )
+              if (activeTab != HubTab.PLAY) {
+                IconButton(
+                  onClick = onOpenRules,
+                  modifier = Modifier
+                    .size(48.dp)
+                    .testTag("hub_rules_button"),
+                  colors = IconButtonDefaults.iconButtonColors(
+                    containerColor = ArenaSurfaceElevated,
+                    contentColor = ArenaTextPrimary,
+                  ),
+                ) {
+                  Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                    contentDescription = "Ludo rules",
+                  )
+                }
               }
             }
           }
 
-          if (!economyMessage.isNullOrBlank()) {
+          val anyBonusDialogOpen = showDailyLoginDialog || showDailyMissions || showBoardThemes
+          if (!economyMessage.isNullOrBlank() && !anyBonusDialogOpen) {
             Surface(
               modifier = Modifier
                 .fillMaxWidth()
@@ -697,6 +749,9 @@ fun PlayHubScreen(
                   if (modalGuard.canOpen()) showBoardThemes = true
                 },
                 onOpenTokenCustomization = onOpenTokenCustomization,
+                onPreviewCosmetic = { item ->
+                  if (modalGuard.canOpen()) previewCosmetic = item
+                },
               )
             } else {
               key(activeTab) {
@@ -714,6 +769,7 @@ fun PlayHubScreen(
                       topLeaderboardEntries = topLeaderboardEntries,
                       liveOpsBanner = liveOpsBanner,
                       productionLockdownStatus = productionLockdownStatus,
+                      myClubName = clubsSnapshot.myClub?.name,
                       onBannerCtaClick = { target ->
                         when (target.lowercase()) {
                           "online" -> onOpenOnline()
@@ -726,6 +782,14 @@ fun PlayHubScreen(
                       onOpenOfflineSetup = onOpenOfflineSetup,
                       onOpenOnline = onOpenOnline,
                       onOpenBluetooth = onOpenBluetooth,
+                      onOpenClubs = {
+                        if (modalGuard.canOpen()) {
+                          onRefreshClubs("")
+                          showClubsDialog = true
+                        }
+                      },
+                      onQuickStartMatch = onQuickStartMatch,
+                      onOpenTournament = onOpenTournament,
                     )
                   }
                   HubTab.STATS -> {
@@ -835,6 +899,7 @@ fun PlayHubScreen(
       onDismiss = {
         modalGuard.markDismissed()
         showDailyMissions = false
+        onClearEconomyMessage()
       },
     )
     DailyLoginRewardDialog(
@@ -845,6 +910,7 @@ fun PlayHubScreen(
       onDismiss = {
         modalGuard.markDismissed()
         showDailyLoginDialog = false
+        onClearEconomyMessage()
       },
     )
     BoardThemeSelectorDialog(
@@ -855,11 +921,13 @@ fun PlayHubScreen(
       onOpenThemeStudio = {
         modalGuard.markDismissed()
         showBoardThemes = false
+        onClearEconomyMessage()
         onOpenTokenCustomization()
       },
       onDismiss = {
         modalGuard.markDismissed()
         showBoardThemes = false
+        onClearEconomyMessage()
       },
     )
     PrivacyPolicyDialog(
@@ -918,6 +986,20 @@ fun PlayHubScreen(
         onDismissSeasonRecap()
       },
     )
+    val suggestedFromLeaderboard = remember(topLeaderboardEntries, currentUser?.uid) {
+      topLeaderboardEntries
+        .filter { it.userId.isNotBlank() && it.userId != currentUser?.uid && !it.displayName.equals("Deleted Player", ignoreCase = true) }
+        .map { entry ->
+          com.example.data.PlayerSearchResult(
+            uid = entry.userId,
+            shortCode = com.example.data.SocialRepository.formatFriendCode(entry.userId),
+            displayName = entry.displayName,
+            avatarId = entry.avatarId,
+            trophies = entry.trophies,
+            leagueTitle = entry.leagueTitle,
+          )
+        }
+    }
     FriendsAndInvitesDialog(
       visible = showFriendsDialog,
       myUid = currentUser?.uid,
@@ -927,10 +1009,18 @@ fun PlayHubScreen(
       activeWaitingRoomCode = activeWaitingRoomCode,
       isBusy = socialBusy,
       statusMessage = socialStatusMessage,
+      suggestedPlayers = suggestedFromLeaderboard,
+      searchResults = playerSearchResults,
+      isSearching = playerSearchBusy,
+      onSearchPlayers = onSearchPlayers,
       onSendFriendRequest = onSendFriendRequest,
       onRespondFriendRequest = onRespondFriendRequest,
       onRemoveFriend = onRemoveFriend,
       onSendRoomInvite = onSendRoomInvite,
+      onChallengePlayer = { uid, name ->
+        showFriendsDialog = false
+        onChallengePlayer(uid, name)
+      },
       onRespondRoomInvite = { inv, accept ->
         onRespondRoomInvite(inv, accept)
         if (accept) showFriendsDialog = false
@@ -938,8 +1028,93 @@ fun PlayHubScreen(
       onDismiss = {
         modalGuard.markDismissed()
         showFriendsDialog = false
+        onClearPlayerSearch()
       },
     )
+    ClubsDialog(
+      visible = showClubsDialog,
+      myUid = currentUser?.uid,
+      snapshot = clubsSnapshot,
+      isBusy = clubsBusy,
+      statusMessage = clubsStatusMessage,
+      onRefresh = onRefreshClubs,
+      onCreateClub = onCreateClub,
+      onJoinClub = onJoinClub,
+      onLeaveClub = onLeaveClub,
+      onSendMessage = onSendClubMessage,
+      onChallengePlayer = { uid, name ->
+        showClubsDialog = false
+        onChallengePlayer(uid, name)
+      },
+      onDismiss = {
+        modalGuard.markDismissed()
+        showClubsDialog = false
+      },
+    )
+    val activePreview = previewCosmetic
+    if (activePreview != null) {
+      val pOwned = when (activePreview.category) {
+        ShopCategory.AVATAR -> activePreview.id in stats.unlockedItems
+        else -> activePreview.id in stats.unlockedItems ||
+          (activePreview.cost == 0 && activePreview.questRewardHint == null && activePreview.rankRewardId == null)
+      }
+      val pEquipped = when (activePreview.category) {
+        ShopCategory.TOKEN -> activePreview.id == stats.equippedTokenStyle
+        ShopCategory.BOARD -> activePreview.id == stats.equippedBoardTheme
+        ShopCategory.DICE -> activePreview.id == stats.equippedDiceTheme
+        ShopCategory.AVATAR -> com.example.data.CoinEconomyCatalog.avatarIdForShopItem(activePreview.id) == stats.avatarId
+      }
+      val pRankProg = if (!pOwned) activePreview.rankRewardId?.let { id -> stats.rankRewardProgressList.firstOrNull { it.spec.id == id } } else null
+      val pCanAfford = when {
+        activePreview.questRewardHint != null -> pOwned
+        pRankProg != null -> pRankProg.canClaim
+        else -> stats.isBackendEconomySynced && stats.coins >= activePreview.cost
+      }
+      CosmeticPreviewDialog(
+        visible = true,
+        item = CosmeticPreviewItem(
+          id = activePreview.id,
+          title = activePreview.title,
+          subtitle = activePreview.subtitle,
+          cost = activePreview.cost,
+          category = activePreview.category,
+          swatchColor = activePreview.swatchColor,
+          accentColor = activePreview.accentColor,
+          badgeLabel = activePreview.badgeLabel,
+          questRewardHint = activePreview.questRewardHint,
+          rankRequirementLabel = activePreview.rankRequirementLabel,
+          avatarIcon = activePreview.avatarIcon,
+        ),
+        owned = pOwned,
+        equipped = pEquipped,
+        canAfford = pCanAfford,
+        requiresSignIn = !pOwned && activePreview.cost > 0 && !stats.isBackendEconomySynced,
+        equippedBoardThemeId = stats.equippedBoardTheme,
+        rankReadyToClaim = pRankProg?.canClaim == true,
+        onPrimaryAction = {
+          when {
+            !pOwned && activePreview.questRewardHint != null -> {
+              previewCosmetic = null
+              showDailyMissions = true
+            }
+            !pOwned && pRankProg != null -> {
+              previewCosmetic = null
+              if (pRankProg.canClaim) onClaimRankReward(pRankProg.spec) else onSelectTab(HubTab.STATS)
+            }
+            else -> {
+              onPurchaseOrEquipShopItem(activePreview.id, activePreview.cost, activePreview.category)
+              previewCosmetic = null
+            }
+          }
+        },
+        onDismiss = {
+          modalGuard.markDismissed()
+          previewCosmetic = null
+        },
+      )
+    }
+      }
+    }
   }
 }
 
@@ -948,13 +1123,22 @@ private fun PlayModeContent(
   topLeaderboardEntries: List<LeaderboardEntry>,
   liveOpsBanner: LiveOpsBannerConfig? = null,
   productionLockdownStatus: ProductionLockdownStatus = ProductionLockdownStatus(),
+  myClubName: String? = null,
   onBannerCtaClick: (String) -> Unit = {},
   onOpenGlobalRank: () -> Unit,
   onOpenOfflineSetup: () -> Unit,
   onOpenOnline: () -> Unit,
   onOpenBluetooth: () -> Unit,
+  onOpenClubs: () -> Unit = {},
+  onQuickStartMatch: (QuickPlayMode, QuickRulePreset) -> Unit = { _, _ -> },
+  onOpenTournament: () -> Unit = {},
 ) {
-  Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+  var selectedMode by rememberSaveable { mutableStateOf(QuickPlayMode.BOTS) }
+  var selectedPreset by rememberSaveable { mutableStateOf(QuickRulePreset.BLITZ) }
+  val isLocalQuickMode = selectedMode == QuickPlayMode.BOTS || selectedMode == QuickPlayMode.PASS_AND_PLAY
+  val battleBlocked = selectedMode == QuickPlayMode.ONLINE && productionLockdownStatus.blocked
+
+  Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
     if (liveOpsBanner != null && liveOpsBanner.isActiveAt()) {
       LiveOpsAnnouncementBanner(
         banner = liveOpsBanner,
@@ -964,46 +1148,325 @@ private fun PlayModeContent(
     if (productionLockdownStatus.blocked) {
       ProductionLockdownCard(status = productionLockdownStatus)
     }
+
+    // Compact Arena Trophy & Top 3 card (Clash Royale style center stage header)
     TopRankedPlayersHeroCard(
       topPlayers = topLeaderboardEntries.take(3),
       onClick = onOpenGlobalRank,
     )
 
-    HubModeButton(
-      title = "Offline",
-      subtitle = "Bots, Pass & Play & Local Tournament",
-      icon = Icons.Rounded.Smartphone,
-      accentColor = GoldAccent,
-      iconContentColor = Color(0xFF231900),
-      featured = true,
-      badgeText = "Local & Bots",
-      onClick = onOpenOfflineSetup,
-      modifier = Modifier.testTag("menu_offline_button"),
-    )
+    // One-Tap Clash Royale Battle Stage
+    Card(
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("hub_arena_battle_card"),
+      shape = RoundedCornerShape(24.dp),
+      colors = CardDefaults.cardColors(containerColor = ArenaSurface),
+      border = BorderStroke(1.5.dp, GoldAccent.copy(alpha = 0.65f)),
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(
+            Brush.verticalGradient(
+              colors = listOf(Color(0xFF1F387D), Color(0xFF162558)),
+            ),
+          )
+          .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        // Mode Selector Strip (4 big easy-to-read choices)
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          val modeItems = listOf(
+            Triple(QuickPlayMode.BOTS, "Bots", Icons.Rounded.SportsEsports),
+            Triple(QuickPlayMode.PASS_AND_PLAY, "2P Local", Icons.Rounded.Smartphone),
+            Triple(QuickPlayMode.ONLINE, "Online", Icons.Rounded.Public),
+            Triple(QuickPlayMode.BLUETOOTH, "BT", Icons.Rounded.Bluetooth),
+          )
+          modeItems.forEach { (mode, shortLabel, icon) ->
+            val active = selectedMode == mode
+            Surface(
+              onClick = { selectedMode = mode },
+              shape = RoundedCornerShape(14.dp),
+              color = if (active) GoldAccent else Color(0xFF101B42),
+              border = BorderStroke(
+                width = if (active) 1.5.dp else 1.dp,
+                color = if (active) Color(0xFFFFF3B0) else Color.White.copy(alpha = 0.14f),
+              ),
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 54.dp)
+                .testTag("hub_mode_${mode.name.lowercase()}"),
+            ) {
+              Column(
+                modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                Icon(
+                  imageVector = icon,
+                  contentDescription = mode.label,
+                  tint = if (active) Color(0xFF231900) else Color(0xFFD6E2FF),
+                  modifier = Modifier.size(20.dp),
+                )
+                Text(
+                  text = shortLabel,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = if (active) Color(0xFF231900) else Color(0xFFEAF0FF),
+                  fontWeight = FontWeight.ExtraBold,
+                  maxLines = 1,
+                  softWrap = false,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
+        }
 
-    HubModeButton(
-      title = "Online",
-      subtitle = if (productionLockdownStatus.blocked) "Locked in unverified release build" else stringResource(R.string.online_mode_subtitle),
-      icon = Icons.Rounded.Public,
-      accentColor = BluePalette.primary,
-      iconContentColor = Color.White,
-      featured = false,
-      badgeText = if (productionLockdownStatus.blocked) "Locked" else stringResource(R.string.online_live_badge),
-      onClick = onOpenOnline,
-      modifier = Modifier.testTag("menu_online_button"),
-    )
+        // Speed / Preset Pills (only for instant local play)
+        if (isLocalQuickMode) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            QuickRulePreset.entries.forEach { preset ->
+              val active = selectedPreset == preset
+              Surface(
+                onClick = { selectedPreset = preset },
+                shape = RoundedCornerShape(12.dp),
+                color = if (active) Color(0xFF3559BA) else Color(0xFF101B42),
+                border = BorderStroke(
+                  width = if (active) 1.5.dp else 1.dp,
+                  color = if (active) GoldAccent else Color.White.copy(alpha = 0.12f),
+                ),
+                modifier = Modifier
+                  .weight(1f)
+                  .heightIn(min = 48.dp)
+                  .testTag("hub_preset_${preset.name.lowercase()}"),
+              ) {
+                Column(
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.Center,
+                ) {
+                  Text(
+                    text = preset.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (active) GoldAccent else ArenaTextPrimary,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                  )
+                  Text(
+                    text = preset.badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (active) Color(0xFFFFF3B0) else ArenaTextSecondary,
+                    maxLines = 1,
+                  )
+                }
+              }
+            }
+          }
+        }
 
-    HubModeButton(
-      title = "Bluetooth",
-      subtitle = "Nearby wireless matches & Bluetooth Cups",
-      icon = Icons.Rounded.Bluetooth,
-      accentColor = GreenPalette.primary,
-      iconContentColor = Color.White,
-      featured = false,
-      badgeText = stringResource(R.string.bluetooth_live_badge),
-      onClick = onOpenBluetooth,
-      modifier = Modifier.testTag("menu_bluetooth_button"),
-    )
+        // Giant Golden Clash Royale BATTLE Button
+        val ctaTitle = when {
+          battleBlocked -> "ONLINE LOCKED"
+          selectedMode == QuickPlayMode.BOTS -> "PLAY • ${selectedPreset.label.uppercase()}"
+          selectedMode == QuickPlayMode.PASS_AND_PLAY -> "PLAY 2P • ${selectedPreset.label.uppercase()}"
+          selectedMode == QuickPlayMode.ONLINE -> "FIND MATCH"
+          else -> "BLUETOOTH PLAY"
+        }
+        val ctaSubtitle = when {
+          battleBlocked -> "Backend verification required in release build"
+          selectedMode == QuickPlayMode.BOTS -> "Tap once to jump straight into a match vs Bots"
+          selectedMode == QuickPlayMode.PASS_AND_PLAY -> "Share this phone — instant 2-player board"
+          selectedMode == QuickPlayMode.ONLINE -> "Quick match, private rooms & live cups"
+          else -> "Play nearby friends with no internet"
+        }
+
+        Button(
+          onClick = {
+            when (selectedMode) {
+              QuickPlayMode.BOTS, QuickPlayMode.PASS_AND_PLAY -> onQuickStartMatch(selectedMode, selectedPreset)
+              QuickPlayMode.ONLINE -> onOpenOnline()
+              QuickPlayMode.BLUETOOTH -> onOpenBluetooth()
+            }
+          },
+          shape = RoundedCornerShape(18.dp),
+          colors = ButtonDefaults.buttonColors(
+            containerColor = if (battleBlocked) Color(0xFF5A658A) else GoldAccent,
+            contentColor = if (battleBlocked) Color.White else Color(0xFF231900),
+          ),
+          elevation = ButtonDefaults.buttonElevation(defaultElevation = 8.dp, pressedElevation = 2.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 66.dp)
+            .testTag("hub_quick_battle_button"),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(
+              imageVector = if (battleBlocked) Icons.Rounded.Warning else Icons.Rounded.PlayArrow,
+              contentDescription = null,
+              modifier = Modifier.size(30.dp),
+            )
+            Column(horizontalAlignment = Alignment.Start) {
+              Text(
+                text = ctaTitle,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Black,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = ctaSubtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (battleBlocked) Color.White.copy(alpha = 0.85f) else Color(0xFF3E2D00),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+      }
+    }
+
+    // Compact Quick Access Grid (preserves all classic entrypoints in 1 tap without clutter)
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      HubCompactTile(
+        title = "Custom Setup",
+        subtitle = "3–4P • Teams • Rules",
+        icon = Icons.Rounded.Smartphone,
+        accentColor = GoldAccent,
+        onClick = onOpenOfflineSetup,
+        modifier = Modifier
+          .weight(1f)
+          .testTag("menu_offline_button"),
+      )
+      HubCompactTile(
+        title = "Online Lobby",
+        subtitle = if (productionLockdownStatus.blocked) "Locked" else "Rooms & Cups",
+        icon = Icons.Rounded.Public,
+        accentColor = BluePalette.primary,
+        onClick = onOpenOnline,
+        modifier = Modifier
+          .weight(1f)
+          .testTag("menu_online_button"),
+      )
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      HubCompactTile(
+        title = "Bluetooth",
+        subtitle = "Nearby Wireless",
+        icon = Icons.Rounded.Bluetooth,
+        accentColor = GreenPalette.primary,
+        onClick = onOpenBluetooth,
+        modifier = Modifier
+          .weight(1f)
+          .testTag("menu_bluetooth_button"),
+      )
+      HubCompactTile(
+        title = "Royal Clubs",
+        subtitle = if (!myClubName.isNullOrBlank()) myClubName else "Squad & Rank",
+        icon = Icons.Rounded.Groups,
+        accentColor = Color(0xFF8B63E8),
+        onClick = onOpenClubs,
+        modifier = Modifier
+          .weight(1f)
+          .testTag("hub_open_clubs_button"),
+      )
+    }
+
+    OutlinedButton(
+      onClick = onOpenTournament,
+      shape = RoundedCornerShape(16.dp),
+      border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.5f)),
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 50.dp)
+        .testTag("hub_tournament_button"),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.EmojiEvents,
+        contentDescription = null,
+        tint = GoldAccent,
+        modifier = Modifier.size(20.dp),
+      )
+      Spacer(modifier = Modifier.width(8.dp))
+      Text(
+        text = "Local Tournament Cup",
+        color = ArenaTextPrimary,
+        fontWeight = FontWeight.Bold,
+      )
+    }
+  }
+}
+
+@Composable
+private fun HubCompactTile(
+  title: String,
+  subtitle: String,
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  accentColor: Color,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    onClick = onClick,
+    shape = RoundedCornerShape(18.dp),
+    color = ArenaSurfaceElevated,
+    border = BorderStroke(1.dp, ArenaOutline),
+    modifier = modifier.heightIn(min = 64.dp),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Box(
+        modifier = Modifier
+          .size(38.dp)
+          .clip(RoundedCornerShape(12.dp))
+          .background(accentColor.copy(alpha = 0.2f)),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = icon,
+          contentDescription = null,
+          tint = accentColor,
+          modifier = Modifier.size(20.dp),
+        )
+      }
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.labelLarge,
+          color = ArenaTextPrimary,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.labelSmall,
+          color = ArenaTextSecondary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
   }
 }
 
@@ -1291,6 +1754,7 @@ private fun ShopTabContent(
   onOpenDailyMissions: () -> Unit,
   onOpenBoardThemes: () -> Unit,
   onOpenTokenCustomization: () -> Unit,
+  onPreviewCosmetic: (ShopCosmetic) -> Unit = {},
 ) {
   var selectedFilter by remember { mutableStateOf(ShopFilterChip.ALL) }
   val rankProgressById = remember(stats.rankRewardProgressList) {
@@ -1632,6 +2096,7 @@ private fun ShopTabContent(
           requiresSignIn = !owned && item.cost > 0 && !stats.isBackendEconomySynced,
           tokenPreviewColor = previewColor,
           rankReadyToClaim = rankProg?.canClaim == true,
+          onPreview = { onPreviewCosmetic(item) },
           onAction = {
             when {
               !owned && item.questRewardHint != null -> onOpenDailyMissions()
@@ -1681,6 +2146,7 @@ private fun ShopTabContent(
           canAfford = if (rankProg != null) rankProg.canClaim else (stats.isBackendEconomySynced && stats.coins >= item.cost),
           requiresSignIn = !owned && item.cost > 0 && !stats.isBackendEconomySynced,
           rankReadyToClaim = rankProg?.canClaim == true,
+          onPreview = { onPreviewCosmetic(item) },
           onAction = {
             if (!owned && rankProg != null) {
               if (rankProg.canClaim) onClaimRankReward(rankProg.spec) else onOpenRankMilestones()
@@ -1714,6 +2180,7 @@ private fun ShopTabContent(
           canAfford = if (rankProg != null) rankProg.canClaim else (stats.isBackendEconomySynced && stats.coins >= item.cost),
           requiresSignIn = !owned && item.cost > 0 && !stats.isBackendEconomySynced,
           rankReadyToClaim = rankProg?.canClaim == true,
+          onPreview = { onPreviewCosmetic(item) },
           onAction = {
             if (!owned && rankProg != null) {
               if (rankProg.canClaim) onClaimRankReward(rankProg.spec) else onOpenRankMilestones()
@@ -1747,6 +2214,7 @@ private fun ShopTabContent(
           equipped = equipped,
           canAfford = stats.isBackendEconomySynced && stats.coins >= item.cost,
           requiresSignIn = !owned && item.cost > 0 && !stats.isBackendEconomySynced,
+          onPreview = { onPreviewCosmetic(item) },
           onAction = {
             onPurchaseOrEquip(item.id, item.cost, ShopCategory.AVATAR)
           },
@@ -1765,6 +2233,7 @@ private fun ShopItemCard(
   requiresSignIn: Boolean = false,
   tokenPreviewColor: PlayerColor = PlayerColor.RED,
   rankReadyToClaim: Boolean = false,
+  onPreview: (() -> Unit)? = null,
   onAction: () -> Unit,
 ) {
   Card(
@@ -1867,6 +2336,25 @@ private fun ShopItemCard(
           style = MaterialTheme.typography.bodySmall,
           color = ArenaTextSecondary,
         )
+      }
+
+      if (onPreview != null) {
+        IconButton(
+          onClick = onPreview,
+          modifier = Modifier
+            .size(48.dp)
+            .testTag("shop_preview_${item.id}"),
+          colors = IconButtonDefaults.iconButtonColors(
+            containerColor = ArenaSurfaceElevated,
+            contentColor = GoldAccent,
+          ),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Visibility,
+            contentDescription = "Preview ${item.title}",
+            modifier = Modifier.size(20.dp),
+          )
+        }
       }
 
       val isQuestLocked = !owned && item.questRewardHint != null

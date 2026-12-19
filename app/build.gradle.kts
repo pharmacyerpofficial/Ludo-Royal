@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -25,14 +26,64 @@ android {
     versionCode = resolvedVersionCode
     versionName = resolvedVersionName
 
-    val resolvedAdMobAppId = (project.findProperty("ADMOB_APP_ID") as? String)?.takeIf { it.isNotBlank() }
-      ?: System.getenv("ADMOB_APP_ID")?.takeIf { it.isNotBlank() }
-      ?: "ca-app-pub-3940256099942544~3347511713"
+    val envProps = Properties().apply {
+      val envFile = rootProject.file(".env")
+      if (envFile.exists()) {
+        envFile.inputStream().use(::load)
+      }
+    }
+    fun rawSecret(key: String): String? =
+      ((project.findProperty(key) as? String)
+        ?: envProps.getProperty(key)
+        ?: System.getenv(key))
+        ?.trim()
+        ?.trim('"', '\'')
+        ?.takeIf { it.isNotBlank() }
+
+    val admobAppIdRegex = Regex("^ca-app-pub-\\d{16}~\\d{10}$")
+    val admobAdUnitRegex = Regex("^ca-app-pub-\\d{16}/\\d{10}$")
+    val testAdMobAppId = "ca-app-pub-3940256099942544~3347511713"
+    val testRewardedUnitId = "ca-app-pub-3940256099942544/5224354917"
+    val testInterstitialUnitId = "ca-app-pub-3940256099942544/1033173712"
+
+    val rawAppId = rawSecret("ADMOB_APP_ID")
+    val resolvedAdMobAppId = if (rawAppId != null && admobAppIdRegex.matches(rawAppId)) {
+      rawAppId
+    } else {
+      if (rawAppId != null) {
+        logger.warn("Invalid ADMOB_APP_ID format; expected ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY. Falling back to Google sample test App ID.")
+      }
+      testAdMobAppId
+    }
+
+    val rawRewardedId = rawSecret("ADMOB_REWARDED_AD_UNIT_ID")
+    val resolvedRewardedUnitId = if (rawRewardedId != null && admobAdUnitRegex.matches(rawRewardedId)) {
+      rawRewardedId
+    } else {
+      if (rawRewardedId != null) {
+        logger.warn("Invalid ADMOB_REWARDED_AD_UNIT_ID format; expected ca-app-pub-XXXXXXXXXXXXXXXX/YYYYYYYYYY. Falling back to Google sample test ID.")
+      }
+      testRewardedUnitId
+    }
+
+    val rawInterstitialId = rawSecret("ADMOB_INTERSTITIAL_AD_UNIT_ID")
+    val resolvedInterstitialUnitId = if (rawInterstitialId != null && admobAdUnitRegex.matches(rawInterstitialId)) {
+      rawInterstitialId
+    } else {
+      if (rawInterstitialId != null) {
+        logger.warn("Invalid ADMOB_INTERSTITIAL_AD_UNIT_ID format; expected ca-app-pub-XXXXXXXXXXXXXXXX/YYYYYYYYYY. Falling back to Google sample test ID.")
+      }
+      testInterstitialUnitId
+    }
+
     manifestPlaceholders["ADMOB_APP_ID"] = resolvedAdMobAppId
+    buildConfigField("String", "ADMOB_APP_ID", "\"$resolvedAdMobAppId\"")
+    buildConfigField("String", "ADMOB_REWARDED_AD_UNIT_ID", "\"$resolvedRewardedUnitId\"")
+    buildConfigField("String", "ADMOB_INTERSTITIAL_AD_UNIT_ID", "\"$resolvedInterstitialUnitId\"")
     buildConfigField(
       "boolean",
       "ADMOB_USING_TEST_IDS",
-      (resolvedAdMobAppId == "ca-app-pub-3940256099942544~3347511713").toString(),
+      (resolvedAdMobAppId == testAdMobAppId).toString(),
     )
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -103,6 +154,9 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("ADMOB_APP_ID")
+  ignoreList.add("ADMOB_REWARDED_AD_UNIT_ID")
+  ignoreList.add("ADMOB_INTERSTITIAL_AD_UNIT_ID")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

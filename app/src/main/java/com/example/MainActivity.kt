@@ -119,6 +119,11 @@ fun LudoRoyaleApp(
   val roomChatEvents by viewModel.roomChatEvents.collectAsStateWithLifecycle()
   val socialBusy by viewModel.socialBusy.collectAsStateWithLifecycle()
   val socialStatusMessage by viewModel.socialStatusMessage.collectAsStateWithLifecycle()
+  val playerSearchResults by viewModel.playerSearchResults.collectAsStateWithLifecycle()
+  val playerSearchBusy by viewModel.playerSearchBusy.collectAsStateWithLifecycle()
+  val clubsSnapshot by viewModel.clubsSnapshot.collectAsStateWithLifecycle()
+  val clubsBusy by viewModel.clubsBusy.collectAsStateWithLifecycle()
+  val clubsStatusMessage by viewModel.clubsStatusMessage.collectAsStateWithLifecycle()
   val isRematchLoading by viewModel.isRematchLoading.collectAsStateWithLifecycle()
   var showOnlineFriendsDialog by remember { mutableStateOf(false) }
 
@@ -276,6 +281,9 @@ fun LudoRoyaleApp(
             activeWaitingRoomCode = onlineState.activeRoom?.takeIf { it.status == "waiting" && !it.isQuickMatch && !it.isTournamentMatch }?.roomCode,
             socialBusy = socialBusy,
             socialStatusMessage = socialStatusMessage,
+            clubsSnapshot = clubsSnapshot,
+            clubsBusy = clubsBusy,
+            clubsStatusMessage = clubsStatusMessage,
             onMarkInboxItemRead = viewModel::markInboxItemRead,
             onDismissSeasonRecap = viewModel::dismissSeasonRecapDialog,
             onSendFriendRequest = viewModel::sendFriendRequest,
@@ -283,6 +291,16 @@ fun LudoRoyaleApp(
             onRemoveFriend = viewModel::removeFriend,
             onSendRoomInvite = viewModel::sendRoomInvite,
             onRespondRoomInvite = viewModel::respondRoomInvite,
+            onRefreshPresence = viewModel::refreshFriendsPresence,
+            onRefreshClubs = viewModel::refreshClubs,
+            onCreateClub = viewModel::createClub,
+            onJoinClub = viewModel::joinClub,
+            onLeaveClub = viewModel::leaveClub,
+            onSendClubMessage = viewModel::sendClubMessage,
+            playerSearchResults = playerSearchResults,
+            playerSearchBusy = playerSearchBusy,
+            onSearchPlayers = viewModel::searchPlayersForFriends,
+            onClearPlayerSearch = viewModel::clearPlayerSearchResults,
           )
         }
 
@@ -473,7 +491,10 @@ fun LudoRoyaleApp(
             onRejoinRoom = viewModel::rejoinActiveOnlineRoom,
             onRespondRoomInvite = viewModel::respondRoomInvite,
             onOpenFriendsDialog = {
-              if (modalGuard.canOpen()) showOnlineFriendsDialog = true
+              if (modalGuard.canOpen()) {
+                viewModel.refreshFriendsPresence()
+                showOnlineFriendsDialog = true
+              }
             },
           )
         }
@@ -573,6 +594,20 @@ fun LudoRoyaleApp(
       },
     )
 
+    val onlineSuggestedPlayers = remember(topLeaderboardEntries, currentUser?.uid) {
+      topLeaderboardEntries
+        .filter { it.userId.isNotBlank() && it.userId != currentUser?.uid && !it.displayName.equals("Deleted Player", ignoreCase = true) }
+        .map { entry ->
+          com.example.data.PlayerSearchResult(
+            uid = entry.userId,
+            shortCode = com.example.data.SocialRepository.formatFriendCode(entry.userId),
+            displayName = entry.displayName,
+            avatarId = entry.avatarId,
+            trophies = entry.trophies,
+            leagueTitle = entry.leagueTitle,
+          )
+        }
+    }
     FriendsAndInvitesDialog(
       visible = showOnlineFriendsDialog && screen == AppScreen.ONLINE_LOBBY,
       myUid = currentUser?.uid,
@@ -582,10 +617,15 @@ fun LudoRoyaleApp(
       activeWaitingRoomCode = onlineState.activeRoom?.takeIf { it.status == "waiting" && !it.isQuickMatch && !it.isTournamentMatch }?.roomCode,
       isBusy = socialBusy,
       statusMessage = socialStatusMessage,
+      suggestedPlayers = onlineSuggestedPlayers,
+      searchResults = playerSearchResults,
+      isSearching = playerSearchBusy,
+      onSearchPlayers = viewModel::searchPlayersForFriends,
       onSendFriendRequest = viewModel::sendFriendRequest,
       onRespondFriendRequest = viewModel::respondFriendRequest,
       onRemoveFriend = viewModel::removeFriend,
       onSendRoomInvite = viewModel::sendRoomInvite,
+      onChallengePlayer = viewModel::challengePlayer,
       onRespondRoomInvite = { inv, accept ->
         viewModel.respondRoomInvite(inv, accept)
         if (accept) showOnlineFriendsDialog = false
@@ -593,6 +633,7 @@ fun LudoRoyaleApp(
       onDismiss = {
         modalGuard.markDismissed()
         showOnlineFriendsDialog = false
+        viewModel.clearPlayerSearchResults()
       },
     )
   }

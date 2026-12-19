@@ -56,6 +56,9 @@ class InMemoryDocRef {
     if (!prev) throw new Error(`Document ${this.path} does not exist.`);
     this._db._store.set(this.path, { ...prev, ...clone(data) });
   }
+  async delete() {
+    this._db._store.delete(this.path);
+  }
 }
 
 class InMemoryCollectionRef {
@@ -114,14 +117,19 @@ class InMemoryDb {
       update: (docRef, data) => {
         pendingWrites.push({ op: "update", docRef, data: clone(data) });
       },
+      delete: (docRef) => {
+        pendingWrites.push({ op: "delete", docRef });
+      },
     };
     try {
       const result = await fn(tx);
       for (const w of pendingWrites) {
         if (w.op === "set") {
           await w.docRef.set(w.data, w.opts);
-        } else {
+        } else if (w.op === "update") {
           await w.docRef.update(w.data);
+        } else if (w.op === "delete") {
+          await w.docRef.delete();
         }
       }
       return result;

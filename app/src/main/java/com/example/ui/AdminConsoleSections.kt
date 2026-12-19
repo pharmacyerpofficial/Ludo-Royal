@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Public
@@ -106,6 +107,8 @@ fun AdminPlayerDetailsDialog(
   onSetAdRestriction: (targetUid: String, active: Boolean, startAtMs: Long, endAtMs: Long, reason: String) -> Unit,
   onOpenCoinsGrant: (uid: String) -> Unit,
   onToggleBlock: (uid: String) -> Unit,
+  onDeletePlayer: (uid: String) -> Unit = {},
+  isSelf: Boolean = false,
   onDismiss: () -> Unit,
 ) {
   if (detail == null && !isLoading) return
@@ -272,6 +275,30 @@ fun AdminPlayerDetailsDialog(
               ),
             ) {
               Text(if (detail.blocked) "Unblock" else "Block Account", fontWeight = FontWeight.Bold)
+            }
+          }
+
+          if (!isSelf) {
+            OutlinedButton(
+              onClick = { onDeletePlayer(detail.uid) },
+              enabled = !isBusy,
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("admin_detail_delete_button"),
+              border = BorderStroke(1.dp, RedPalette.highlight),
+              colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = RedPalette.primary.copy(alpha = 0.16f),
+                contentColor = RedPalette.highlight,
+              ),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.DeleteForever,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Delete Account Permanently", fontWeight = FontWeight.Bold)
             }
           }
 

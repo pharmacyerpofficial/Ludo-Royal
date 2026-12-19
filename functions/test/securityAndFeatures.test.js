@@ -742,3 +742,250 @@ test("friends list, room invites, LiveOps banner/notifications, and automated mo
   assert.equal(recap.myRanking.rank, 1);
   assert.equal(recap.myRanking.payoutCoins, 10000);
 });
+
+test("AFK turn protection: strike 1 auto-plays, manual move resets strikes, strike 2 converts player to bot", async () => {
+  const db = new InMemoryDb();
+  await seedBaseFixtures(db);
+
+  const roomCode = "AFK001";
+  const now0 = 10_000_000;
+  await db.collection("online_rooms").document(roomCode).set({
+    roomCode,
+    hostUid: "alice",
+    status: "waiting",
+    matchMode: "quick",
+    maxPlayers: 2,
+    memberUids: ["alice", "bob"],
+    members: [
+      { uid: "alice", name: "Alice", avatarId: 0, color: "RED" },
+      { uid: "bob", name: "Bob", avatarId: 1, color: "GREEN" },
+    ],
+    rules: {
+      needSixToLeaveHome: true,
+      tokensPerPlayer: 4,
+      diceCount: 1,
+      turnTimerSeconds: 20,
+      mustMoveIfAvailable: true,
+      extraTurnOnSix: true,
+    },
+    createdAtMs: now0,
+    updatedAtMs: now0,
+  });
+
+  await matchService.startOnlineMatch(db, "alice", { roomCode, nowMs: now0 });
+  const initialRoom = (await db.collection("online_rooms").document(roomCode).get()).data();
+  assert.equal(initialRoom.turnDeadlineMs, now0 + 20_000);
+
+  // Too early timeout must be rejected
+  await assert.rejects(
+    () => matchService.timeoutOnlineTurn(db, "bob", { roomCode, rngIntFn: () => 2, nowMs: now0 + 5_000 }),
+    /still active/
+  );
+
+  // Strike 1: Alice misses deadline -> auto-plays roll (2), advances turn to Bob
+  const strike1 = await matchService.timeoutOnlineTurn(db, "bob", {
+    roomCode,
+    rngIntFn: () => 2,
+    nowMs: now0 + 21_000,
+  });
+  assert.equal(strike1.strikes, 1);
+  assert.equal(strike1.convertedToBot, false);
+  assert.equal(strike1.timedOutUid, "alice");
+  assert.ok(strike1.events.some((e) => e.kind === "TURN_TIMEOUT_AUTOPLAY"));
+
+  // Manual action by Bob resets Bob's strike count and moves back to Alice
+  await matchService.rollOnlineDice(db, "bob", {
+    roomCode,
+    rngIntFn: () => 3,
+    nowMs: now0 + 25_000,
+  });
+  const afterBob = (await db.collection("online_rooms").document(roomCode).get()).data();
+  assert.equal(afterBob.missedTurnsByUid.bob || 0, 0);
+
+  // Strike 2: Alice misses again -> auto-plays AND converts Alice to bot
+  const strike2 = await matchService.timeoutOnlineTurn(db, "bob", {
+    roomCode,
+    rngIntFn: () => 2,
+    nowMs: (afterBob.turnDeadlineMs || now0 + 45_000) + 1_000,
+  });
+  assert.equal(strike2.strikes, 2);
+  assert.equal(strike2.convertedToBot, true);
+  assert.ok(strike2.events.some((e) => e.kind === "PLAYER_CONVERTED_TO_BOT"));
+  assert.ok(strike2.state.afkConvertedUids.includes("alice"));
+  const alicePlayer = strike2.state.players.find((p) => p.uid === "alice");
+  assert.equal(alicePlayer.isBot, true);
+});
+
+test("Social clubs & presence: create, join, chat cooldown, leadership transfer, empty close, and friend presence", async () => {
+  const db = new InMemoryDb();
+  await seedBaseFixtures(db);
+
+  // Seed mutual friendship between Alice and Bob
+  await db.collection("users").document("alice").collection("friends").document("bob").set({
+    uid: "bob",
+    displayName: "Bob",
+    avatarId: 1,
+    trophies: 2400,
+    leagueTitle: "Crown I",
+    sinceMs: 1000,
+  });
+
+  // Presence update & query
+  const tNow = 500_000;
+  await socialService.updatePresence(db, "bob", {
+    status: "in_match",
+    currentRoomCode: "RM42",
+    nowMs: tNow,
+  });
+  const friendsOnlineRes = await socialService.listFriendsWithPresence(db, "alice", { nowMs: tNow + 10_000 });
+  assert.equal(friendsOnlineRes.friends.length, 1);
+  assert.equal(friendsOnlineRes.friends[0].presenceStatus, "in_match");
+  assert.equal(friendsOnlineRes.friends[0].currentRoomCode, "RM42");
+
+  // Past 90s online window resolves to offline
+  const friendsExpiredRes = await socialService.listFriendsWithPresence(db, "alice", { nowMs: tNow + 120_000 });
+  assert.equal(friendsExpiredRes.friends[0].presenceStatus, "offline");
+
+  // Club lifecycle
+  const created = await socialService.createClub(db, "alice", {
+    name: "Royal Aces",
+    tag: "aces",
+    description: "Top trophy squad",
+    minTrophies: 500,
+    nowMs: tNow,
+  });
+  const club = created.club;
+  assert.equal(club.tag, "ACES");
+  assert.equal(club.memberCount, 1);
+
+  await socialService.joinClub(db, "bob", { clubId: club.id, nowMs: tNow + 1000 });
+  const listing = await socialService.listClubs(db, "alice", { query: "ACES", nowMs: tNow + 2000 });
+  assert.equal(listing.myClub.id, club.id);
+  assert.equal(listing.myClubMembers.length, 2);
+
+  // Club chat + 2s cooldown enforcement
+  const msg = await socialService.sendClubMessage(db, "alice", {
+    clubId: club.id,
+    text: "Welcome Bob!",
+    nowMs: tNow + 3000,
+  });
+  assert.equal(msg.text, "Welcome Bob!");
+  await assert.rejects(
+    () => socialService.sendClubMessage(db, "alice", { clubId: club.id, text: "Spam!", nowMs: tNow + 3500 }),
+    /moment/i
+  );
+
+  // Leader leaving transfers leadership to remaining member (Bob)
+  await socialService.leaveClub(db, "alice", { nowMs: tNow + 5000 });
+  const clubAfterAlice = (await db.collection("clubs").document(club.id).get()).data();
+  assert.equal(clubAfterAlice.leaderUid, "bob");
+  assert.equal(clubAfterAlice.memberCount, 1);
+
+  // Last member leaving removes/closes the club
+  await socialService.leaveClub(db, "bob", { nowMs: tNow + 6000 });
+  const clubAfterBob = await db.collection("clubs").document(club.id).get();
+  assert.equal(clubAfterBob.exists, false);
+});
+
+test("Deployment health probe & admin telemetry enforce admin authorization and aggregate counts", async () => {
+  const db = new InMemoryDb();
+  await seedBaseFixtures(db);
+  await db.collection("app_config").document("season_config").set({ currentSeasonKey: "2026-12" });
+
+  const health = await adminService.getSystemHealth(db, { nowMs: 123_456 });
+  assert.equal(health.ok, true);
+  assert.equal(health.firestoreOk, true);
+  assert.ok(health.version);
+  assert.ok(health.latencyMs >= 1);
+
+  await assert.rejects(
+    () => adminService.getAdminTelemetry(db, "bob", { nowMs: 123_456 }),
+    /PERMISSION_DENIED/
+  );
+
+  const telemetry = await adminService.getAdminTelemetry(db, "admin_1", { nowMs: 123_456 });
+  assert.equal(telemetry.deploymentChecks.firestoreOk, true);
+  assert.equal(telemetry.totalUsers, 4);
+  assert.ok(typeof telemetry.clubsCount === "number");
+  assert.ok(typeof telemetry.openReportsCount === "number");
+});
+
+test("Admin hard-delete and self account deletion purge docs and Auth user without leaving duplicates", async () => {
+  const db = new InMemoryDb();
+  await seedBaseFixtures(db);
+  await db.collection("users_private").document("bob").set({ countryCode: "US" });
+  await db.collection("users").document("alice").collection("friends").document("bob").set({ uid: "bob" });
+  await db.collection("users").document("bob").collection("friends").document("alice").set({ uid: "alice" });
+  await db.collection("users").document("bob").collection("inbox").document("n1").set({ title: "Hi" });
+
+  const deletedAuthUids = [];
+  const fakeAuthAdmin = {
+    deleteUser: async (uid) => {
+      deletedAuthUids.push(uid);
+    },
+  };
+
+  // Non-admin cannot delete other accounts
+  await assert.rejects(
+    () => adminService.deletePlayerAccount(db, "alice", "alice@ludo.test", { targetUid: "bob", authAdmin: fakeAuthAdmin }),
+    /PERMISSION_DENIED/
+  );
+
+  // Admin cannot delete self
+  await assert.rejects(
+    () => adminService.deletePlayerAccount(db, "admin_1", "admin@ludo.test", { targetUid: "admin_1", authAdmin: fakeAuthAdmin }),
+    /cannot delete your own/
+  );
+
+  // Admin hard-deletes Bob
+  const res = await adminService.deletePlayerAccount(db, "admin_1", "admin@ludo.test", {
+    targetUid: "bob",
+    reason: "Spam account",
+    authAdmin: fakeAuthAdmin,
+    nowMs: 500_000,
+  });
+  assert.equal(res.deleted, true);
+  assert.equal(res.authDeleted, true);
+  assert.deepEqual(deletedAuthUids, ["bob"]);
+  assert.equal((await db.collection("users").document("bob").get()).exists, false);
+  assert.equal((await db.collection("users_private").document("bob").get()).exists, false);
+  assert.equal((await db.collection("leaderboard").document("bob").get()).exists, false);
+  assert.equal((await db.collection("users").document("alice").collection("friends").document("bob").get()).exists, false);
+  assert.equal((await db.collection("users").document("bob").collection("inbox").document("n1").get()).exists, false);
+
+  // Self account deletion purges Carol cleanly
+  const selfRes = await adminService.deleteOwnAccount(db, "carol", { authAdmin: fakeAuthAdmin });
+  assert.equal(selfRes.deleted, true);
+  assert.equal((await db.collection("users").document("carol").get()).exists, false);
+  assert.equal((await db.collection("leaderboard").document("carol").get()).exists, false);
+  assert.ok(deletedAuthUids.includes("carol"));
+
+  // Legacy deleted-status docs are excluded from telemetry totals
+  await db.collection("users").document("ghost").set({ displayName: "Deleted Player", accountStatus: "deleted" });
+  const telemetry = await adminService.getAdminTelemetry(db, "admin_1", { nowMs: 500_000 });
+  assert.equal(telemetry.totalUsers, 2); // only alice and dave remain
+});
+
+test("socialService.searchPlayers matches name and Friend ID code while excluding self and deleted players", async () => {
+  const db = new InMemoryDb();
+  await seedBaseFixtures(db);
+  await db.collection("users").document("deleted_1").set({
+    userId: "deleted_1",
+    displayName: "Alice Ghost",
+    accountStatus: "deleted",
+  });
+  await db.collection("users").document("alice").collection("friends").document("dave").set({ uid: "dave" });
+
+  const byName = await socialService.searchPlayers(db, "alice", { query: "bo" });
+  assert.equal(byName.players.length, 1);
+  assert.equal(byName.players[0].uid, "bob");
+  assert.equal(byName.players[0].shortCode, "BOB");
+  assert.equal(byName.players[0].isFriend, false);
+
+  const all = await socialService.searchPlayers(db, "alice", { query: "" });
+  assert.ok(all.players.every((p) => p.uid !== "alice" && p.uid !== "deleted_1"));
+  const daveRow = all.players.find((p) => p.uid === "dave");
+  assert.equal(daveRow.isFriend, true);
+});
+
+

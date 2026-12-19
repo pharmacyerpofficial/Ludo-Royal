@@ -144,6 +144,11 @@ function isValidSeasonKey(key) {
 const BOT_BACKFILL_WAIT_MS = 20_000;
 const RECONNECT_GRACE_WINDOW_MS = 60_000;
 const QUICK_CHAT_COOLDOWN_MS = 1_500;
+const DEFAULT_ONLINE_TURN_TIMER_SECONDS = 20;
+const AFK_STRIKES_TO_BOT = 2;
+const CLUB_CHAT_COOLDOWN_MS = 2_000;
+const PRESENCE_ONLINE_WINDOW_MS = 90_000;
+const BACKEND_VERSION = "2.1.0";
 
 const QUICK_CHAT_PRESETS = Object.freeze({
   nice_roll: { id: "nice_roll", kind: "CHAT", label: "Nice roll!", emoji: "🎲" },
@@ -190,6 +195,11 @@ module.exports = {
   BOT_BACKFILL_WAIT_MS,
   RECONNECT_GRACE_WINDOW_MS,
   QUICK_CHAT_COOLDOWN_MS,
+  DEFAULT_ONLINE_TURN_TIMER_SECONDS,
+  AFK_STRIKES_TO_BOT,
+  CLUB_CHAT_COOLDOWN_MS,
+  PRESENCE_ONLINE_WINDOW_MS,
+  BACKEND_VERSION,
   QUICK_CHAT_PRESETS,
   tierForTrophies,
   currentUtcDayKey,

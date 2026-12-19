@@ -17,11 +17,13 @@ const {
 } = require("./constants");
 const {
   buildInitialStateFromRoom,
+  refreshTurnDeadline,
   applyRoll,
   applySelectDie,
   applyMove,
   applySkip,
   applyForfeitOrLeave,
+  applyTurnTimeout,
   chooseBotMove,
   buildRoomSettlement,
   evaluateQuickMatchCoins,
@@ -103,7 +105,7 @@ async function startOnlineMatch(db, uid, { roomCode, backfillBots = false, rngIn
     }
 
     const botCount = Math.max(0, Math.max(memberUids.length, maxPlayers) - memberUids.length);
-    const initialState = buildInitialStateFromRoom({ ...room, roomCode: code });
+    const initialState = buildInitialStateFromRoom({ ...room, roomCode: code }, nowMs);
     const eventsToWrite = [
       {
         kind: "MATCH_STARTED",
@@ -116,11 +118,14 @@ async function startOnlineMatch(db, uid, { roomCode, backfillBots = false, rngIn
         promotionName: "",
       },
     ];
-    const finalState = advanceBotTurnsInTx({
-      state: initialState,
-      events: eventsToWrite,
-      rngIntFn,
-    });
+    const finalState = refreshTurnDeadline(
+      advanceBotTurnsInTx({
+        state: initialState,
+        events: eventsToWrite,
+        rngIntFn,
+      }),
+      nowMs
+    );
 
     const presenceByUid = {};
     for (const mUid of memberUids) {
@@ -137,6 +142,10 @@ async function startOnlineMatch(db, uid, { roomCode, backfillBots = false, rngIn
       presenceByUid,
       graceDeadlineByUid: {},
       disconnectedUids: [],
+      turnStartedAtMs: finalState.turnStartedAtMs || 0,
+      turnDeadlineMs: finalState.turnDeadlineMs || 0,
+      missedTurnsByUid: finalState.missedTurnsByUid || {},
+      afkConvertedUids: finalState.afkConvertedUids || [],
       updatedAtMs: nowMs,
     });
 
@@ -195,6 +204,10 @@ async function applySettlementInTransaction({ tx, db, roomRef, room, nextState, 
   tx.update(roomRef, {
     ...settlement,
     seq: nextState.seq,
+    turnStartedAtMs: 0,
+    turnDeadlineMs: 0,
+    missedTurnsByUid: nextState.missedTurnsByUid || room.missedTurnsByUid || {},
+    afkConvertedUids: nextState.afkConvertedUids || room.afkConvertedUids || [],
     updatedAtMs: nowMs,
   });
 
@@ -389,15 +402,18 @@ async function executeMatchAction(db, uid, roomCode, actionFn, nowMs = Date.now(
     const stateSnap = await tx.get(stateRef);
     const prevState = stateSnap.exists
       ? stateSnap.data()
-      : buildInitialStateFromRoom({ ...room, roomCode: code });
+      : buildInitialStateFromRoom({ ...room, roomCode: code }, nowMs);
 
     const { state: afterHumanState, event, outcome } = actionFn(prevState, room);
     const eventsToWrite = [event];
-    const nextState = advanceBotTurnsInTx({
-      state: afterHumanState,
-      events: eventsToWrite,
-      rngIntFn,
-    });
+    const nextState = refreshTurnDeadline(
+      advanceBotTurnsInTx({
+        state: afterHumanState,
+        events: eventsToWrite,
+        rngIntFn,
+      }),
+      nowMs
+    );
 
     const nextPresence = { ...(room.presenceByUid || {}), [uid]: nowMs };
     const nextGrace = { ...(room.graceDeadlineByUid || {}), [uid]: 0 };
@@ -421,6 +437,10 @@ async function executeMatchAction(db, uid, roomCode, actionFn, nowMs = Date.now(
         presenceByUid: nextPresence,
         graceDeadlineByUid: nextGrace,
         disconnectedUids: nextDisconnected,
+        turnStartedAtMs: nextState.turnStartedAtMs || 0,
+        turnDeadlineMs: nextState.turnDeadlineMs || 0,
+        missedTurnsByUid: nextState.missedTurnsByUid || {},
+        afkConvertedUids: nextState.afkConvertedUids || [],
         updatedAtMs: nowMs,
       });
     }
@@ -489,6 +509,96 @@ function skipOnlineTurn(db, uid, { roomCode, rngIntFn, nowMs = Date.now() }) {
 
 function forfeitOnlineMatch(db, uid, { roomCode, rngIntFn, nowMs = Date.now() }) {
   return executeMatchAction(db, uid, roomCode, (prev) => applyForfeitOrLeave(prev, uid), nowMs, { rngIntFn });
+}
+
+async function timeoutOnlineTurn(db, uid, { roomCode, rngIntFn, nowMs = Date.now() }) {
+  const code = String(roomCode || "").trim().toUpperCase();
+  const roomRef = db.collection("online_rooms").document(code);
+  const stateRef = roomRef.collection("server_state").document("current");
+
+  return db.runTransaction(async (tx) => {
+    const roomSnap = await tx.get(roomRef);
+    if (!roomSnap.exists) throw new Error("Online room not found.");
+    const room = roomSnap.data() || {};
+    if (room.status !== "playing") {
+      throw new Error(`Match is ${room.status}, cannot timeout turn.`);
+    }
+    if (!Array.isArray(room.memberUids) || !room.memberUids.includes(uid)) {
+      throw new Error("You are not a member of this room.");
+    }
+
+    const stateSnap = await tx.get(stateRef);
+    const prevState = stateSnap.exists
+      ? stateSnap.data()
+      : buildInitialStateFromRoom({ ...room, roomCode: code }, nowMs);
+
+    const deadlineMs = Number(prevState.turnDeadlineMs || room.turnDeadlineMs || 0);
+    if (deadlineMs <= 0) {
+      throw new Error("Turn deadline is not active.");
+    }
+    if (nowMs < deadlineMs) {
+      const remSec = Math.ceil((deadlineMs - nowMs) / 1000);
+      throw new Error(`Turn timer still active (${remSec}s remaining).`);
+    }
+
+    const timeoutRes = applyTurnTimeout(prevState, rngIntFn, nowMs);
+    const eventsToWrite = [...timeoutRes.events];
+    const nextState = refreshTurnDeadline(
+      advanceBotTurnsInTx({
+        state: timeoutRes.state,
+        events: eventsToWrite,
+        rngIntFn,
+      }),
+      nowMs
+    );
+
+    let settlementResult = null;
+    if (nextState.phase === "FINISHED") {
+      settlementResult = await applySettlementInTransaction({
+        tx,
+        db,
+        roomRef,
+        room: { ...room, roomCode: code },
+        nextState,
+        nowMs,
+      });
+    } else {
+      tx.update(roomRef, {
+        seq: nextState.seq,
+        turnStartedAtMs: nextState.turnStartedAtMs || 0,
+        turnDeadlineMs: nextState.turnDeadlineMs || 0,
+        missedTurnsByUid: nextState.missedTurnsByUid || {},
+        afkConvertedUids: nextState.afkConvertedUids || [],
+        updatedAtMs: nowMs,
+      });
+    }
+
+    tx.set(stateRef, nextState);
+    for (const ev of eventsToWrite) {
+      const eventId = `ev_${String(ev.seq).padStart(4, "0")}_${randomUuid().slice(0, 6)}`;
+      tx.set(roomRef.collection("events").document(eventId), {
+        roomId: code,
+        memberUids: room.memberUids,
+        ...ev,
+        diceValues: ev.diceValues || [],
+        dieIndex: ev.dieIndex ?? 0,
+        tokenId: ev.tokenId ?? 0,
+        promotionName: ev.promotionName || "",
+        createdAtMs: nowMs,
+      });
+    }
+
+    return {
+      roomCode: code,
+      state: nextState,
+      strikes: timeoutRes.strikes,
+      convertedToBot: timeoutRes.convertedToBot,
+      timedOutUid: timeoutRes.timedOutUid,
+      timedOutColor: timeoutRes.timedOutColor,
+      events: eventsToWrite,
+      settlement: settlementResult?.settlement || null,
+    };
+  });
 }
 
 async function heartbeatRoom(db, uid, { roomCode, nowMs = Date.now() }) {
@@ -1165,6 +1275,7 @@ module.exports = {
   moveOnlineToken,
   skipOnlineTurn,
   forfeitOnlineMatch,
+  timeoutOnlineTurn,
   heartbeatRoom,
   markPlayerDisconnected,
   claimDisconnectForfeit,

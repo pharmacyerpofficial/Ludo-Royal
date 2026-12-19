@@ -762,19 +762,16 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("nav_play").performClick()
     composeTestRule.waitForIdle()
 
-    // Open dedicated Board Theme Menu from Play Hub header
-    composeTestRule.onNodeWithTag("hub_board_themes_button").performClick()
-    composeTestRule.mainClock.advanceTimeBy(250L)
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("board_theme_selector_dialog", useUnmergedTree = true).assertIsDisplayed()
-    composeTestRule.onNodeWithTag("signature_theme_card_board_classic_wood").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("signature_theme_card_board_futuristic_neon").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("signature_theme_card_board_royal_marble").assertIsDisplayed()
+    // Verify removed top-bar buttons stay hidden on Home (PLAY) tab
+    composeTestRule.onNodeWithTag("hub_back_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("hub_board_themes_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("hub_rules_button").assertDoesNotExist()
 
-    // Select Royal Marble & switch cleanly to Theme Studio -> Boards + Marble filter
-    composeTestRule.onNodeWithTag("signature_theme_card_board_royal_marble").performClick()
+    // Navigate to Theme Studio from the Shop tab
+    composeTestRule.onNodeWithTag("nav_shop").performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("board_theme_open_studio_button").performClick()
+    composeTestRule.onNodeWithTag("hub_rules_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("shop_open_studio_button").performClick()
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("tab_board_themes").performScrollTo().performClick()

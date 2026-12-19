@@ -9,6 +9,7 @@ import com.example.data.AdminAdAnalyticsRow
 import com.example.data.AdminAuditLogEntry
 import com.example.data.AdminOverviewSnapshot
 import com.example.data.AdminPlayerDetail
+import com.example.data.AdminTelemetrySnapshot
 import com.example.data.ArchivedSeasonRanking
 import com.example.data.ArchivedSeasonSummary
 import com.example.data.BackendApiClient
@@ -42,6 +43,8 @@ data class AdminUiState(
   val selectedSeasonRankings: List<ArchivedSeasonRanking> = emptyList(),
   val auditLogs: List<AdminAuditLogEntry> = emptyList(),
   val liveOpsBanner: LiveOpsBannerConfig = LiveOpsBannerConfig(),
+  val telemetrySnapshot: AdminTelemetrySnapshot? = null,
+  val isTelemetryLoading: Boolean = false,
 )
 
 class AdminViewModel(application: Application) : AndroidViewModel(application) {
@@ -90,6 +93,11 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
       val loadedBanner = runCatching {
         liveOpsRepository.observeAnnouncementBanner().firstOrNull()
       }.getOrNull() ?: cur.liveOpsBanner
+      val loadedTelemetry = if (backendApiClient.isConfigured()) {
+        backendApiClient.fetchAdminTelemetry().getOrElse { cur.telemetrySnapshot }
+      } else {
+        cur.telemetrySnapshot
+      }
 
       val result = repository.loadAdminOverview()
       result.onSuccess { snapshot ->
@@ -102,6 +110,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             auditLogs = loadedAuditLogs,
             adAnalyticsRows = loadedAnalytics,
             liveOpsBanner = loadedBanner,
+            telemetrySnapshot = loadedTelemetry,
           )
         }
       }.onFailure { err ->
@@ -420,6 +429,34 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun deletePlayer(targetUid: String, targetName: String, reason: String = "Deleted by admin") {
+    if (_uiState.value.isActionBusy) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isActionBusy = true, statusMessage = null, errorMessage = null) }
+      val result = repository.adminDeletePlayer(
+        targetUid = targetUid,
+        reason = reason,
+      )
+      result.onSuccess {
+        _uiState.update {
+          it.copy(
+            isActionBusy = false,
+            selectedPlayerDetail = if (it.selectedPlayerDetail?.uid == targetUid) null else it.selectedPlayerDetail,
+            statusMessage = "$targetName has been permanently deleted.",
+          )
+        }
+        refreshOverview()
+      }.onFailure { err ->
+        _uiState.update {
+          it.copy(
+            isActionBusy = false,
+            errorMessage = err.localizedMessage ?: "Failed to delete player account.",
+          )
+        }
+      }
+    }
+  }
+
   fun resolveReport(
     reportId: String,
     status: String,
@@ -464,6 +501,33 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
           it.copy(
             isActionBusy = false,
             errorMessage = err.localizedMessage ?: "Failed to update report.",
+          )
+        }
+      }
+    }
+  }
+
+  fun refreshTelemetry() {
+    if (_uiState.value.isTelemetryLoading) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isTelemetryLoading = true, errorMessage = null) }
+      backendApiClient.fetchAdminTelemetry().onSuccess { snap ->
+        _uiState.update {
+          it.copy(
+            isTelemetryLoading = false,
+            telemetrySnapshot = snap,
+            statusMessage = if (snap.firestoreOk) {
+              "Backend probe healthy (${snap.probeLatencyMs}ms)."
+            } else {
+              "Backend probe reported a Firestore issue."
+            },
+          )
+        }
+      }.onFailure { err ->
+        _uiState.update {
+          it.copy(
+            isTelemetryLoading = false,
+            errorMessage = err.localizedMessage ?: "Failed to run backend health probe.",
           )
         }
       }

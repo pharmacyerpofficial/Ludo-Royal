@@ -43,11 +43,13 @@ data class AdPlacementConfig(
     const val REWARDED_AD_COINS = 25
     const val MAX_REWARDED_ADS_PER_DAY = 3
 
+    private val AD_UNIT_ID_REGEX = Regex("^ca-app-pub-\\d{16}/\\d{10}$")
+
     fun normalizeMultiplier(raw: Double): Double = if (raw == 1.5) 1.5 else 2.0
 
     fun sanitizeAdUnitId(raw: String, fallback: String): String {
       val trimmed = raw.trim().take(80)
-      return trimmed.ifBlank { fallback }
+      return if (AD_UNIT_ID_REGEX.matches(trimmed)) trimmed else fallback
     }
   }
 }

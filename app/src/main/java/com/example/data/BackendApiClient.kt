@@ -33,6 +33,39 @@ data class BackendMatchActionResponse(
   val standingsUids: List<String>,
   val tokenProgressByColor: Map<String, List<Int>>,
   val rollOutcome: BackendRollOutcome? = null,
+  val strikes: Int = 0,
+  val convertedToBot: Boolean = false,
+  val timedOutUid: String = "",
+  val timedOutColor: String = "",
+  val turnDeadlineMs: Long = 0L,
+)
+
+data class SystemHealthSnapshot(
+  val ok: Boolean = false,
+  val version: String = "",
+  val firestoreOk: Boolean = false,
+  val enforceAppCheck: Boolean = false,
+  val admobSsvKeyConfigured: Boolean = false,
+  val latencyMs: Long = 0L,
+  val serverTimeMs: Long = 0L,
+)
+
+data class AdminTelemetrySnapshot(
+  val totalUsers: Int = 0,
+  val activeUsers24h: Int = 0,
+  val onlineNowCount: Int = 0,
+  val activeRooms: Int = 0,
+  val waitingRooms: Int = 0,
+  val openTournaments: Int = 0,
+  val clubsCount: Int = 0,
+  val openReportsCount: Int = 0,
+  val auditEvents24h: Int = 0,
+  val firestoreOk: Boolean = false,
+  val enforceAppCheck: Boolean = false,
+  val admobSsvKeyConfigured: Boolean = false,
+  val backendVersion: String = "",
+  val probeLatencyMs: Long = 0L,
+  val measuredAtMs: Long = 0L,
 )
 
 class BackendApiClient(
@@ -260,6 +293,180 @@ class BackendApiClient(
     return postJson("match/quickChat", payload).map { Unit }
   }
 
+  suspend fun timeoutTurn(roomCode: String): Result<BackendMatchActionResponse> {
+    val payload = JSONObject().put("roomCode", roomCode.trim().uppercase())
+    return postJson("match/timeoutTurn", payload).map(::parseMatchActionResponse)
+  }
+
+  suspend fun updatePresence(status: String, currentRoomCode: String = ""): Result<Unit> {
+    if (!isConfigured()) return Result.success(Unit)
+    val payload = JSONObject()
+      .put("status", status.trim().lowercase())
+      .put("currentRoomCode", currentRoomCode.trim().uppercase())
+    return postJson("social/presence", payload).map { Unit }
+  }
+
+  suspend fun fetchFriendsPresence(): Result<List<FriendRecord>> {
+    if (!isConfigured()) return Result.success(emptyList())
+    return postJson("social/friendsPresence", JSONObject()).map { data ->
+      val arr = data.optJSONArray("friends") ?: JSONArray()
+      (0 until arr.length()).mapNotNull { i ->
+        val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+        FriendRecord(
+          uid = obj.optString("uid", ""),
+          displayName = obj.optString("displayName", "Player"),
+          avatarId = obj.optInt("avatarId", 0),
+          trophies = obj.optInt("trophies", 0),
+          leagueTitle = obj.optString("leagueTitle", "Bronze III"),
+          sinceMs = obj.optLong("sinceMs", 0L),
+          presenceStatus = PresenceState.fromWire(obj.optString("presenceStatus", "offline")),
+          lastSeenAtMs = obj.optLong("lastSeenAtMs", 0L),
+          currentRoomCode = obj.optString("currentRoomCode", ""),
+          clubId = obj.optString("clubId", ""),
+          clubName = obj.optString("clubName", ""),
+        )
+      }
+    }
+  }
+
+  suspend fun listClubs(query: String = ""): Result<ClubFeedSnapshot> {
+    val payload = JSONObject().put("query", query.trim())
+    return postJson("social/listClubs", payload).map { data ->
+      val myClub = data.optJSONObject("myClub")?.let(::parseClubSummary)
+      val membersArr = data.optJSONArray("myClubMembers") ?: JSONArray()
+      val members = (0 until membersArr.length()).mapNotNull { i ->
+        membersArr.optJSONObject(i)?.let(::parseClubMember)
+      }
+      val msgsArr = data.optJSONArray("myClubMessages") ?: JSONArray()
+      val messages = (0 until msgsArr.length()).mapNotNull { i ->
+        msgsArr.optJSONObject(i)?.let(::parseClubMessage)
+      }
+      val openArr = data.optJSONArray("openClubs") ?: JSONArray()
+      val openClubs = (0 until openArr.length()).mapNotNull { i ->
+        openArr.optJSONObject(i)?.let(::parseClubSummary)
+      }
+      ClubFeedSnapshot(
+        myClub = myClub,
+        myClubMembers = members,
+        myClubMessages = messages,
+        openClubs = openClubs,
+        loadedAtMs = data.optLong("nowMs", System.currentTimeMillis()),
+      )
+    }
+  }
+
+  suspend fun createClub(
+    name: String,
+    tag: String,
+    description: String,
+    badgeId: String = "badge_royal_crest",
+    minTrophies: Int = 0,
+    isOpen: Boolean = true,
+  ): Result<ClubSummary> {
+    val payload = JSONObject()
+      .put("name", name.trim())
+      .put("tag", tag.trim().uppercase())
+      .put("description", description.trim())
+      .put("badgeId", badgeId.trim())
+      .put("minTrophies", minTrophies)
+      .put("isOpen", isOpen)
+    return postJson("social/createClub", payload).map { data ->
+      val clubObj = data.optJSONObject("club") ?: data
+      parseClubSummary(clubObj)
+    }
+  }
+
+  suspend fun joinClub(clubId: String): Result<ClubSummary> {
+    val payload = JSONObject().put("clubId", clubId.trim())
+    return postJson("social/joinClub", payload).map { data ->
+      val clubObj = data.optJSONObject("club") ?: data
+      parseClubSummary(clubObj)
+    }
+  }
+
+  suspend fun leaveClub(): Result<Unit> {
+    return postJson("social/leaveClub", JSONObject()).map { Unit }
+  }
+
+  suspend fun sendClubMessage(clubId: String, text: String): Result<ClubMessageRecord> {
+    val payload = JSONObject()
+      .put("clubId", clubId.trim())
+      .put("text", text.trim())
+    return postJson("social/sendClubMessage", payload).map(::parseClubMessage)
+  }
+
+  suspend fun fetchSystemHealth(): Result<SystemHealthSnapshot> {
+    return postJson("system/health", JSONObject()).map { d ->
+      SystemHealthSnapshot(
+        ok = d.optBoolean("ok", false),
+        version = d.optString("version", ""),
+        firestoreOk = d.optBoolean("firestoreOk", false),
+        enforceAppCheck = d.optBoolean("enforceAppCheck", false),
+        admobSsvKeyConfigured = d.optBoolean("admobSsvKeyConfigured", false),
+        latencyMs = d.optLong("latencyMs", 0L),
+        serverTimeMs = d.optLong("serverTimeMs", 0L),
+      )
+    }
+  }
+
+  suspend fun fetchAdminTelemetry(): Result<AdminTelemetrySnapshot> {
+    return postJson("admin/telemetry", JSONObject()).map { d ->
+      val checks = d.optJSONObject("deploymentChecks") ?: JSONObject()
+      AdminTelemetrySnapshot(
+        totalUsers = d.optInt("totalUsers", 0),
+        activeUsers24h = d.optInt("activeUsers24h", 0),
+        onlineNowCount = d.optInt("onlineNowCount", 0),
+        activeRooms = d.optInt("activeRooms", 0),
+        waitingRooms = d.optInt("waitingRooms", 0),
+        openTournaments = d.optInt("openTournaments", 0),
+        clubsCount = d.optInt("clubsCount", 0),
+        openReportsCount = d.optInt("openReportsCount", 0),
+        auditEvents24h = d.optInt("auditEvents24h", 0),
+        firestoreOk = checks.optBoolean("firestoreOk", false),
+        enforceAppCheck = checks.optBoolean("enforceAppCheck", false),
+        admobSsvKeyConfigured = checks.optBoolean("admobSsvKeyConfigured", false),
+        backendVersion = checks.optString("backendVersion", ""),
+        probeLatencyMs = checks.optLong("probeLatencyMs", 0L),
+        measuredAtMs = d.optLong("measuredAtMs", 0L),
+      )
+    }
+  }
+
+  suspend fun searchPlayers(query: String, limit: Int = 15): Result<List<PlayerSearchResult>> {
+    val payload = JSONObject()
+      .put("query", query.trim().take(48))
+      .put("limit", limit.coerceIn(1, 25))
+    return postJson("social/searchPlayers", payload).map { data ->
+      val arr = data.optJSONArray("players") ?: JSONArray()
+      (0 until arr.length()).mapNotNull { idx ->
+        val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+        val pUid = obj.optString("uid", "").trim()
+        if (pUid.isBlank()) return@mapNotNull null
+        PlayerSearchResult(
+          uid = pUid,
+          shortCode = obj.optString("shortCode", SocialRepository.formatFriendCode(pUid)),
+          displayName = obj.optString("displayName", "Player"),
+          avatarId = obj.optInt("avatarId", 0),
+          trophies = obj.optInt("trophies", 0),
+          leagueTitle = obj.optString("leagueTitle", "Bronze III"),
+          isFriend = obj.optBoolean("isFriend", false),
+          isPending = obj.optBoolean("isPending", false),
+        )
+      }
+    }
+  }
+
+  suspend fun deleteOwnAccount(): Result<Unit> {
+    return postJson("profile/deleteAccount", JSONObject()).map { Unit }
+  }
+
+  suspend fun adminDeletePlayer(targetUid: String, reason: String): Result<Unit> {
+    val payload = JSONObject()
+      .put("targetUid", targetUid.trim())
+      .put("reason", reason.trim().take(160))
+    return postJson("admin/deletePlayer", payload).map { Unit }
+  }
+
   suspend fun sendFriendRequest(targetUid: String): Result<Unit> {
     return postJson("social/sendFriendRequest", JSONObject().put("targetUid", targetUid.trim()))
       .map { Unit }
@@ -424,6 +631,49 @@ class BackendApiClient(
       standingsUids = standings,
       tokenProgressByColor = tokenProgressMap,
       rollOutcome = rollOutcome,
+      strikes = data.optInt("strikes", 0),
+      convertedToBot = data.optBoolean("convertedToBot", false),
+      timedOutUid = data.optString("timedOutUid", ""),
+      timedOutColor = data.optString("timedOutColor", ""),
+      turnDeadlineMs = state.optLong("turnDeadlineMs", 0L),
     )
   }
+
+  private fun parseClubSummary(obj: JSONObject): ClubSummary = ClubSummary(
+    id = obj.optString("id", ""),
+    name = obj.optString("name", ""),
+    tag = obj.optString("tag", ""),
+    description = obj.optString("description", ""),
+    badgeId = obj.optString("badgeId", "badge_royal_crest"),
+    leaderUid = obj.optString("leaderUid", ""),
+    leaderName = obj.optString("leaderName", ""),
+    minTrophies = obj.optInt("minTrophies", 0),
+    isOpen = obj.optBoolean("isOpen", true),
+    memberCount = obj.optInt("memberCount", 0),
+    totalTrophies = obj.optInt("totalTrophies", 0),
+    createdAtMs = obj.optLong("createdAtMs", 0L),
+  )
+
+  private fun parseClubMember(obj: JSONObject): ClubMemberRecord = ClubMemberRecord(
+    uid = obj.optString("uid", ""),
+    displayName = obj.optString("displayName", "Player"),
+    avatarId = obj.optInt("avatarId", 0),
+    role = obj.optString("role", "MEMBER"),
+    trophies = obj.optInt("trophies", 0),
+    leagueTitle = obj.optString("leagueTitle", "Bronze III"),
+    playerValue = obj.optInt("playerValue", 0),
+    presenceStatus = PresenceState.fromWire(obj.optString("presenceStatus", "offline")),
+    lastSeenAtMs = obj.optLong("lastSeenAtMs", 0L),
+  )
+
+  private fun parseClubMessage(obj: JSONObject): ClubMessageRecord = ClubMessageRecord(
+    id = obj.optString("id", ""),
+    clubId = obj.optString("clubId", ""),
+    senderUid = obj.optString("senderUid", ""),
+    senderName = obj.optString("senderName", "Member"),
+    senderRole = obj.optString("senderRole", "MEMBER"),
+    avatarId = obj.optInt("avatarId", 0),
+    text = obj.optString("text", ""),
+    createdAtMs = obj.optLong("createdAtMs", 0L),
+  )
 }

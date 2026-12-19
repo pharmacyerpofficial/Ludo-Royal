@@ -1,6 +1,6 @@
 "use strict";
 
-const { tierForTrophies } = require("./constants");
+const { tierForTrophies, BACKEND_VERSION, PRESENCE_ONLINE_WINDOW_MS } = require("./constants");
 const { calculatePlayerValue } = require("./playerValue");
 const { isAdRestrictionActive } = require("./adSsvService");
 const { normalizeSeasonConfig, runSeasonEndRollover } = require("./seasonService");
@@ -472,6 +472,238 @@ async function sendLiveOpsNotification(
   return payload;
 }
 
+async function getSystemHealth(db, { nowMs = Date.now() } = {}) {
+  const start = Date.now();
+  let firestoreOk = false;
+  try {
+    await db.collection("app_config").document("season_config").get();
+    firestoreOk = true;
+  } catch (_) {
+    firestoreOk = false;
+  }
+  const latencyMs = Math.max(1, Date.now() - start);
+  const enforceAppCheck = process.env.ENFORCE_APP_CHECK === "true";
+  const admobSsvKeyConfigured = Boolean(
+    process.env.ADMOB_SSV_KEYS_JSON || process.env.ADMOB_SSV_VERIFIER_URL
+  );
+  return {
+    ok: firestoreOk,
+    version: BACKEND_VERSION,
+    firestoreOk,
+    enforceAppCheck,
+    admobSsvKeyConfigured,
+    latencyMs,
+    serverTimeMs: nowMs,
+  };
+}
+
+async function deleteCollectionDocsInBatches(colRef, batchSize = 200) {
+  if (!colRef || typeof colRef.get !== "function") return 0;
+  let deleted = 0;
+  const snap = await colRef.get();
+  if (!snap || !snap.docs || snap.docs.length === 0) return 0;
+  for (let i = 0; i < snap.docs.length; i += batchSize) {
+    const chunk = snap.docs.slice(i, i + batchSize);
+    for (const d of chunk) {
+      await colRef.document(d.id).delete();
+      deleted++;
+    }
+  }
+  return deleted;
+}
+
+async function hardDeleteUserRecords(db, authAdmin, targetUid) {
+  const cleanTarget = String(targetUid || "").trim();
+  if (!cleanTarget) throw new Error("targetUid is required.");
+
+  const userRef = db.collection("users").document(cleanTarget);
+  const userSnap = await userRef.get();
+  const userData = userSnap.exists ? userSnap.data() || {} : {};
+  const clubId = String(userData.clubId || "").trim();
+
+  // Remove reciprocal friend docs before deleting user's own friends subcollection.
+  try {
+    const friendsSnap = await userRef.collection("friends").get();
+    for (const fDoc of (friendsSnap && friendsSnap.docs) || []) {
+      const friendUid = fDoc.id;
+      if (friendUid && friendUid !== cleanTarget) {
+        try {
+          await db.collection("users").document(friendUid).collection("friends").document(cleanTarget).delete();
+        } catch (_) {
+          // Ignore missing reciprocal friend doc
+        }
+      }
+    }
+  } catch (_) {
+    // Continue cleanup even if friends subcollection read fails
+  }
+
+  // Delete user subcollections
+  const subcollections = ["friends", "inbox", "trophy_history", "ad_events", "coin_ledger"];
+  for (const sub of subcollections) {
+    try {
+      await deleteCollectionDocsInBatches(userRef.collection(sub));
+    } catch (_) {
+      // Ignore missing/empty subcollection
+    }
+  }
+
+  // Clean up friend_requests and room_invites involving the user
+  for (const relCol of ["friend_requests", "room_invites"]) {
+    try {
+      const relColRef = db.collection(relCol);
+      const relSnap = await relColRef.where("participantUids", "array-contains", cleanTarget).get();
+      for (const rDoc of (relSnap && relSnap.docs) || []) {
+        await relColRef.document(rDoc.id).delete();
+      }
+    } catch (_) {
+      // Continue cleanup even if query unsupported in mock
+    }
+  }
+
+  // Clean up club membership if present
+  if (clubId) {
+    try {
+      const clubRef = db.collection("clubs").document(clubId);
+      const memberRef = clubRef.collection("members").document(cleanTarget);
+      await memberRef.delete();
+      const clubSnap = await clubRef.get();
+      if (clubSnap.exists) {
+        const clubData = clubSnap.data() || {};
+        const nextCount = Math.max(0, Number(clubData.memberCount || 1) - 1);
+        if (nextCount <= 0) {
+          await deleteCollectionDocsInBatches(clubRef.collection("members"));
+          await deleteCollectionDocsInBatches(clubRef.collection("messages"));
+          await clubRef.delete();
+        } else {
+          await clubRef.update({ memberCount: nextCount });
+        }
+      }
+    } catch (_) {
+      // Continue cleanup even if club already deleted
+    }
+  }
+
+  // Delete top-level user documents
+  await Promise.all([
+    db.collection("users_private").document(cleanTarget).delete().catch(() => {}),
+    db.collection("leaderboard").document(cleanTarget).delete().catch(() => {}),
+    userRef.delete().catch(() => {}),
+  ]);
+
+  let authDeleted = false;
+  if (authAdmin && typeof authAdmin.deleteUser === "function") {
+    try {
+      await authAdmin.deleteUser(cleanTarget);
+      authDeleted = true;
+    } catch (err) {
+      const code = err && err.code ? String(err.code) : "";
+      if (code !== "auth/user-not-found") {
+        // Record failure in return metadata without leaving ghost Firestore docs
+        authDeleted = false;
+      } else {
+        authDeleted = true;
+      }
+    }
+  }
+
+  return {
+    deleted: true,
+    targetUid: cleanTarget,
+    authDeleted,
+  };
+}
+
+async function deletePlayerAccount(
+  db,
+  adminUid,
+  adminEmail,
+  { targetUid, reason = "Deleted by admin", authAdmin = null, nowMs = Date.now() } = {}
+) {
+  await assertBackendAdmin(db, adminUid);
+  const cleanTarget = String(targetUid || "").trim();
+  if (!cleanTarget) throw new Error("targetUid is required.");
+  if (cleanTarget === adminUid) {
+    throw new Error("You cannot delete your own admin account from the player list.");
+  }
+
+  const userSnap = await db.collection("users").document(cleanTarget).get();
+  const targetName = userSnap.exists ? String((userSnap.data() || {}).displayName || "Player") : "Player";
+  const result = await hardDeleteUserRecords(db, authAdmin, cleanTarget);
+
+  await writeAuditLog(db, {
+    action: "ADMIN_DELETE_PLAYER",
+    adminUid,
+    adminEmail,
+    targetUid: cleanTarget,
+    details: {
+      targetName: targetName.slice(0, 40),
+      reason: String(reason || "Deleted by admin").slice(0, 160),
+      authDeleted: result.authDeleted,
+    },
+    nowMs,
+  });
+
+  return result;
+}
+
+async function deleteOwnAccount(db, uid, { authAdmin = null } = {}) {
+  const cleanUid = String(uid || "").trim();
+  if (!cleanUid) throw new Error("UNAUTHENTICATED: Missing user UID.");
+  return hardDeleteUserRecords(db, authAdmin, cleanUid);
+}
+
+async function getAdminTelemetry(db, adminUid, { nowMs = Date.now() } = {}) {
+  await assertBackendAdmin(db, adminUid);
+  const [health, usersSnap, roomsSnap, tourneysSnap, clubsSnap, reportsSnap, auditSnap] = await Promise.all([
+    getSystemHealth(db, { nowMs }),
+    db.collection("users").get(),
+    db.collection("online_rooms").get(),
+    db.collection("online_tournaments").get(),
+    db.collection("clubs").get(),
+    db.collection("player_reports").get(),
+    db.collection("admin_audit_logs").get(),
+  ]);
+
+  const users = usersSnap.docs
+    .map((d) => d.data() || {})
+    .filter((u) => u.accountStatus !== "deleted");
+  const rooms = roomsSnap.docs.map((d) => d.data() || {});
+  const tourneys = tourneysSnap.docs.map((d) => d.data() || {});
+  const reports = reportsSnap.docs.map((d) => d.data() || {});
+  const audits = auditSnap.docs.map((d) => d.data() || {});
+
+  const dayAgo = nowMs - 86_400_000;
+  const activeUsers24h = users.filter((u) => {
+    const seen = Number(u.lastSeenAtMs || u.updatedAtMs || 0);
+    return seen >= dayAgo;
+  }).length;
+  const onlineNowCount = users.filter((u) => {
+    const seen = Number(u.lastSeenAtMs || 0);
+    return seen > 0 && nowMs - seen <= PRESENCE_ONLINE_WINDOW_MS && u.presenceStatus !== "offline";
+  }).length;
+
+  return {
+    totalUsers: users.length,
+    activeUsers24h,
+    onlineNowCount,
+    activeRooms: rooms.filter((r) => r.status === "playing").length,
+    waitingRooms: rooms.filter((r) => r.status === "waiting").length,
+    openTournaments: tourneys.filter((t) => t.status === "open" || t.status === "active").length,
+    clubsCount: clubsSnap.docs.length,
+    openReportsCount: reports.filter((r) => r.status === "open").length,
+    auditEvents24h: audits.filter((a) => Number(a.createdAtMs || 0) >= dayAgo).length,
+    deploymentChecks: {
+      firestoreOk: health.firestoreOk,
+      enforceAppCheck: health.enforceAppCheck,
+      admobSsvKeyConfigured: health.admobSsvKeyConfigured,
+      backendVersion: health.version,
+      probeLatencyMs: health.latencyMs,
+    },
+    measuredAtMs: nowMs,
+  };
+}
+
 module.exports = {
   assertBackendAdmin,
   getAdminPlayerDetails,
@@ -483,4 +715,9 @@ module.exports = {
   updateAdPlacementsConfig,
   updateAnnouncementBanner,
   sendLiveOpsNotification,
+  getSystemHealth,
+  getAdminTelemetry,
+  hardDeleteUserRecords,
+  deletePlayerAccount,
+  deleteOwnAccount,
 };

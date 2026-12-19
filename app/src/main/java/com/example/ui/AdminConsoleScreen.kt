@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
@@ -129,11 +130,13 @@ fun AdminConsoleScreen(
   var activeSubTab by remember { mutableIntStateOf(AdminSubTab.PLAYERS.ordinal) }
   var coinTarget by remember { mutableStateOf<AdminPlayerSummary?>(null) }
   var blockTarget by remember { mutableStateOf<AdminPlayerSummary?>(null) }
+  var deleteTarget by remember { mutableStateOf<AdminPlayerSummary?>(null) }
 
   BackHandler {
     when {
       coinTarget != null -> coinTarget = null
       blockTarget != null -> blockTarget = null
+      deleteTarget != null -> deleteTarget = null
       uiState.selectedPlayerDetail != null -> adminViewModel.closePlayerDetails()
       else -> onBack()
     }
@@ -645,9 +648,11 @@ fun AdminConsoleScreen(
                       rank = index + 1,
                       player = player,
                       isBusy = uiState.isActionBusy,
+                      isSelf = player.uid == currentUser?.uid,
                       onOpenDetails = { adminViewModel.openPlayerDetails(player.uid) },
                       onGiveCoins = { coinTarget = player },
                       onToggleBlock = { blockTarget = player },
+                      onDelete = { deleteTarget = player },
                     )
                   }
                 }
@@ -675,6 +680,13 @@ fun AdminConsoleScreen(
                   )
                 }
               } else if (activeSubTab == AdminSubTab.LIVEOPS.ordinal) {
+                item(key = "admin_telemetry_panel") {
+                  AdminTelemetrySection(
+                    telemetry = uiState.telemetrySnapshot,
+                    isLoading = uiState.isTelemetryLoading,
+                    onRunHealthProbe = adminViewModel::refreshTelemetry,
+                  )
+                }
                 item(key = "admin_liveops_panel") {
                   AdminLiveOpsSection(
                     bannerConfig = uiState.liveOpsBanner,
@@ -817,6 +829,34 @@ fun AdminConsoleScreen(
         onToggleBlock = { targetUid ->
           blockTarget = overviewPlayers.firstOrNull { it.uid == targetUid }
         },
+        onDeletePlayer = { targetUid ->
+          deleteTarget = overviewPlayers.firstOrNull { it.uid == targetUid }
+            ?: uiState.selectedPlayerDetail?.let { d ->
+              AdminPlayerSummary(
+                uid = d.uid,
+                displayName = d.displayName,
+                avatarId = d.avatarId,
+                coins = d.coins,
+                gamesPlayed = d.gamesPlayed,
+                gamesWon = d.gamesWon,
+                onlineGamesPlayed = d.onlineGamesPlayed,
+                onlineWins = d.onlineWins,
+                trophies = d.trophies,
+                leagueTitle = d.leagueTitle,
+                totalPlayTimeSeconds = d.totalPlayTimeSeconds,
+                sessionsPlayed = d.sessionsPlayed,
+                avgSessionSeconds = 0L,
+                onlineNow = false,
+                lastActiveAtMs = 0L,
+                isOnlineRecentlyActive = false,
+                seasonKey = "",
+                blocked = d.blocked,
+                blockedReason = d.blockedReason,
+                accountStatus = d.accountStatus,
+              )
+            }
+        },
+        isSelf = uiState.selectedPlayerDetail?.uid == currentUser?.uid,
         onDismiss = adminViewModel::closePlayerDetails,
       )
     }
@@ -852,6 +892,22 @@ fun AdminConsoleScreen(
           blockTarget = null
         },
         onDismiss = { blockTarget = null },
+      )
+    }
+
+    deleteTarget?.let { target ->
+      AdminDeleteConfirmDialog(
+        player = target,
+        isBusy = uiState.isActionBusy,
+        onConfirm = { reason ->
+          adminViewModel.deletePlayer(
+            targetUid = target.uid,
+            targetName = target.displayName,
+            reason = reason,
+          )
+          deleteTarget = null
+        },
+        onDismiss = { deleteTarget = null },
       )
     }
   }
@@ -1008,9 +1064,11 @@ private fun AdminPlayerCard(
   rank: Int,
   player: AdminPlayerSummary,
   isBusy: Boolean,
+  isSelf: Boolean = false,
   onOpenDetails: () -> Unit,
   onGiveCoins: () -> Unit,
   onToggleBlock: () -> Unit,
+  onDelete: () -> Unit,
 ) {
   val (avatarIcon, avatarColor) = AVATAR_ICONS[player.avatarId.coerceIn(AVATAR_ICONS.indices)]
   val avatarPal = avatarColor.palette()
@@ -1180,6 +1238,25 @@ private fun AdminPlayerCard(
             text = if (player.blocked) "Unblock" else "Block",
             fontWeight = FontWeight.Bold,
           )
+        }
+
+        if (!isSelf) {
+          IconButton(
+            onClick = onDelete,
+            enabled = !isBusy,
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("admin_delete_player_${player.uid}"),
+            colors = IconButtonDefaults.iconButtonColors(
+              containerColor = RedPalette.primary.copy(alpha = 0.22f),
+              contentColor = RedPalette.highlight,
+            ),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.DeleteForever,
+              contentDescription = "Delete ${player.displayName}",
+            )
+          }
         }
       }
     }
@@ -1635,6 +1712,81 @@ private fun AdminBlockConfirmDialog(
         ),
       ) {
         Text(if (willBlock) "Block Player" else "Unblock Player", fontWeight = FontWeight.Bold)
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss, enabled = !isBusy) {
+        Text("Cancel", color = ArenaTextPrimary)
+      }
+    },
+  )
+}
+
+@Composable
+private fun AdminDeleteConfirmDialog(
+  player: AdminPlayerSummary,
+  isBusy: Boolean,
+  onConfirm: (reason: String) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var reasonText by remember(player.uid) { mutableStateOf("Deleted by admin") }
+
+  LudoModalDialog(
+    visible = true,
+    onDismissRequest = { if (!isBusy) onDismiss() },
+    title = {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.DeleteForever,
+          contentDescription = null,
+          tint = RedPalette.highlight,
+        )
+        Text(
+          text = "Delete ${player.displayName}?",
+          style = MaterialTheme.typography.titleLarge,
+          color = ArenaTextPrimary,
+        )
+      }
+    },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text = "This permanently removes their profile, leaderboard entry, friends, and backend account data. This action cannot be undone.",
+          style = MaterialTheme.typography.bodySmall,
+          color = ArenaTextSecondary,
+        )
+        OutlinedTextField(
+          value = reasonText,
+          onValueChange = { reasonText = it.take(160) },
+          label = { Text("Deletion Reason") },
+          colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = RedPalette.highlight,
+            unfocusedBorderColor = ArenaOutline,
+            focusedTextColor = ArenaTextPrimary,
+            unfocusedTextColor = ArenaTextPrimary,
+          ),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_delete_reason_input"),
+        )
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { onConfirm(reasonText) },
+        enabled = !isBusy,
+        modifier = Modifier
+          .height(48.dp)
+          .testTag("admin_confirm_delete_button"),
+        colors = ButtonDefaults.buttonColors(
+          containerColor = RedPalette.primary,
+          contentColor = Color.White,
+        ),
+      ) {
+        Text("Delete Forever", fontWeight = FontWeight.Bold)
       }
     },
     dismissButton = {
