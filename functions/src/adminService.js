@@ -207,6 +207,115 @@ async function adjustPlayerTrophies(db, adminUid, adminEmail, { targetUid, delta
   });
 }
 
+async function adjustPlayerCoins(db, adminUid, adminEmail, { targetUid, amount, note = "Admin adjustment", nowMs = Date.now(), authCtx = {} }) {
+  await assertBackendAdmin(db, adminUid, { email: adminEmail, ...authCtx });
+  const cleanTarget = String(targetUid || "").trim();
+  const numericAmount = Math.round(Number(amount || 0));
+  const cleanNote = String(note || "Admin adjustment").trim().slice(0, 48) || "Admin adjustment";
+  if (!cleanTarget) throw new Error("targetUid is required.");
+  if (!Number.isFinite(numericAmount) || numericAmount === 0 || numericAmount < -100000 || numericAmount > 100000) {
+    throw new Error("Coin adjustment amount must be non-zero between -100,000 and +100,000.");
+  }
+
+  const userRef = db.collection("users").doc(cleanTarget);
+  const lbRef = db.collection("leaderboard").doc(cleanTarget);
+  const txId = `admin_${nowMs}_${crypto.randomUUID().slice(0, 6)}`;
+  const ledgerRef = userRef.collection("coin_ledger").doc(txId);
+  const auditRef = db.collection("admin_audit_logs").doc(`audit_coins_${nowMs}_${crypto.randomUUID().slice(0, 6)}`);
+
+  return db.runTransaction(async (tx) => {
+    const uSnap = await tx.get(userRef);
+    if (!uSnap.exists) throw new Error("Player account not found.");
+    const uData = uSnap.data() || {};
+    const lbSnap = await tx.get(lbRef);
+    const lData = lbSnap.exists ? lbSnap.data() || {} : {};
+
+    const beforeCoins = Math.max(0, Number(uData.coins || 0));
+    const afterCoins = Math.min(10_000_000, Math.max(0, beforeCoins + numericAmount));
+    const appliedDelta = afterCoins - beforeCoins;
+    if (appliedDelta === 0) {
+      throw new Error("Coin balance is already at the allowed limit.");
+    }
+    const nextValue = calculatePlayerValue({ ...uData, coins: afterCoins }, lData);
+
+    tx.set(ledgerRef, {
+      txId,
+      userId: cleanTarget,
+      type: "ADMIN_COIN_GRANT",
+      delta: appliedDelta,
+      balanceBefore: beforeCoins,
+      balanceAfter: afterCoins,
+      unlockedItem: "",
+      unlockedBadge: "",
+      roomId: "",
+      tourneyId: "",
+      questId: cleanNote,
+      dayKey: "",
+      proofRoomIds: [],
+      createdAtMs: nowMs,
+    });
+    tx.update(userRef, {
+      coins: afterCoins,
+      lastLedgerTxId: txId,
+      playerValue: nextValue,
+      updatedAtMs: nowMs,
+    });
+    tx.set(auditRef, {
+      auditId: auditRef.id,
+      action: "ADMIN_COIN_GRANT",
+      adminUid,
+      adminEmail: String(adminEmail || ""),
+      targetUid: cleanTarget,
+      details: `${beforeCoins} -> ${afterCoins} (${appliedDelta >= 0 ? "+" : ""}${appliedDelta}): ${cleanNote}`,
+      createdAtMs: nowMs,
+    });
+
+    return {
+      targetUid: cleanTarget,
+      txId,
+      coinsBefore: beforeCoins,
+      coinsAfter: afterCoins,
+      appliedDelta,
+    };
+  });
+}
+
+async function setPlayerBlocked(db, adminUid, adminEmail, { targetUid, blocked, reason = "", nowMs = Date.now(), authCtx = {} }) {
+  await assertBackendAdmin(db, adminUid, { email: adminEmail, ...authCtx });
+  const cleanTarget = String(targetUid || "").trim();
+  const shouldBlock = blocked === true;
+  if (!cleanTarget) throw new Error("targetUid is required.");
+  if (shouldBlock && cleanTarget === adminUid) {
+    throw new Error("You cannot block your own admin account.");
+  }
+  const cleanReason = shouldBlock
+    ? String(reason || "Violated fair-play policy").trim().slice(0, 160) || "Violated fair-play policy"
+    : "";
+
+  const userRef = db.collection("users").doc(cleanTarget);
+  const auditRef = db.collection("admin_audit_logs").doc(`audit_block_${nowMs}_${crypto.randomUUID().slice(0, 6)}`);
+
+  return db.runTransaction(async (tx) => {
+    const uSnap = await tx.get(userRef);
+    if (!uSnap.exists) throw new Error("Player account not found.");
+    tx.update(userRef, {
+      blocked: shouldBlock,
+      blockedReason: cleanReason,
+      updatedAtMs: nowMs,
+    });
+    tx.set(auditRef, {
+      auditId: auditRef.id,
+      action: shouldBlock ? "PLAYER_BLOCKED" : "PLAYER_UNBLOCKED",
+      adminUid,
+      adminEmail: String(adminEmail || ""),
+      targetUid: cleanTarget,
+      details: shouldBlock ? `Blocked: ${cleanReason}` : "Unblocked player account",
+      createdAtMs: nowMs,
+    });
+    return { targetUid: cleanTarget, blocked: shouldBlock, blockedReason: cleanReason };
+  });
+}
+
 async function setPlayerAdRestriction(
   db,
   adminUid,
@@ -715,7 +824,7 @@ async function getAdminTelemetry(db, adminUid, { nowMs = Date.now(), authCtx = {
     onlineNowCount,
     activeRooms: rooms.filter((r) => r.status === "playing").length,
     waitingRooms: rooms.filter((r) => r.status === "waiting").length,
-    openTournaments: tourneys.filter((t) => t.status === "open" || t.status === "active").length,
+    openTournaments: tourneys.filter((t) => t.status === "waiting" || t.status === "playing").length,
     clubsCount: clubsSnap.docs.length,
     openReportsCount: reports.filter((r) => r.status === "open").length,
     auditEvents24h: audits.filter((a) => Number(a.createdAtMs || 0) >= dayAgo).length,
@@ -734,6 +843,8 @@ module.exports = {
   assertBackendAdmin,
   getAdminPlayerDetails,
   adjustPlayerTrophies,
+  adjustPlayerCoins,
+  setPlayerBlocked,
   setPlayerAdRestriction,
   getAdminAdAnalytics,
   updateSeasonConfig,

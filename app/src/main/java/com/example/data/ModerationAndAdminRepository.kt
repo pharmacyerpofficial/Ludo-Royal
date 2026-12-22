@@ -545,6 +545,17 @@ class ModerationAndAdminRepository(
       val ledgerRef = userRef.collection("coin_ledger").document(txId)
       val cleanNote = note.trim().ifBlank { "Admin adjustment" }.take(48)
 
+      if (backendApi.isConfigured()) {
+        val remote = backendApi.postJson(
+          "admin/adjustCoins",
+          JSONObject()
+            .put("targetUid", cleanTarget)
+            .put("amount", amount)
+            .put("note", cleanNote),
+        )
+        return remote.map { it.optInt("coinsAfter", 0) }
+      }
+
       val newBalance = db.runTransaction { tx ->
         val snap = tx.get(userRef)
         if (!snap.exists()) {
@@ -612,6 +623,15 @@ class ModerationAndAdminRepository(
       } else {
         ""
       }
+      if (backendApi.isConfigured()) {
+        return backendApi.postJson(
+          "admin/setBlocked",
+          JSONObject()
+            .put("targetUid", cleanTarget)
+            .put("blocked", blocked)
+            .put("reason", cleanReason),
+        ).map { }
+      }
       userRef.update(
         mapOf(
           "blocked" to blocked,
@@ -641,11 +661,10 @@ class ModerationAndAdminRepository(
         throw IllegalArgumentException("You cannot delete your own admin account.")
       }
       if (backendApi.isConfigured()) {
-        val backendRes = backendApi.adminDeletePlayer(
+        return backendApi.adminDeletePlayer(
           targetUid = cleanTarget,
           reason = reason.trim().ifBlank { "Deleted by admin" }.take(160),
         )
-        if (backendRes.isSuccess) return backendRes
       }
       // Fallback via admin-authorized Firestore delete rules when backend URL is unavailable or missing env config.
       val subcollections = listOf("friends", "inbox", "coin_ledger", "trophy_history", "ad_events")
@@ -834,16 +853,13 @@ class ModerationAndAdminRepository(
         throw IllegalArgumentException("Trophy delta must be non-zero between -10,000 and +10,000.")
       }
       if (backendApi.isConfigured()) {
-        val remoteResult = backendApi.postJson(
+        return backendApi.postJson(
           "admin/adjustTrophies",
           JSONObject()
             .put("targetUid", cleanTarget)
             .put("delta", delta)
             .put("reason", cleanReason),
-        )
-        if (remoteResult.isSuccess) {
-          return Result.success(remoteResult.getOrThrow().optInt("trophiesAfter", 0))
-        }
+        ).map { it.optInt("trophiesAfter", 0) }
       }
 
       val lbRef = db.collection("leaderboard").document(cleanTarget)
@@ -963,7 +979,7 @@ class ModerationAndAdminRepository(
               uid = uid,
               purpose = (d["purpose"] as? String) ?: "daily_coins",
               adUnitId = (d["adUnitId"] as? String).orEmpty(),
-              rewardCoins = (d["rewardCoins"] as? Number)?.toInt() ?: 0,
+              rewardCoins = ((d["coinsAwarded"] ?: d["rewardCoins"]) as? Number)?.toInt() ?: 0,
               createdAtMs = (d["createdAtMs"] as? Number)?.toLong() ?: 0L,
             ),
           )

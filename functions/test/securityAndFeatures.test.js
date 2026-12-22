@@ -1295,3 +1295,58 @@ test("rolling a 6 with zero legal moves grants bonus re-roll when extraTurnOnSix
   assert.equal(r2.state.phase, "WAITING_FOR_ROLL");
 });
 
+test("admin coin adjustment and block enforce admin permission, bounds, ledger, and audit logs", async () => {
+  const db = new InMemoryDb();
+  await seedBaseFixtures(db);
+
+  // Non-admin cannot adjust coins or block players
+  await assert.rejects(
+    () => adminService.adjustPlayerCoins(db, "bob", "bob@ludo.test", { targetUid: "alice", amount: 500, note: "Hack" }),
+    /PERMISSION_DENIED/
+  );
+  await assert.rejects(
+    () => adminService.setPlayerBlocked(db, "bob", "bob@ludo.test", { targetUid: "alice", blocked: true, reason: "Spoof" }),
+    /PERMISSION_DENIED/
+  );
+
+  // Verified admin adjusts Alice's coins (+250) with atomic coin_ledger + admin_audit_logs
+  const grant = await adminService.adjustPlayerCoins(db, "admin_1", "admin@ludo.test", {
+    targetUid: "alice",
+    amount: 250,
+    note: "Tournament bonus",
+    nowMs: 10000,
+  });
+  assert.equal(grant.coinsBefore, 500);
+  assert.equal(grant.coinsAfter, 750);
+  assert.equal(grant.appliedDelta, 250);
+
+  const ledgerDoc = (await db.collection("users").doc("alice").collection("coin_ledger").doc(grant.txId).get()).data();
+  assert.equal(ledgerDoc.type, "ADMIN_COIN_GRANT");
+  assert.equal(ledgerDoc.balanceAfter, 750);
+
+  // Out-of-bounds coin adjustment rejected
+  await assert.rejects(
+    () => adminService.adjustPlayerCoins(db, "admin_1", "admin@ludo.test", { targetUid: "alice", amount: 250000 }),
+    /between -100,000 and \+100,000/
+  );
+
+  // Admin cannot self-block, but can block & unblock players
+  await assert.rejects(
+    () => adminService.setPlayerBlocked(db, "admin_1", "admin@ludo.test", { targetUid: "admin_1", blocked: true }),
+    /cannot block your own admin account/
+  );
+  const blocked = await adminService.setPlayerBlocked(db, "admin_1", "admin@ludo.test", {
+    targetUid: "dave",
+    blocked: true,
+    reason: "Abusive chat",
+    nowMs: 10001,
+  });
+  assert.equal(blocked.blocked, true);
+
+  // Telemetry counts 'waiting' and 'playing' tournaments accurately
+  await db.collection("online_tournaments").doc("TRN1").set({ status: "waiting" });
+  await db.collection("online_tournaments").doc("TRN2").set({ status: "playing" });
+  await db.collection("online_tournaments").doc("TRN3").set({ status: "finished" });
+  const telemetry = await adminService.getAdminTelemetry(db, "admin_1", { nowMs: 10002 });
+  assert.equal(telemetry.openTournaments, 2);
+});

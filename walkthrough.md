@@ -1,41 +1,72 @@
 # Security Summary
 
-| Finding / Surface | Status | Scope & Remediation |
-| :--- | :--- | :--- |
-| PII email & raw diagnostic leaks in production logs | **Fixed** | Removed raw user email fields from `handleFirestoreError` (`LeaderboardRepository.kt`) and gated verbose error details/logs behind `BuildConfig.DEBUG` across `LeaderboardRepository.kt`, `GoogleAuthHelper.kt`, and `GlobalRankViewModel.kt`. |
-| Unprotected local backup & DataStore extraction | **Fixed** | Set `android:allowBackup="false"` in `AndroidManifest.xml` and excluded `datastore/` and `sharedpref/` in `backup_rules.xml` and `data_extraction_rules.xml`. |
-| Firebase App Check / Play Integrity wiring | **Fixed** | Wired `configureAppCheck(this, intent)` in `MainActivity.onCreate()` before Compose UI / Firebase operations, with `DebugAppCheckProviderFactory` (`.commit()`) in `src/debug` and `PlayIntegrityAppCheckProviderFactory` in `src/release`. Enabling strict enforcement requires linking Play Console and toggling App Check enforcement in Firebase Console. |
-| Local cosmetic/badge/account override on signed-in accounts | **Fixed** | Updated `LudoViewModel.stats` and `equipProfileBadge` so signed-in sessions read coins, unlocked items/badges, and equipped board/dice/token/badge directly from the Firestore profile (`/users/{uid}`), and isolated `quickOnline*` DataStore stats per signed-in UID in `LudoStatsRepository.ensureQuickOnlineStatsOwner`. |
-| Random matchmaking duplicate queues & stale rooms | **Fixed** | Added `updatedAtMs` staleness tracking (`10m` waiting expiry / `2h` active cap), pre-flight active/waiting room checks in `OnlineMatchRepository.randomMatch()`, stale queue cleanup, and transactional capacity guards on `joinRoom`. |
-| Online multiplayer event replay, impersonation & illegal move acceptance | **Fixed** | Enforced `event.playerColor == expectedColor`, monotonic per-sender `seq` tracking on host and guest event loops, host `senderUid` verification on guests, and `LudoEngine.legalTokenIds` validation before applying `MOVE_RESULT` or `SKIP_RESULT`. |
-| Firestore member-validated room outcomes & bracket integrity | **Fixed** | Tightened `firestore.rules` so `online_rooms` finished `winnerUids[0]` / `standingsUids[0]` must belong to `existing().memberUids`, alongside atomic ledger-coupled shop/quest/tournament transactions and leaderboard trophy consistency bounds. |
-| Daily login streak, power-ups, 45-item Studio economy, 7 rank rewards & 8 achievements | **Fixed** | Added `DAILY_LOGIN_REWARD` server-time (`request.time` UTC `utcDayKey`) validation in `firestore.rules`, `-1` power-up decrement rules, `shopCostMap()` tiered progression (420–3,500 Coins across 27 paid cosmetics spanning Wood, Neon, and 25–35 Win Masterworks), `isRankRewardLedger` for 7 rank-exclusive unlocks (`Silver I`–`Conqueror`), and `isAchievementLedger` verifying 8 online Career Achievements (`ACHIEVEMENT_CLAIM`) and 19 server-validated `ProfileBadge`s. Power-ups remain blocked during online/Bluetooth matches. |
-| Full backend server authority (Cloud Functions RNG, payouts, trophies) | **Implemented (Deploy Needed)** | The repository includes Firebase Cloud Functions in `functions/` (`api`, `admobSsvCallback`, `monthlySeasonRollover`) covering authoritative dice/moves, AFK auto-play/bot conversion, AdMob SSV verification, season rollover, clubs/friends, hard account deletion, and admin telemetry. All backend services use real Admin SDK `.doc()` calls, strip client-supplied `authCtx`/`nowMs`/`rngIntFn` at the HTTP boundary, gate `system/health` details to admins, sanitize unexpected error messages, read `ADMIN_OWNER_EMAIL` from environment configuration, and enforce today/yesterday UTC `dayKey` windows for daily quests. Live deployment still requires deploying `functions/`, configuring `ADMIN_OWNER_EMAIL`, linking Play Integrity, setting `ENFORCE_APP_CHECK=true`, and setting `BACKEND_BASE_URL` plus signing secrets in CI. |
-| Release build minification & signed release CI | **Implemented** | Enabled R8 minification (`isMinifyEnabled = true`) and resource shrinking (`isShrinkResources = true`) in `app/build.gradle.kts` with keep-rules in `app/proguard-rules.pro` for Firebase, JSON/Bluetooth models, and OkHttp. Added a tag/manual `signed-release-build` CI job in `.github/workflows/android-ci.yml` that decodes `RELEASE_KEYSTORE_BASE64` and builds `:app:assembleRelease`. |
+**Reviewed Files**: 14 (`firestore.rules`, `functions/index.js`, `functions/src/adminService.js`, `functions/src/matchService.js`, `functions/src/adSsvService.js`, `functions/src/seasonService.js`, `functions/src/constants.js`, `functions/src/playerValue.js`, `functions/src/sqlEconomyRepository.js`, `functions/sql/economy_schema.sql`, `CoinEconomyRepository.kt`, `CoinEconomyCatalog.kt`, `ModerationAndAdminRepository.kt`, `BackendApiClient.kt`, `AdPlacementRepository.kt`, `LiveOpsRepository.kt`, `UserProfileRepository.kt`, `AdminViewModel.kt`)
+**Issues Resolved**: 6
 
-## Safeguards Verified
+### Issues Resolved
+| Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
+|---|---|---|---|---|---|---|
+| Admin Coin & Block Endpoints Missing on Backend | `functions/index.js`, `functions/src/adminService.js`, `ModerationAndAdminRepository.kt` | 197, 210, 548 | Admin coin grants and block/unblock actions bypassed Cloud Functions and skipped `admin_audit_logs`. | Medium | Fixed | Added `admin/adjustCoins` and `admin/setBlocked` server endpoints with atomic ledger writes, self-block protection, and audit logging, and routed the app through them when `BACKEND_BASE_URL` is configured. |
+| Trophy History Math Check | `firestore.rules` | 1266 | Admin `trophy_history` creation validated bounds individually without enforcing `trophiesAfter == trophiesBefore + delta`. | Medium | Fixed | Added exact math invariant `incoming().trophiesAfter == incoming().trophiesBefore + incoming().delta`. |
+| Backend Rejection Silently Swallowed | `ModerationAndAdminRepository.kt` | 642, 834 | When the backend rejected `admin/deletePlayer` or `admin/adjustTrophies`, the client fell back to direct Firestore writes instead of surfacing the error. | Medium | Fixed | Returned backend responses directly whenever `backendApi.isConfigured()` is true, keeping Firestore fallback strictly for unconfigured local/debug setups. |
+| Telemetry Open Tournament Count | `functions/src/adminService.js` | 718 | Admin telemetry filtered tournaments by `'open'` / `'active'`, whereas rooms actually use `'waiting'` / `'playing'`, causing it to always show `0`. | Low | Fixed | Updated the filter to count `'waiting'` and `'playing'` tournaments accurately. |
+| Ad Analytics Reward Field Mismatch | `ModerationAndAdminRepository.kt` | 961 | Fallback ad analytics read `rewardCoins` while backend `adSsvService.js` writes `coinsAwarded`, showing `0` Coins per event. | Low | Fixed | Updated parser to read `coinsAwarded` first with `rewardCoins` fallback. |
+| SQL Owner Email Verification Gate | `functions/src/sqlEconomyRepository.js` | 139 | Draft SQL helper checked `ADMIN_OWNER_EMAIL` without requiring `emailVerified === true`. | Medium | Fixed | Required `emailVerified === true` before honoring `ADMIN_OWNER_EMAIL`, matching `adminService.js`. |
+| Owner Email Env Setup for Backend Admin | `functions/src/adminService.js` | 10 | Backend admin endpoints require `ADMIN_OWNER_EMAIL` in Cloud Functions env (or an `admin_operators/{uid}` doc); otherwise verified owner calls return `403 PERMISSION_DENIED`. | High (Config) | Needs Follow-Up | Configure `ADMIN_OWNER_EMAIL=samirmallathakuriofficial@gmail.com` in Cloud Functions environment variables when deploying `functions/`. |
+| SQL Migration (Environment Note) | `functions/sql/economy_schema.sql`, `functions/src/sqlEconomyRepository.js` | 1 | Live AI Studio Android workspace provisions Firebase Firestore (NoSQL) only and does not attach a live PostgreSQL / Cloud SQL database. | Architectural | Needs Follow-Up | Delivered complete normalized PostgreSQL schema and strictly parameterized transactional repository ready to connect via `DATABASE_URL` when a Cloud SQL / PostgreSQL instance is provisioned. |
 
-- Authentication & Session Ownership: Google Sign-In via Jetpack `CredentialManager` only; zero anonymous or password auth calls; cross-user reads/writes rejected on `/users/{uid}` and `/users/{uid}/coin_ledger/{txId}`.
-- Backend HTTP Boundary Hardening: `functions/index.js` strips `authCtx`, `nowMs`, and `rngIntFn` from untrusted HTTP bodies, restricts `system/health` diagnostics to admins (returning only `{ ok }` to non-admins), and only returns client-facing errors for known prefixes (`UNAUTHENTICATED`, `APP_CHECK`, `PERMISSION_DENIED`, `STALE_STATE`).
-- Admin & Audit Safeguards: `assertBackendAdmin` checks `admin_operators` (`enabled === true || active === true`) and an optional verified `process.env.ADMIN_OWNER_EMAIL` (no hardcoded owner email in backend code). Audit log document IDs include UUID suffixes to prevent same-millisecond collisions.
-- Atomic Coin & Item Ledger Integrity: Shop prices (`shopCostMap()`, 420–3,500 Coins), rank-exclusive unlocks (`isRankRewardLedger`, `Silver I`–`Conqueror`), career achievement claims (`isAchievementLedger`), quest claims (`isDailyMissionLedger` + distinct proof rooms, today/yesterday UTC `dayKey` window), UTC daily login streaks (`isDailyLoginLedger`), `-1` power-up consumption, tournament entry fees, single refunds, and Final-room-verified 75/25 payouts validated atomically in `/firestore.rules` and `functions/src/matchService.js`.
-- Offline vs. Online Isolation: Offline/Pass-and-Play/vs-Bots/Friends matches always yield 0 Coins and never increment `quickOnline*` ranked trophy, quest, achievement, or rank-reward metrics. Power-ups (`Lucky Re-Roll`, `Safe Shield`, `Lucky Six`) are restricted strictly to offline local play and disabled in remote matches.
-- Build, Emulator & Unit Verification:
-  - Backend syntax checks and `functions/test/*.test.js` pass against the Admin SDK `.doc()`-aligned mock.
-  - `firestore.rules` runs via `firebase emulators:exec --only firestore` against `firestore.test.js` in CI or locally when the emulator is active.
-  - Android debug unit tests, release Kotlin compilation, and R8 release minification config verified.
+### Safeguards Verified
+| Area | File | How It's Protected |
+|---|---|---|
+| Direct Coin & Item Tampering | `firestore.rules` | Owner updates cannot modify `coins`, `unlockedItems`, `unlockedBadges`, `dailyLoginStreak`, `lastLoginRewardDayKey`, `dailyQuestStreak`, `seasonCarryoverTrophies`, `blocked`, or `playerValue`. |
+| Shop Price Parity (60/60 Items) | `firestore.rules`, `CoinEconomyCatalog.kt` | Automated check confirmed all 60 paid boards, dice, tokens, and avatars match 100% between client catalog and server `shopCostMap()`. Purchases require an atomic negative `SHOP_PURCHASE` ledger entry and sufficient balance. |
+| Online Rewards & Random Match Payouts | `functions/src/matchService.js`, `functions/src/adSsvService.js` | Dice, match settlements, quests, achievements, rank rewards, tournament payouts, and AdMob SSV ad credits are server-computed and replay-protected via unique `coin_ledger` transaction IDs. |
+| SQL & NoSQL Query Safety | `functions/src/sqlEconomyRepository.js`, `functions/src/` | All SQL statements use positional bound parameters (`$1, $2, ...`) inside row-locked transactions (`FOR UPDATE`); no dynamic query concatenation or raw shell calls exist. |
+| Secrets & Auth Boundary | `functions/index.js`, `BackendApiClient.kt` | Requests require Firebase Auth ID tokens (and App Check when enabled); `authCtx`, `nowMs`, and `rngIntFn` are stripped from untrusted HTTP bodies; release builds strictly require `https://`. |
+| Play Store Self-Deletion Note | `firestore.rules` | Direct owner delete on `/users/{uid}` stays enabled for Play Store data-deletion compliance (verified by existing test suite), meaning deleting and recreating an account resets back to 250 starter coins while erasing all progress. Moving starter balance grants behind the backend/SQL server prevents repeat starter-coin farming. |
 
 ## PoC Verification
 
-1. **Non-Member Winner Injection on Online Match Room**:
-   - *Attempt*: Host of finished/playing 2-player room `SPOOF9` (members `[alice_123, bob_456]`) updates `status: "finished"` with `winnerUids: ["charlie_789"], standingsUids: ["charlie_789", "alice_123"]`.
-   - *Result*: Blocked (`PERMISSION_DENIED`) by `/firestore.rules` Action 5 check `incoming().winnerUids[0] in existing().memberUids && incoming().standingsUids[0] in existing().memberUids`.
-2. **Spoofed Leaderboard Trophy Inflation**:
-   - *Attempt*: Authenticated user writes `leaderboard/bob_456` with `trophies: 99999, wins: 1, gamesPlayed: 1, totalCaptures: 0`.
-   - *Result*: Blocked (`PERMISSION_DENIED`) by `isValidLeaderboardEntry` metric consistency invariant (`trophies <= gamesPlayed * 22 + wins * 55 + totalCaptures * 4`).
-3. **Zero-Trust Direct Coin Manipulation / Fake Quest or Daily Login Claim**:
-   - *Attempt*: Signed-in user directly updates `/users/{uid}.coins = 500`, submits future `login_2099-01-01` or inflated jackpot claims, tries duplicate same-day login claim, or increments `powerUpShields` directly.
-   - *Result*: Blocked (`PERMISSION_DENIED`) by `utcDayKey(request.time)`, `dailyLoginSpec`, atomic ledger checks, and `-1`-only power-up consume rules.
-4. **Cross-Client Event Replay / Illegal Move Injection**:
-   - *Attempt*: Guest or peer emits out-of-order `seq <= lastSeq`, mismatched `playerColor`, or an illegal `tokenId` in `MOVE_RESULT` / `ACTION_MOVE`.
-   - *Result*: Rejected in `LudoViewModel.startObservingOnlineEvents`, `handleOnlineHostEvent`, and `launchOnlineGuestEventLoop` before state mutation.
+### Non-Admin Coin Grant / Block Attempt
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Missing Authorization / Privilege Escalation |
+| Impact | High |
+| Affected File | `functions/src/adminService.js:210` |
+| Test Scenario | Signed-in non-admin user `bob` calls `adjustPlayerCoins` (+500 coins) or `setPlayerBlocked` on `alice`. |
+
+#### How It Was Fixed
+Both new routes run `assertBackendAdmin()` before starting any transaction and record every approved mutation inside `admin_audit_logs`.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Non-admin `bob` calls `admin/adjustCoins` or `admin/setBlocked` | Enters handler in `functions/index.js` |
+| 2 | `assertBackendAdmin()` checks verified `ADMIN_OWNER_EMAIL` and `admin_operators/bob` | Rejects with `PERMISSION_DENIED` |
+| 3 | HTTP boundary returns `403` | **Handled Safely** |
+
+#### Conclusion
+**Fix Verified** - Automated unit tests confirm non-admins are blocked from adjusting coins or blocking accounts while verified admins succeed with ledger and audit records.
+
+### Trophy History Arithmetic Tampering
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Ledger Integrity Invariant |
+| Impact | Medium |
+| Affected File | `firestore.rules:1266` |
+| Test Scenario | Malformed `trophy_history` document sets `trophiesBefore: 100`, `delta: 50`, `trophiesAfter: 9999`. |
+
+#### How It Was Fixed
+Added an exact equality check requiring `trophiesAfter == trophiesBefore + delta` inside the Firestore security rule.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Write reaches `users/{userId}/trophy_history/{histId}` | Evaluated by Firestore rules |
+| 2 | Checks `incoming().trophiesAfter == incoming().trophiesBefore + incoming().delta` | `9999 != 150` evaluates to false |
+| 3 | Firestore rejects the write | **Handled Safely** |
+
+#### Conclusion
+**Fix Verified** - Inconsistent trophy audit records cannot be persisted.

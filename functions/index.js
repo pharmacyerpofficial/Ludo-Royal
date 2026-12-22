@@ -194,6 +194,12 @@ exports.api = onRequest(async (req, res) => {
       case "admin/adjustTrophies":
         data = await adminService.adjustPlayerTrophies(db, uid, email, { ...body, authCtx });
         break;
+      case "admin/adjustCoins":
+        data = await adminService.adjustPlayerCoins(db, uid, email, { ...body, authCtx });
+        break;
+      case "admin/setBlocked":
+        data = await adminService.setPlayerBlocked(db, uid, email, { ...body, authCtx });
+        break;
       case "admin/adRestriction":
         data = await adminService.setPlayerAdRestriction(db, uid, email, { ...body, authCtx });
         break;

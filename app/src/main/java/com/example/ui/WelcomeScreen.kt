@@ -1,6 +1,12 @@
 package com.example.ui
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -61,10 +67,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -134,7 +142,27 @@ fun WelcomeScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(18.dp),
       ) {
-        // Hero Showcase framed inside chunky sunny-gold toy-box border with crown & dice corner accents
+        // Hero Showcase framed inside chunky sunny-gold toy-box border featuring the new Ludo Royale logo emblem
+        val floatTransition = rememberInfiniteTransition(label = "welcome_logo_float")
+        val emblemFloatY by floatTransition.animateFloat(
+          initialValue = -3.5f,
+          targetValue = 3.5f,
+          animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+          ),
+          label = "emblem_float_y",
+        )
+        val emblemTilt by floatTransition.animateFloat(
+          initialValue = -2.0f,
+          targetValue = 2.0f,
+          animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+          ),
+          label = "emblem_tilt",
+        )
+
         SunnyGoldToyFrame(
           modifier = Modifier.fillMaxWidth(),
           cornerRadius = 32.dp,
@@ -143,7 +171,7 @@ fun WelcomeScreen(
           Box(
             modifier = Modifier
               .fillMaxWidth()
-              .height(228.dp)
+              .height(258.dp)
               .clip(RoundedCornerShape(26.dp))
               .background(ArenaSurfaceElevated),
           ) {
@@ -162,30 +190,44 @@ fun WelcomeScreen(
                 .background(
                   Brush.verticalGradient(
                     colors = listOf(
-                      Color.Transparent,
-                      Color(0xEEFFFDF7),
+                      Color(0x332071F8),
+                      Color(0xCCFFFDF7),
+                      Color(0xF5FFFDF7),
                     ),
                   ),
                 ),
             )
             Column(
               modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(18.dp),
+                .align(Alignment.Center)
+                .padding(horizontal = 18.dp, vertical = 14.dp),
               horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-              Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                PlayerColor.CLASSIC_COLORS.forEach { color ->
-                  Box(
-                    modifier = Modifier
-                      .size(14.dp)
-                      .clip(CircleShape)
-                      .background(color.palette().primary)
-                      .border(2.5.dp, Color.White, CircleShape),
-                  )
-                }
+              Box(
+                modifier = Modifier
+                  .size(108.dp)
+                  .graphicsLayer {
+                    translationY = emblemFloatY.dp.toPx()
+                    rotationZ = emblemTilt
+                  }
+                  .shadow(elevation = 14.dp, shape = RoundedCornerShape(30.dp), ambientColor = Color(0x441E3A8A), spotColor = Color(0x661E3A8A))
+                  .clip(RoundedCornerShape(30.dp))
+                  .background(Color(0xFF2071F8))
+                  .border(4.dp, Color.White, RoundedCornerShape(30.dp))
+                  .padding(3.dp)
+                  .clip(RoundedCornerShape(27.dp))
+                  .border(2.5.dp, ToyboxSunnyGoldFill, RoundedCornerShape(27.dp))
+                  .testTag("welcome_logo_emblem"),
+                contentAlignment = Alignment.Center,
+              ) {
+                Image(
+                  painter = painterResource(id = R.drawable.ic_ludo_emblem),
+                  contentDescription = "Ludo Royale logo",
+                  contentScale = ContentScale.Crop,
+                  modifier = Modifier.fillMaxSize(),
+                )
               }
-              Spacer(modifier = Modifier.height(6.dp))
+              Spacer(modifier = Modifier.height(10.dp))
               OutlinedCandyText(
                 text = stringResource(R.string.app_name),
                 fontSize = 34.sp,
@@ -193,13 +235,29 @@ fun WelcomeScreen(
                 outlineColor = Color(0xFF92400E),
                 outlineWidthPx = 7f,
               )
-              Text(
-                text = "2–4 Player Classic Tabletop Ludo",
-                style = MaterialTheme.typography.bodyMedium,
-                color = ToyboxStickerInk,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-              )
+              Spacer(modifier = Modifier.height(2.dp))
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                PlayerColor.CLASSIC_COLORS.forEach { color ->
+                  Box(
+                    modifier = Modifier
+                      .size(10.dp)
+                      .clip(CircleShape)
+                      .background(color.palette().primary)
+                      .border(1.8.dp, Color.White, CircleShape),
+                  )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                  text = "2–4 Player Classic Tabletop Ludo",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = ToyboxStickerInk,
+                  fontWeight = FontWeight.Bold,
+                  textAlign = TextAlign.Center,
+                )
+              }
             }
           }
         }

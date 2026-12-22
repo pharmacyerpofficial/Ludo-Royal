@@ -1263,6 +1263,7 @@ service cloud.firestore {
                          incoming().trophiesAfter is int &&
                          incoming().trophiesAfter >= 0 &&
                          incoming().trophiesAfter <= 1000000 &&
+                         incoming().trophiesAfter == incoming().trophiesBefore + incoming().delta &&
                          incoming().reason is string &&
                          incoming().reason.size() >= 3 &&
                          incoming().reason.size() <= 180 &&
