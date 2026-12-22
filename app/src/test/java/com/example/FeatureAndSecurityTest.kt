@@ -19,6 +19,7 @@ import com.example.data.AdminPlayerDetail
 import com.example.data.AdminPlayerSummary
 import com.example.data.AdminTelemetrySnapshot
 import com.example.data.ArchivedSeasonRanking
+import com.example.data.BackendApiClient
 import com.example.data.ClubFeedSnapshot
 import com.example.data.ClubMemberRecord
 import com.example.data.ClubMessageRecord
@@ -312,6 +313,7 @@ class FeatureAndSecurityTest {
           onResetStats = {},
           adConfig = AdPlacementConfig(adsEnabled = true, rewardedCoinsEnabled = true),
           rewardedAdReady = false,
+          isOnline = true,
         )
       }
     }
@@ -655,6 +657,48 @@ class FeatureAndSecurityTest {
   }
 
   @Test
+  fun `backend api client enforces https in release builds and allows http in debug builds`() = kotlinx.coroutines.test.runTest {
+    val debugHttpClient = BackendApiClient(
+      baseUrlProvider = { "http://127.0.0.1:5001/demo/us-central1/api" },
+      isDebugBuild = true,
+    )
+    assertTrue(debugHttpClient.isConfigured())
+
+    val releaseHttpClient = BackendApiClient(
+      baseUrlProvider = { "http://127.0.0.1:5001/demo/us-central1/api" },
+      isDebugBuild = false,
+    )
+    assertFalse(releaseHttpClient.isConfigured())
+
+    val releaseHttpsClient = BackendApiClient(
+      baseUrlProvider = { "https://us-central1-demo.cloudfunctions.net/api" },
+      isDebugBuild = false,
+    )
+    assertTrue(releaseHttpsClient.isConfigured())
+
+    var tokenFetcherCalled = false
+    val debugGate = ProductionSecurityGate.verifyAndEvaluate(
+      backendApi = debugHttpClient,
+      isReleaseBuild = false,
+      tokenFetcher = {
+        tokenFetcherCalled = true
+        "token"
+      },
+    )
+    assertFalse(debugGate.blocked)
+    assertTrue(debugGate.backendUrlConfigured)
+    assertFalse(tokenFetcherCalled)
+
+    val releaseHttpGate = ProductionSecurityGate.verifyAndEvaluate(
+      backendApi = debugHttpClient,
+      isReleaseBuild = true,
+      tokenFetcher = { "token" },
+    )
+    assertTrue(releaseHttpGate.blocked)
+    assertFalse(releaseHttpGate.backendUrlConfigured)
+  }
+
+  @Test
   fun `game screen shows quick chat bar, floating emote bubble, reconnect grace forfeit, and rematch button`() {
     val config = MatchConfig(
       playerCount = 2,
@@ -814,6 +858,7 @@ class FeatureAndSecurityTest {
           liveOpsBanner = banner,
           inboxItems = inbox,
           unreadInboxCount = 1,
+          isOnline = true,
         )
       }
     }
@@ -824,6 +869,79 @@ class FeatureAndSecurityTest {
     composeRule.onNodeWithTag("hub_inbox_button", useUnmergedTree = true).assertDoesNotExist()
     composeRule.onNodeWithTag("hub_friends_button", useUnmergedTree = true).assertDoesNotExist()
     composeRule.onNodeWithTag("hub_admin_console_button", useUnmergedTree = true).assertDoesNotExist()
+  }
+
+  @Test
+  fun `play hub hides online modes clubs banner coins and ads when offline`() {
+    val banner = LiveOpsBannerConfig(
+      enabled = true,
+      title = "Weekend Event",
+      message = "Play online!",
+      severity = "event",
+      ctaLabel = "Go Online",
+      ctaTarget = "online",
+    )
+    val activeTab = androidx.compose.runtime.mutableStateOf(HubTab.PLAY)
+    composeRule.setContent {
+      LudoRoyaleTheme {
+        PlayHubScreen(
+          activeTab = activeTab.value,
+          stats = LudoStats(
+            profileName = "Alice",
+            coins = 500,
+            isBackendEconomySynced = true,
+          ),
+          isBackendAdminVerified = true,
+          adConfig = AdPlacementConfig(adsEnabled = true, rewardedCoinsEnabled = true),
+          rewardedAdReady = true,
+          liveOpsBanner = banner,
+          isOnline = false,
+          onSelectTab = { activeTab.value = it },
+          onBackToWelcome = {},
+          onOpenOfflineSetup = {},
+          onOpenOnline = {},
+          onOpenBluetooth = {},
+          onOpenRules = {},
+          onToggleMusic = {},
+          onToggleSound = {},
+          onToggleVibration = {},
+          onPurchaseOrEquipShopItem = { _, _, _ -> },
+          onResetStats = {},
+        )
+      }
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("hub_offline_badge", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("hub_coins_pill", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithTag("hub_inbox_button", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithTag("hub_friends_button", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithTag("hub_admin_console_button", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithTag("liveops_announcement_banner", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithTag("nav_stats", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithTag("nav_rank", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithTag("hub_mode_bots", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("hub_mode_pass_and_play", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("hub_mode_bluetooth", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("hub_mode_online", useUnmergedTree = true).assertDoesNotExist()
+
+    composeRule.onNodeWithTag("hub_more_modes_toggle", useUnmergedTree = true).performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("menu_offline_button", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithTag("menu_bluetooth_button", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithTag("hub_tournament_button", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithTag("menu_online_button", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithTag("hub_open_clubs_button", useUnmergedTree = true).assertDoesNotExist()
+
+    composeRule.onNodeWithTag("nav_shop", useUnmergedTree = true).performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("shop_rewarded_ad_card", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithTag("shop_coins_balance", useUnmergedTree = true).assertDoesNotExist()
+
+    composeRule.onNodeWithTag("nav_profile", useUnmergedTree = true).performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("profile_admin_console_button", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithTag("profile_delete_account_button", useUnmergedTree = true).assertDoesNotExist()
+    composeRule.onNodeWithTag("profile_offline_signin_notice", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
   }
 
   @Test
@@ -1223,6 +1341,7 @@ class FeatureAndSecurityTest {
           onToggleVibration = {},
           onPurchaseOrEquipShopItem = { _, _, _ -> },
           onResetStats = {},
+          isOnline = true,
         )
       }
     }
@@ -1310,6 +1429,7 @@ class FeatureAndSecurityTest {
             startedMode = mode
             startedPreset = preset
           },
+          isOnline = true,
         )
       }
     }

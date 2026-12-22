@@ -153,6 +153,7 @@ function buildInitialStateFromRoom(room, nowMs = Date.now()) {
     phase: "WAITING_FOR_ROLL",
     seq: Number(room.seq || 0),
     consecutiveSixes: 0,
+    earnedBonusThisTurn: false,
     diceValues: [],
     usedDieIndices: [],
     selectedDieIndex: 0,
@@ -466,14 +467,15 @@ function applyRoll(prevState, uid, rngIntFn = defaultRngInt, { allowBot = false,
     state.actionSummaryByUid[actor.uid] = sum;
   }
 
-  const rolledAllSixes = diceValues.every((d) => d === 6);
-  state.consecutiveSixes = rolledAllSixes ? state.consecutiveSixes + 1 : 0;
+  const rolledAnySix = diceValues.some((d) => d === 6);
+  state.consecutiveSixes = rolledAnySix ? state.consecutiveSixes + 1 : 0;
 
   if (state.consecutiveSixes >= 3 && state.rules.threeSixesPenalty !== "NO_LIMIT") {
     if (state.rules.threeSixesPenalty === "TOKEN_GOES_HOME") {
       state.tokens = sendLeadTokenHome(state.tokens, state.currentTurnColor);
     }
     state.consecutiveSixes = 0;
+    state.earnedBonusThisTurn = false;
     state.diceValues = diceValues;
     state.usedDieIndices = [];
     state.selectedDieIndex = 0;
@@ -491,13 +493,23 @@ function applyRoll(prevState, uid, rngIntFn = defaultRngInt, { allowBot = false,
     };
   }
 
+  const earnedSixBonus = rolledAnySix && state.rules.extraTurnOnSix;
+  state.earnedBonusThisTurn = earnedSixBonus;
   state.diceValues = diceValues;
   state.usedDieIndices = [];
   const movable = findUnusedMovableDieIndices(state);
 
   if (movable.length === 0) {
-    if (state.rules.mustMoveIfAvailable) {
+    const moverHasUnfinished = (state.tokens[actor.color] || []).some((t) => t.progress !== GOAL_PROGRESS);
+    if (earnedSixBonus && moverHasUnfinished) {
+      state.diceValues = [];
+      state.usedDieIndices = [];
+      state.selectedDieIndex = 0;
+      state.earnedBonusThisTurn = false;
+      state.phase = "WAITING_FOR_ROLL";
+    } else if (state.rules.mustMoveIfAvailable) {
       state.consecutiveSixes = 0;
+      state.earnedBonusThisTurn = false;
       state.currentTurnColor = nextActivePlayerColor(state.players, state.currentTurnColor, state.tokens);
       state.phase = "WAITING_FOR_ROLL";
     } else {
@@ -608,23 +620,28 @@ function applyMove(prevState, uid, { dieIndex = 0, tokenId, promotionName = "" }
     }
   }
 
+  state.earnedBonusThisTurn = Boolean(state.earnedBonusThisTurn) || outcome.earnedBonusTurn;
+
   if (outcome.winningColors.length > 0) {
     state.winningColors = outcome.winningColors;
+    state.earnedBonusThisTurn = false;
     state.phase = "FINISHED";
   } else {
     const remainingMovable = findUnusedMovableDieIndices(state);
     if (remainingMovable.length > 0) {
       state.selectedDieIndex = remainingMovable[0];
       state.phase = remainingMovable.length > 1 ? "CHOOSING_DIE" : "CHOOSING_TOKEN";
-    } else if (outcome.earnedBonusTurn) {
+    } else if (!outcome.moverFinished && state.earnedBonusThisTurn) {
       state.diceValues = [];
       state.usedDieIndices = [];
       state.selectedDieIndex = 0;
+      state.earnedBonusThisTurn = false;
       state.phase = "WAITING_FOR_ROLL";
     } else {
       state.diceValues = [];
       state.usedDieIndices = [];
       state.selectedDieIndex = 0;
+      state.earnedBonusThisTurn = false;
       state.consecutiveSixes = 0;
       state.currentTurnColor = nextActivePlayerColor(state.players, state.currentTurnColor, state.tokens);
       state.phase = "WAITING_FOR_ROLL";
@@ -662,6 +679,7 @@ function applySkip(prevState, uid, { allowBot = false, allowTimeoutAuto = false 
   state.diceValues = [];
   state.usedDieIndices = [];
   state.selectedDieIndex = 0;
+  state.earnedBonusThisTurn = false;
   state.consecutiveSixes = 0;
   state.currentTurnColor = nextActivePlayerColor(state.players, state.currentTurnColor, state.tokens);
   state.phase = "WAITING_FOR_ROLL";
@@ -774,6 +792,7 @@ function applyForfeitOrLeave(prevState, uid) {
   } else if (state.currentTurnColor === leaver.color) {
     state.diceValues = [];
     state.usedDieIndices = [];
+    state.earnedBonusThisTurn = false;
     state.consecutiveSixes = 0;
     state.currentTurnColor = nextActivePlayerColor(state.players, state.currentTurnColor, state.tokens);
     state.phase = "WAITING_FOR_ROLL";

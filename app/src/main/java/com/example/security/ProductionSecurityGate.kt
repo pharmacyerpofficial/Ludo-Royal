@@ -54,12 +54,19 @@ object ProductionSecurityGate {
     isReleaseBuild: Boolean = !BuildConfig.DEBUG,
     tokenFetcher: suspend (Boolean) -> String? = { force -> AppCheckStatusHolder.fetchAppCheckToken(force) },
   ): ProductionLockdownStatus {
-    if (isReleaseBuild && AppCheckStatusHolder.status.value.initialized) {
+    if (!isReleaseBuild) {
+      return evaluateStatus(
+        isReleaseBuild = false,
+        backendUrlConfigured = backendApi.isConfigured(requireHttps = false),
+        appCheckStatus = AppCheckStatusHolder.status.value,
+      )
+    }
+    if (AppCheckStatusHolder.status.value.initialized) {
       tokenFetcher(false)
     }
     return evaluateStatus(
-      isReleaseBuild = isReleaseBuild,
-      backendUrlConfigured = backendApi.isConfigured(),
+      isReleaseBuild = true,
+      backendUrlConfigured = backendApi.isConfigured(requireHttps = true),
       appCheckStatus = AppCheckStatusHolder.status.value,
     )
   }

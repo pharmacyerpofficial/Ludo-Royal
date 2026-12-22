@@ -199,6 +199,7 @@ import com.example.ui.theme.palette
 @Composable
 internal fun ProfileTabContent(
   currentUser: FirebaseUser?,
+  isOnline: Boolean = true,
   isBackendAdminVerified: Boolean,
   stats: LudoStats,
   onOpenProfileCustomization: () -> Unit,
@@ -313,6 +314,15 @@ internal fun ProfileTabContent(
             style = MaterialTheme.typography.bodySmall,
             color = ArenaTextSecondary,
           )
+          if (!isOnline) {
+            Text(
+              text = "Offline — connect to the internet to sign in with Google.",
+              style = MaterialTheme.typography.bodySmall,
+              color = GoldInkDeep,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.testTag("profile_offline_signin_notice"),
+            )
+          }
           if (authError != null) {
             Text(
               text = authError.orEmpty(),
@@ -337,7 +347,7 @@ internal fun ProfileTabContent(
                 onAuthCancelled = { isSigningIn = false },
               )
             },
-            enabled = !isSigningIn,
+            enabled = !isSigningIn && isOnline,
             faceColor = ToyboxCandyGreen,
             lipColor = ToyboxCandyGreenLip,
             borderColor = Color.White,
@@ -370,7 +380,7 @@ internal fun ProfileTabContent(
       }
     }
 
-    if (isVerifiedAdmin) {
+    if (isVerifiedAdmin && isOnline) {
       ToyboxButton(
         onClick = onOpenAdminConsole,
         faceColor = VibgyorLavender,
@@ -595,7 +605,7 @@ internal fun ProfileTabContent(
       )
     }
 
-    if (currentUser != null) {
+    if (currentUser != null && isOnline) {
       ToyboxButton(
         onClick = onRequestDeleteAccount,
         faceColor = VibgyorRed,

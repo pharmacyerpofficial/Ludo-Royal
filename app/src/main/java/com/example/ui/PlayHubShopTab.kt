@@ -205,6 +205,7 @@ import com.example.ui.theme.rarityForCosmetic
 @Composable
 internal fun ShopTabContent(
   stats: LudoStats,
+  isOnline: Boolean = true,
   adConfig: AdPlacementConfig,
   rewardedAdReady: Boolean,
   isWatchingRewardedAd: Boolean,
@@ -278,10 +279,10 @@ internal fun ShopTabContent(
           ) {
             Column(modifier = Modifier.weight(1f)) {
               Text(
-                text = if (stats.isBackendEconomySynced) {
-                  "Online Wallet Synced • Earn in Random Match & Coin Cups"
-                } else {
-                  "Sign in on Online / Rank tab to unlock Coins & Cloud Shop"
+                text = when {
+                  !isOnline -> "Offline — Connect to the internet for Online Wallet & Ads"
+                  stats.isBackendEconomySynced -> "Online Wallet Synced • Earn in Random Match & Coin Cups"
+                  else -> "Sign in on Profile tab to unlock Coins & Cloud Shop"
                 },
                 style = MaterialTheme.typography.titleSmall,
                 color = ArenaTextPrimary,
@@ -292,7 +293,7 @@ internal fun ShopTabContent(
                 color = ArenaTextSecondary,
               )
             }
-            if (stats.isBackendEconomySynced) {
+            if (isOnline && stats.isBackendEconomySynced) {
               Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -361,7 +362,7 @@ internal fun ShopTabContent(
     }
 
     val isAdRestricted = stats.isAdRestrictedAt()
-    if (adConfig.adsEnabled && adConfig.rewardedCoinsEnabled && isAdRestricted) {
+    if (isOnline && adConfig.adsEnabled && adConfig.rewardedCoinsEnabled && isAdRestricted) {
       item(key = "ad_restriction_banner", contentType = "ad_restriction") {
         val remText = AdRestrictionState.formatRemainingDuration(stats.adRestrictionState.remainingMillisAt())
         Card(
@@ -398,7 +399,7 @@ internal fun ShopTabContent(
           }
         }
       }
-    } else if (adConfig.adsEnabled && adConfig.rewardedCoinsEnabled && rewardedAdReady && !isAdRestricted) {
+    } else if (isOnline && adConfig.adsEnabled && adConfig.rewardedCoinsEnabled && rewardedAdReady && !isAdRestricted) {
       item(key = "shop_rewarded_ad_card", contentType = "shop_rewarded_ad") {
         val remaining = (AdPlacementConfig.MAX_REWARDED_ADS_PER_DAY - stats.rewardedAdsClaimedToday).coerceAtLeast(0)
         Card(

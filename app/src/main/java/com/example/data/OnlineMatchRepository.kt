@@ -672,20 +672,24 @@ class OnlineMatchRepository(
         if (room.status in setOf("finished", "closed")) return@runTransaction
 
         if (room.hostUid == uid) {
-          tx.update(
-            docRef,
-            mapOf(
-              "status" to "closed",
-              "publicListing" to false,
-              "winnerUids" to emptyList<String>(),
-              "standingsUids" to emptyList<String>(),
-              "firstOpeningUid" to "",
-              "firstHomeUid" to "",
-              "dayKey" to "",
-              "actionSummaryByUid" to emptyMap<String, Any>(),
-              "updatedAt" to FieldValue.serverTimestamp(),
-            ),
-          )
+          if (room.status == "waiting") {
+            tx.delete(docRef)
+          } else {
+            tx.update(
+              docRef,
+              mapOf(
+                "status" to "closed",
+                "publicListing" to false,
+                "winnerUids" to emptyList<String>(),
+                "standingsUids" to emptyList<String>(),
+                "firstOpeningUid" to "",
+                "firstHomeUid" to "",
+                "dayKey" to "",
+                "actionSummaryByUid" to emptyMap<String, Any>(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+              ),
+            )
+          }
         } else if (room.status == "waiting" && uid in room.memberUids) {
           val remainingMembers = room.members.filterNot { it.uid == uid }
           val remainingUids = room.memberUids.filterNot { it == uid }
@@ -852,6 +856,10 @@ class OnlineMatchRepository(
         val room = parseRoomStatic(snap) ?: return@runTransaction
         if (room.hostUid != uid) return@runTransaction
         if (room.status in setOf("finished", "closed")) return@runTransaction
+        if (room.status == "waiting") {
+          tx.delete(docRef)
+          return@runTransaction
+        }
         tx.update(
           docRef,
           mapOf(

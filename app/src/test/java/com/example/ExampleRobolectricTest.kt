@@ -665,15 +665,18 @@ class ExampleRobolectricTest {
     // Unsigned / offline session hides Coins pill on Play Hub
     composeTestRule.onNodeWithTag("hub_coins_pill").assertDoesNotExist()
 
-    // Play Hub no longer shows Top 3 Ranked Players board and hides Stats/Rank tabs when signed out
+    // Play Hub no longer shows Top 3 Ranked Players board and hides online-only tabs/buttons when signed out or offline
     composeTestRule.onNodeWithTag("play_top_players_card").assertDoesNotExist()
     composeTestRule.onNodeWithTag("nav_stats").assertDoesNotExist()
     composeTestRule.onNodeWithTag("nav_rank").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("hub_offline_badge").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("hub_mode_online").assertDoesNotExist()
     composeTestRule.onNodeWithTag("hub_trophy_road_card").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("hub_more_modes_toggle").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("menu_offline_button").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("menu_online_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("menu_online_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("hub_open_clubs_button").assertDoesNotExist()
     composeTestRule.onNodeWithTag("menu_bluetooth_button").performScrollTo().assertIsDisplayed()
 
     // Navigate to Shop tab -> Daily Quests & Achievements + Theme Studio

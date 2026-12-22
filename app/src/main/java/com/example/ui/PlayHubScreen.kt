@@ -75,6 +75,7 @@ import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.credentials.CredentialManager
 import com.google.firebase.auth.FirebaseUser
 import androidx.compose.material3.Button
@@ -393,8 +394,8 @@ fun PlayHubScreen(
   val modalGuard = rememberModalDismissGuard()
 
   val isSignedInSynced = currentUser != null && stats.isBackendEconomySynced
-  LaunchedEffect(currentUser?.uid, stats.isBackendEconomySynced, stats.canClaimDailyLoginReward) {
-    if (currentUser == null) {
+  LaunchedEffect(currentUser?.uid, isOnline, stats.isBackendEconomySynced, stats.canClaimDailyLoginReward) {
+    if (currentUser == null || !isOnline) {
       showDailyLoginDialog = false
     } else if (!autoShownDailyLoginSession &&
       stats.isBackendEconomySynced &&
@@ -448,17 +449,22 @@ fun PlayHubScreen(
 
   val isSignedIn = currentUser != null
   val showOnlineTopActions = isSignedIn && isOnline
+  val canShowOnlineNav = isSignedIn && isOnline
 
-  LaunchedEffect(currentUser?.uid, activeTab) {
-    if (currentUser == null && (activeTab == HubTab.STATS || activeTab == HubTab.RANK)) {
-      onSelectTab(HubTab.PROFILE)
+  LaunchedEffect(canShowOnlineNav, isSignedIn, activeTab) {
+    if (!canShowOnlineNav && (activeTab == HubTab.STATS || activeTab == HubTab.RANK)) {
+      onSelectTab(if (isSignedIn) HubTab.PLAY else HubTab.PROFILE)
     }
   }
 
-  LaunchedEffect(showOnlineTopActions) {
+  LaunchedEffect(showOnlineTopActions, isOnline) {
     if (!showOnlineTopActions) {
       showInboxDialog = false
       showFriendsDialog = false
+    }
+    if (!isOnline) {
+      showClubsDialog = false
+      showDailyLoginDialog = false
     }
   }
 
@@ -469,7 +475,7 @@ fun PlayHubScreen(
     val navItems = buildList {
       add(Triple(HubTab.PLAY, "Play", Icons.Rounded.SportsEsports) to "nav_play")
       add(Triple(HubTab.SHOP, "Shop", Icons.Rounded.Storefront) to "nav_shop")
-      if (isSignedIn) {
+      if (canShowOnlineNav) {
         add(Triple(HubTab.STATS, "Stats", Icons.Rounded.BarChart) to "nav_stats")
         add(Triple(HubTab.RANK, stringResource(R.string.nav_rank_label), Icons.Rounded.Leaderboard) to "nav_rank")
       }
@@ -664,7 +670,35 @@ fun PlayHubScreen(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-              if (isSignedInSynced) {
+              if (!isOnline) {
+                Surface(
+                  shape = RoundedCornerShape(18.dp),
+                  color = Color.White,
+                  border = BorderStroke(2.dp, Color(0xFF94A3B8)),
+                  modifier = Modifier.testTag("hub_offline_badge"),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.WifiOff,
+                      contentDescription = "Offline mode",
+                      tint = Color(0xFF475569),
+                      modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                      text = "Offline",
+                      style = MaterialTheme.typography.labelMedium,
+                      color = Color(0xFF334155),
+                      fontWeight = FontWeight.ExtraBold,
+                    )
+                  }
+                }
+              }
+
+              if (isSignedInSynced && isOnline) {
                 Surface(
                   shape = RoundedCornerShape(18.dp),
                   color = Color.White,
@@ -874,6 +908,7 @@ fun PlayHubScreen(
             if (activeTab == HubTab.SHOP) {
               ShopTabContent(
                 stats = stats,
+                isOnline = isOnline,
                 adConfig = adConfig,
                 rewardedAdReady = rewardedAdReady,
                 isWatchingRewardedAd = isWatchingRewardedAd,
@@ -906,13 +941,14 @@ fun PlayHubScreen(
                   HubTab.PLAY -> {
                     PlayModeContent(
                       stats = stats,
+                      isOnline = isOnline,
                       liveOpsBanner = liveOpsBanner,
                       productionLockdownStatus = productionLockdownStatus,
                       myClubName = clubsSnapshot.myClub?.name,
                       onClaimRankReward = onClaimRankReward,
                       onBannerCtaClick = { target ->
                         when (target.lowercase()) {
-                          "online" -> onOpenOnline()
+                          "online" -> if (isOnline) onOpenOnline()
                           "shop" -> onSelectTab(HubTab.SHOP)
                           "inbox" -> if (showOnlineTopActions && modalGuard.canOpen()) showInboxDialog = true
                           else -> Unit
@@ -922,7 +958,7 @@ fun PlayHubScreen(
                       onOpenOnline = onOpenOnline,
                       onOpenBluetooth = onOpenBluetooth,
                       onOpenClubs = {
-                        if (modalGuard.canOpen()) {
+                        if (isOnline && modalGuard.canOpen()) {
                           onRefreshClubs("")
                           showClubsDialog = true
                         }
@@ -952,6 +988,7 @@ fun PlayHubScreen(
                   HubTab.PROFILE -> {
                     ProfileTabContent(
                       currentUser = currentUser,
+                      isOnline = isOnline,
                       isBackendAdminVerified = isBackendAdminVerified,
                       stats = stats,
                       onOpenProfileCustomization = onOpenProfileCustomization,
@@ -1044,7 +1081,7 @@ fun PlayHubScreen(
       },
     )
     DailyLoginRewardDialog(
-      visible = showDailyLoginDialog,
+      visible = showOnlineTopActions && showDailyLoginDialog,
       stats = stats,
       economyMessage = economyMessage,
       onClaimReward = onClaimDailyLoginReward,
@@ -1173,7 +1210,7 @@ fun PlayHubScreen(
       },
     )
     ClubsDialog(
-      visible = showClubsDialog,
+      visible = isOnline && showClubsDialog,
       myUid = currentUser?.uid,
       snapshot = clubsSnapshot,
       isBusy = clubsBusy,
@@ -1262,6 +1299,7 @@ fun PlayHubScreen(
 @Composable
 private fun PlayModeContent(
   stats: LudoStats,
+  isOnline: Boolean = true,
   liveOpsBanner: LiveOpsBannerConfig? = null,
   productionLockdownStatus: ProductionLockdownStatus = ProductionLockdownStatus(),
   myClubName: String? = null,
@@ -1277,11 +1315,18 @@ private fun PlayModeContent(
   var selectedMode by rememberSaveable { mutableStateOf(QuickPlayMode.BOTS) }
   var selectedPreset by rememberSaveable { mutableStateOf(QuickRulePreset.BLITZ) }
   var showMoreModes by rememberSaveable { mutableStateOf(false) }
+
+  LaunchedEffect(isOnline) {
+    if (!isOnline && selectedMode == QuickPlayMode.ONLINE) {
+      selectedMode = QuickPlayMode.BOTS
+    }
+  }
+
   val isLocalQuickMode = selectedMode == QuickPlayMode.BOTS || selectedMode == QuickPlayMode.PASS_AND_PLAY
   val battleBlocked = selectedMode == QuickPlayMode.ONLINE && productionLockdownStatus.blocked
 
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    if (liveOpsBanner != null && liveOpsBanner.isActiveAt()) {
+    if (isOnline && liveOpsBanner != null && liveOpsBanner.isActiveAt()) {
       LiveOpsAnnouncementBanner(
         banner = liveOpsBanner,
         onCtaClick = onBannerCtaClick,
@@ -1309,12 +1354,14 @@ private fun PlayModeContent(
           horizontalArrangement = Arrangement.spacedBy(7.dp),
           verticalAlignment = Alignment.Bottom,
         ) {
-          val modeItems = listOf(
-            QuickPlayMode.BOTS to "Bots",
-            QuickPlayMode.PASS_AND_PLAY to "2P Local",
-            QuickPlayMode.ONLINE to "Online",
-            QuickPlayMode.BLUETOOTH to "BT",
-          )
+          val modeItems = buildList {
+            add(QuickPlayMode.BOTS to "Bots")
+            add(QuickPlayMode.PASS_AND_PLAY to "2P Local")
+            if (isOnline) {
+              add(QuickPlayMode.ONLINE to "Online")
+            }
+            add(QuickPlayMode.BLUETOOTH to "BT")
+          }
           modeItems.forEachIndexed { idx, (mode, shortLabel) ->
             val active = selectedMode == mode
             VibgyorEscalatingTile(
@@ -1501,7 +1548,11 @@ private fun PlayModeContent(
       )
       Spacer(modifier = Modifier.width(8.dp))
       Text(
-        text = if (showMoreModes) "Hide Extra Modes" else "More Modes (Clubs, Cups & Setup)",
+        text = when {
+          showMoreModes -> "Hide Extra Modes"
+          isOnline -> "More Modes (Clubs, Cups & Setup)"
+          else -> "More Modes (Setup & Cups)"
+        },
         style = MaterialTheme.typography.labelLarge,
         color = Color.White,
       )
@@ -1523,42 +1574,57 @@ private fun PlayModeContent(
               .weight(1f)
               .testTag("menu_offline_button"),
           )
-          HubCompactTile(
-            title = "Online Lobby",
-            subtitle = if (productionLockdownStatus.blocked) "Locked" else "Rooms & Cups",
-            icon = Icons.Rounded.Public,
-            accentColor = BluePalette.primary,
-            onClick = onOpenOnline,
-            modifier = Modifier
-              .weight(1f)
-              .testTag("menu_online_button"),
-          )
+          if (isOnline) {
+            HubCompactTile(
+              title = "Online Lobby",
+              subtitle = if (productionLockdownStatus.blocked) "Locked" else "Rooms & Cups",
+              icon = Icons.Rounded.Public,
+              accentColor = BluePalette.primary,
+              onClick = onOpenOnline,
+              modifier = Modifier
+                .weight(1f)
+                .testTag("menu_online_button"),
+            )
+          } else {
+            HubCompactTile(
+              title = "Bluetooth",
+              subtitle = "Nearby Wireless",
+              icon = Icons.Rounded.Bluetooth,
+              accentColor = GreenPalette.primary,
+              onClick = onOpenBluetooth,
+              modifier = Modifier
+                .weight(1f)
+                .testTag("menu_bluetooth_button"),
+            )
+          }
         }
 
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          HubCompactTile(
-            title = "Bluetooth",
-            subtitle = "Nearby Wireless",
-            icon = Icons.Rounded.Bluetooth,
-            accentColor = GreenPalette.primary,
-            onClick = onOpenBluetooth,
-            modifier = Modifier
-              .weight(1f)
-              .testTag("menu_bluetooth_button"),
-          )
-          HubCompactTile(
-            title = "Royal Clubs",
-            subtitle = if (!myClubName.isNullOrBlank()) myClubName else "Squad & Rank",
-            icon = Icons.Rounded.Groups,
-            accentColor = Color(0xFF9E70FF),
-            onClick = onOpenClubs,
-            modifier = Modifier
-              .weight(1f)
-              .testTag("hub_open_clubs_button"),
-          )
+        if (isOnline) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            HubCompactTile(
+              title = "Bluetooth",
+              subtitle = "Nearby Wireless",
+              icon = Icons.Rounded.Bluetooth,
+              accentColor = GreenPalette.primary,
+              onClick = onOpenBluetooth,
+              modifier = Modifier
+                .weight(1f)
+                .testTag("menu_bluetooth_button"),
+            )
+            HubCompactTile(
+              title = "Royal Clubs",
+              subtitle = if (!myClubName.isNullOrBlank()) myClubName else "Squad & Rank",
+              icon = Icons.Rounded.Groups,
+              accentColor = Color(0xFF9E70FF),
+              onClick = onOpenClubs,
+              modifier = Modifier
+                .weight(1f)
+                .testTag("hub_open_clubs_button"),
+            )
+          }
         }
 
         ToyboxButton(

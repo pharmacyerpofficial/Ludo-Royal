@@ -162,7 +162,10 @@ secrets {
   ignoreList.add("ADMOB_INTERSTITIAL_AD_UNIT_ID")
 }
 
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+if (!file("google-services.json").exists()) {
+  logger.warn("app/google-services.json is missing. Add app/google-services.json to enable Firebase Auth and Firestore.")
+  googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+}
 
 val verifyGoogleServicesWebClient = tasks.register("verifyGoogleServicesWebClient") {
   val gsFile = file("google-services.json")

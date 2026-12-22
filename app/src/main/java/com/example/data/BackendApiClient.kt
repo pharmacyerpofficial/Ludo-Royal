@@ -70,6 +70,7 @@ data class AdminTelemetrySnapshot(
 
 class BackendApiClient(
   private val baseUrlProvider: () -> String = { BuildConfig.BACKEND_BASE_URL },
+  private val isDebugBuild: Boolean = BuildConfig.DEBUG,
 ) {
   private val client = OkHttpClient.Builder()
     .connectTimeout(12, TimeUnit.SECONDS)
@@ -81,10 +82,15 @@ class BackendApiClient(
 
   fun normalizedBaseUrl(): String = baseUrlProvider().trim().trimEnd('/')
 
-  fun isConfigured(): Boolean {
+  fun isConfigured(requireHttps: Boolean = !isDebugBuild): Boolean {
     val url = normalizedBaseUrl()
-    return (url.startsWith("https://") || url.startsWith("http://")) &&
-      !url.contains("unconfigured", ignoreCase = true)
+    if (url.isBlank() || url.contains("unconfigured", ignoreCase = true)) return false
+    val lower = url.lowercase()
+    return if (requireHttps) {
+      lower.startsWith("https://")
+    } else {
+      lower.startsWith("https://") || lower.startsWith("http://")
+    }
   }
 
   private fun requireConfiguredUrl(): String {

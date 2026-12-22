@@ -1189,3 +1189,109 @@ test("claimVerifiedDailyGrandChest returns actual dailyQuestStreak", async () =>
   const chest = await matchService.claimVerifiedDailyGrandChest(db, "alice", { dayKey, nowMs });
   assert.equal(chest.dailyStreak, 4);
 });
+
+test("two-dice consecutive sixes trigger on any 6 and preserve earnedBonusThisTurn", () => {
+  const { buildInitialStateFromRoom, applyRoll, applyMove } = require("../src/ludoEngine");
+  const room = {
+    roomCode: "TWO6S1",
+    members: [
+      { uid: "alice", name: "Alice", color: "RED" },
+      { uid: "bob", name: "Bob", color: "GREEN" },
+    ],
+    rules: {
+      diceCount: 2,
+      tokensPerPlayer: 2,
+      needSixToLeaveHome: true,
+      extraTurnOnSix: true,
+      threeSixesPenalty: "LOSE_TURN",
+    },
+  };
+  let state = buildInitialStateFromRoom(room, 1000);
+  assert.equal(state.earnedBonusThisTurn, false);
+
+  // Roll [6, 1] -> consecutiveSixes = 1, open token 0 with 6, move it 1 with non-bonus die -> still gets bonus roll!
+  let dice = [6, 1];
+  let idx = 0;
+  let rolled = applyRoll(state, "alice", () => dice[idx++]);
+  state = rolled.state;
+  assert.equal(state.consecutiveSixes, 1);
+  assert.equal(state.earnedBonusThisTurn, true);
+
+  let moved = applyMove(state, "alice", { dieIndex: 0, tokenId: 0 });
+  state = moved.state;
+  assert.equal(state.currentTurnColor, "RED");
+  assert.equal(state.earnedBonusThisTurn, true);
+
+  moved = applyMove(state, "alice", { dieIndex: 1, tokenId: 0 });
+  state = moved.state;
+  assert.equal(state.currentTurnColor, "RED");
+  assert.equal(state.phase, "WAITING_FOR_ROLL");
+  assert.equal(state.earnedBonusThisTurn, false);
+  assert.equal(state.consecutiveSixes, 1);
+
+  // Second roll with a single 6: [6, 2] -> consecutiveSixes = 2
+  dice = [6, 2];
+  idx = 0;
+  rolled = applyRoll(state, "alice", () => dice[idx++]);
+  state = rolled.state;
+  assert.equal(state.consecutiveSixes, 2);
+  moved = applyMove(state, "alice", { dieIndex: 0, tokenId: 1 });
+  state = moved.state;
+  moved = applyMove(state, "alice", { dieIndex: 1, tokenId: 1 });
+  state = moved.state;
+  assert.equal(state.currentTurnColor, "RED");
+  assert.equal(state.earnedBonusThisTurn, false);
+  assert.equal(state.consecutiveSixes, 2);
+
+  // Third roll with a single 6: [6, 3] -> consecutiveSixes reaches 3 -> turn lost!
+  dice = [6, 3];
+  idx = 0;
+  rolled = applyRoll(state, "alice", () => dice[idx++]);
+  state = rolled.state;
+  assert.equal(state.consecutiveSixes, 0);
+  assert.equal(state.earnedBonusThisTurn, false);
+  assert.equal(state.currentTurnColor, "GREEN");
+  assert.equal(state.phase, "WAITING_FOR_ROLL");
+});
+
+test("rolling a 6 with zero legal moves grants bonus re-roll when extraTurnOnSix is true", () => {
+  const { buildInitialStateFromRoom, applyRoll } = require("../src/ludoEngine");
+  const room = {
+    roomCode: "NOMOV6",
+    members: [
+      { uid: "alice", name: "Alice", color: "RED" },
+      { uid: "bob", name: "Bob", color: "GREEN" },
+    ],
+    rules: {
+      diceCount: 1,
+      tokensPerPlayer: 1,
+      needSixToLeaveHome: true,
+      extraTurnOnSix: true,
+      exactRollToCenter: true,
+      mustMoveIfAvailable: true,
+      threeSixesPenalty: "LOSE_TURN",
+    },
+  };
+  let state = buildInitialStateFromRoom(room, 1000);
+  // Put Alice's single token at progress 55 (needs exact 1 to finish, so 6 has zero legal moves)
+  state.tokens.RED[0].progress = 55;
+
+  const r1 = applyRoll(state, "alice", () => 6);
+  assert.equal(r1.state.currentTurnColor, "RED");
+  assert.equal(r1.state.phase, "WAITING_FOR_ROLL");
+  assert.equal(r1.state.consecutiveSixes, 1);
+  assert.equal(r1.state.earnedBonusThisTurn, false);
+  assert.deepEqual(r1.state.diceValues, []);
+  assert.deepEqual(r1.event.diceValues, [6]);
+
+  // If extraTurnOnSix is disabled, rolling 6 with zero legal moves advances turn.
+  const noBonusState = {
+    ...state,
+    rules: { ...state.rules, extraTurnOnSix: false },
+  };
+  const r2 = applyRoll(noBonusState, "alice", () => 6);
+  assert.equal(r2.state.currentTurnColor, "GREEN");
+  assert.equal(r2.state.consecutiveSixes, 0);
+  assert.equal(r2.state.phase, "WAITING_FOR_ROLL");
+});
+
