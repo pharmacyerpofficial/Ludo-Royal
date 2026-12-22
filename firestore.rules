@@ -1,0 +1,2099 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (
+          exists(/databases/$(database)/documents/admin_operators/$(request.auth.uid)) &&
+          (
+            optBool(get(/databases/$(database)/documents/admin_operators/$(request.auth.uid)).data, 'active') == true ||
+            optBool(get(/databases/$(database)/documents/admin_operators/$(request.auth.uid)).data, 'enabled') == true
+          )
+        ) ||
+        (
+          ('email_verified' in request.auth.token) &&
+          request.auth.token.email_verified == true &&
+          ('email' in request.auth.token) &&
+          request.auth.token.email == 'samirmallathakuriofficial@gmail.com'
+        )
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 16 && code.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function isValidTourneyCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 16 && code.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function isValidDayKey(dayKey) {
+      return dayKey is string && dayKey.matches('^20[2-9][0-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    function isValidSeasonKey(seasonKey) {
+      return seasonKey is string && seasonKey.matches('^20[2-9][0-9]-(0[1-9]|1[0-2])$');
+    }
+
+    function pad2(n) {
+      return n < 10 ? ('0' + string(n)) : string(n);
+    }
+
+    function utcDayKey(ts) {
+      return string(ts.year()) + '-' + pad2(ts.month()) + '-' + pad2(ts.day());
+    }
+
+    function utcSeasonKey(ts) {
+      return string(ts.year()) + '-' + pad2(ts.month());
+    }
+
+    function optInt(data, field) {
+      return data.get(field, 0);
+    }
+
+    function optStr(data, field) {
+      return data.get(field, '');
+    }
+
+    function optBool(data, field) {
+      return data.get(field, false);
+    }
+
+    function optList(data, field) {
+      return data.get(field, []);
+    }
+
+    function isCallerBlocked() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             optBool(get(/databases/$(database)/documents/users/$(request.auth.uid)).data, 'blocked') == true;
+    }
+
+    function dailyLoginSpec(cycleDay) {
+      return cycleDay == 1 ? {'coins': 25} : (
+             cycleDay == 2 ? {'coins': 40} : (
+             cycleDay == 3 ? {'coins': 55} : (
+             cycleDay == 4 ? {'coins': 75} : (
+             cycleDay == 5 ? {'coins': 100} : (
+             cycleDay == 6 ? {'coins': 125} : (
+                             {'coins': 200}))))));
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function starterBoardIds() {
+      return ['board_classic', 'board_classic_wood', 'board_futuristic_neon', 'board_royal_marble', 'board_candy'];
+    }
+
+    function starterDiceIds() {
+      return ['dice_ivory', 'dice_slate', 'dice_walnut'];
+    }
+
+    function starterTokenIds() {
+      return ['token_classic', 'token_chess_pawn'];
+    }
+
+    function shopCostMap() {
+      return {
+        'board_emerald': 450,
+        'board_sunset_amber': 520,
+        'board_crimson': 650,
+        'board_jade_dragon': 820,
+        'board_ocean': 950,
+        'board_arctic_frost': 1150,
+        'board_velvet_noir': 1250,
+        'board_cyber_magenta': 1350,
+        'board_cherry_blossom': 1550,
+        'board_cyber_circuit': 1650,
+        'board_plasma_violet': 1750,
+        'board_sakura_gold': 2050,
+        'board_royal_mahogany': 2200,
+        'board_obsidian_marble': 2650,
+        'board_galaxy_nebula': 2850,
+        'board_midnight': 3100,
+        'board_celestial_gold': 3250,
+        'dice_bamboo_carved': 420,
+        'dice_teak_amber': 580,
+        'dice_jade_carved': 640,
+        'dice_obsidian_flame': 720,
+        'dice_ruby': 780,
+        'dice_emerald': 980,
+        'dice_cyber_holo': 1080,
+        'dice_rose': 1150,
+        'dice_cyber_pink': 1350,
+        'dice_amethyst': 1480,
+        'dice_pearl_gold': 1520,
+        'dice_rosewood_gold': 1600,
+        'dice_sapphire': 1850,
+        'dice_jade_imperial': 2050,
+        'dice_neon': 2150,
+        'dice_lava_ember': 2350,
+        'dice_ebony_inlay': 2550,
+        'dice_starlight_prism': 2750,
+        'dice_gold': 2900,
+        'dice_dark': 3300,
+        'token_chess_knight': 450,
+        'token_samurai_helm': 620,
+        'token_royal_gem': 700,
+        'token_golden_shield': 880,
+        'token_star_emblem': 1050,
+        'token_dragon_orb': 1200,
+        'token_chess_king': 1450,
+        'token_emerald_orb': 1680,
+        'token_cyber_blade': 1750,
+        'token_cyber_neon': 1950,
+        'token_celestial_trident': 2250,
+        'token_royal_crown': 2500,
+        'token_phoenix_crest': 2950,
+        'token_astral_monarch': 3150,
+        'token_obsidian_gold': 3500,
+        'avatar_royal_dragon': 500,
+        'avatar_cyber_fox': 680,
+        'avatar_golden_pharaoh': 900,
+        'avatar_emerald_knight': 1150,
+        'avatar_galactic_wizard': 1450,
+        'avatar_phoenix_lord': 1800,
+        'avatar_diamond_sovereign': 2300,
+        'avatar_mythic_emperor': 2800
+      };
+    }
+
+    function isValidRankRewardId(rankId) {
+      return rankId in [
+        'rank_silver_1',
+        'rank_gold_1',
+        'rank_platinum_1',
+        'rank_diamond_1',
+        'rank_crown_1',
+        'rank_champion_1',
+        'rank_conqueror'
+      ];
+    }
+
+    function rankRewardSpec(rankId) {
+      return rankId == 'rank_silver_1' ? {'minTrophies': 300, 'minGames': 3, 'coins': 100, 'item': 'token_platinum_crest', 'badge': 'badge_silver_vanguard'} : (
+             rankId == 'rank_gold_1' ? {'minTrophies': 650, 'minGames': 6, 'coins': 180, 'item': 'board_imperial_jade', 'badge': 'badge_gold_challenger'} : (
+             rankId == 'rank_platinum_1' ? {'minTrophies': 1180, 'minGames': 10, 'coins': 260, 'item': 'dice_plasma_volt', 'badge': 'badge_platinum_elite'} : (
+             rankId == 'rank_diamond_1' ? {'minTrophies': 1950, 'minGames': 15, 'coins': 380, 'item': 'token_diamond_prism', 'badge': 'badge_diamond_master'} : (
+             rankId == 'rank_crown_1' ? {'minTrophies': 3150, 'minGames': 22, 'coins': 520, 'item': 'dice_dragon_wood', 'badge': 'badge_crown_sovereign'} : (
+             rankId == 'rank_champion_1' ? {'minTrophies': 4100, 'minGames': 28, 'coins': 700, 'item': 'token_champion_aegis', 'badge': 'badge_champion_legend'} : (
+                                          {'minTrophies': 4700, 'minGames': 35, 'coins': 1000, 'item': 'board_conqueror_palace', 'badge': 'badge_conqueror_supreme'}))))));
+    }
+
+    function isValidAchievementId(achId) {
+      return achId in [
+        'ach_first_victor',
+        'ach_win_10',
+        'ach_win_25',
+        'ach_captures_25',
+        'ach_streak_5',
+        'ach_matches_30',
+        'ach_quest_streak_3',
+        'ach_collector_6'
+      ];
+    }
+
+    function achievementSpec(achId) {
+      return achId == 'ach_first_victor' ? {'metric': 'wins', 'target': 1, 'coins': 75, 'badge': 'badge_first_victor'} : (
+             achId == 'ach_win_10' ? {'metric': 'wins', 'target': 10, 'coins': 220, 'badge': 'badge_decathlon_star'} : (
+             achId == 'ach_win_25' ? {'metric': 'wins', 'target': 25, 'coins': 550, 'badge': 'badge_twenty_five_master'} : (
+             achId == 'ach_captures_25' ? {'metric': 'captures', 'target': 25, 'coins': 160, 'badge': 'badge_tactical_hunter'} : (
+             achId == 'ach_streak_5' ? {'metric': 'streak', 'target': 5, 'coins': 240, 'badge': 'badge_unstoppable_streak'} : (
+             achId == 'ach_matches_30' ? {'metric': 'games', 'target': 30, 'coins': 260, 'badge': 'badge_arena_marathon'} : (
+             achId == 'ach_quest_streak_3' ? {'metric': 'quest_streak', 'target': 3, 'coins': 180, 'badge': 'badge_quest_devotee'} : (
+                                             {'metric': 'cosmetics', 'target': 6, 'coins': 300, 'badge': 'badge_royal_collector'})))))));
+    }
+
+    function missionSpec(questId) {
+      return questId == 'win_online_3' ? {
+        'target': 3, 'base': 60, 'repeat': 80, 'skin': 'token_celestial_lotus', 'badge': ''
+      } : (questId == 'roll_six_5' ? {
+        'target': 5, 'base': 35, 'repeat': 50, 'skin': '', 'badge': 'badge_lucky_six'
+      } : (questId == 'capture_opponent_4' ? {
+        'target': 4, 'base': 40, 'repeat': 70, 'skin': 'token_candy_swirl', 'badge': ''
+      } : (questId == 'reach_home_4' ? {
+        'target': 4, 'base': 40, 'repeat': 55, 'skin': '', 'badge': 'badge_homebound_ace'
+      } : {
+        'target': 2, 'base': 50, 'repeat': 50, 'skin': '', 'badge': 'badge_arena_veteran'
+      })));
+    }
+
+    function isValidMissionId(questId) {
+      return questId in [
+        'win_online_3',
+        'roll_six_5',
+        'capture_opponent_4',
+        'reach_home_4',
+        'play_quick_online_2'
+      ];
+    }
+
+    function isValidLeagueFamily(family) {
+      return family in [
+        'BRONZE',
+        'SILVER',
+        'GOLD',
+        'PLATINUM',
+        'DIAMOND',
+        'CROWN',
+        'CHAMPION',
+        'CONQUEROR'
+      ];
+    }
+
+    function isValidColorName(color) {
+      return color in [
+        'RED',
+        'GREEN',
+        'YELLOW',
+        'BLUE',
+        'PURPLE',
+        'CYAN',
+        'ORANGE',
+        'PINK'
+      ];
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 24 &&
+             data.avatarId is int &&
+             data.avatarId >= 0 &&
+             data.avatarId <= 19 &&
+             data.trophies is int &&
+             data.trophies >= 0 &&
+             data.trophies <= 1000000 &&
+             data.leagueTitle is string &&
+             data.leagueTitle.size() >= 1 &&
+             data.leagueTitle.size() <= 32 &&
+             data.leagueFamily is string &&
+             isValidLeagueFamily(data.leagueFamily) &&
+             data.wins is int &&
+             data.wins >= 0 &&
+             data.wins <= 1000000 &&
+             data.gamesPlayed is int &&
+             data.gamesPlayed >= 0 &&
+             data.gamesPlayed <= 1000000 &&
+             data.totalCaptures is int &&
+             data.totalCaptures >= 0 &&
+             data.totalCaptures <= 1000000 &&
+             data.bestStreak is int &&
+             data.bestStreak >= 0 &&
+             data.bestStreak <= 1000000 &&
+             data.wins <= data.gamesPlayed &&
+             data.bestStreak <= data.wins &&
+             data.trophies <= data.gamesPlayed * 22 + data.wins * 55 + data.totalCaptures * 4 &&
+             (!('seasonKey' in data) || (data.seasonKey is string && (data.seasonKey == '' || isValidSeasonKey(data.seasonKey)))) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 24 &&
+             data.avatarId is int &&
+             data.avatarId >= 0 &&
+             data.avatarId <= 19 &&
+             data.coins is int &&
+             data.coins >= 0 &&
+             data.coins <= 10000000 &&
+             data.gamesPlayed is int &&
+             data.gamesPlayed >= 0 &&
+             data.gamesPlayed <= 1000000 &&
+             data.gamesWon is int &&
+             data.gamesWon >= 0 &&
+             data.gamesWon <= 1000000 &&
+             data.totalCaptures is int &&
+             data.totalCaptures >= 0 &&
+             data.totalCaptures <= 1000000 &&
+             data.totalSixes is int &&
+             data.totalSixes >= 0 &&
+             data.totalSixes <= 1000000 &&
+             data.equippedBoardTheme is string &&
+             data.equippedBoardTheme.size() >= 1 &&
+             data.equippedBoardTheme.size() <= 48 &&
+             data.equippedDiceTheme is string &&
+             data.equippedDiceTheme.size() >= 1 &&
+             data.equippedDiceTheme.size() <= 48 &&
+             data.equippedTokenStyle is string &&
+             data.equippedTokenStyle.size() >= 1 &&
+             data.equippedTokenStyle.size() <= 48 &&
+             (!('equippedBadgeId' in data) || (data.equippedBadgeId is string && data.equippedBadgeId.size() <= 48)) &&
+             (!('unlockedItems' in data) || (data.unlockedItems is list && data.unlockedItems.size() <= 128 && (data.unlockedItems.size() == 0 || data.unlockedItems[0] is string))) &&
+             (!('unlockedBadges' in data) || (data.unlockedBadges is list && data.unlockedBadges.size() <= 32 && (data.unlockedBadges.size() == 0 || data.unlockedBadges[0] is string))) &&
+             (!('dailyQuestStreak' in data) || (data.dailyQuestStreak is int && data.dailyQuestStreak >= 0 && data.dailyQuestStreak <= 10000)) &&
+             (!('dailyLoginStreak' in data) || (data.dailyLoginStreak is int && data.dailyLoginStreak >= 0 && data.dailyLoginStreak <= 100000)) &&
+             (!('lastLoginRewardDayKey' in data) || (data.lastLoginRewardDayKey is string && (data.lastLoginRewardDayKey == '' || isValidDayKey(data.lastLoginRewardDayKey)))) &&
+             (!('powerUpRerolls' in data) || (data.powerUpRerolls is int && data.powerUpRerolls >= 0 && data.powerUpRerolls <= 10000)) &&
+             (!('powerUpShields' in data) || (data.powerUpShields is int && data.powerUpShields >= 0 && data.powerUpShields <= 10000)) &&
+             (!('powerUpLuckySixes' in data) || (data.powerUpLuckySixes is int && data.powerUpLuckySixes >= 0 && data.powerUpLuckySixes <= 10000)) &&
+             (!('lastLedgerTxId' in data) || (data.lastLedgerTxId is string && data.lastLedgerTxId.size() <= 128)) &&
+             (!('totalPlayTimeSeconds' in data) || (data.totalPlayTimeSeconds is int && data.totalPlayTimeSeconds >= 0 && data.totalPlayTimeSeconds <= 100000000)) &&
+             (!('sessionsPlayed' in data) || (data.sessionsPlayed is int && data.sessionsPlayed >= 0 && data.sessionsPlayed <= 1000000)) &&
+             (!('onlineNow' in data) || data.onlineNow is bool) &&
+             (!('lastActiveAt' in data) || (data.lastActiveAt is timestamp && data.lastActiveAt <= request.time)) &&
+             (!('seasonKey' in data) || (data.seasonKey is string && (data.seasonKey == '' || isValidSeasonKey(data.seasonKey)))) &&
+             (!('seasonCarryoverTrophies' in data) || (data.seasonCarryoverTrophies is int && data.seasonCarryoverTrophies >= 0 && data.seasonCarryoverTrophies <= 1500)) &&
+             (!('blocked' in data) || data.blocked is bool) &&
+             (!('blockedReason' in data) || (data.blockedReason is string && data.blockedReason.size() <= 160)) &&
+             (!('accountStatus' in data) || (data.accountStatus is string && data.accountStatus in ['active', 'deleted'])) &&
+             (!('createdAt' in data) || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function paidAvatarItemForId(avatarId) {
+      return avatarId == 12 ? 'avatar_royal_dragon' : (
+             avatarId == 13 ? 'avatar_cyber_fox' : (
+             avatarId == 14 ? 'avatar_golden_pharaoh' : (
+             avatarId == 15 ? 'avatar_emerald_knight' : (
+             avatarId == 16 ? 'avatar_galactic_wizard' : (
+             avatarId == 17 ? 'avatar_phoenix_lord' : (
+             avatarId == 18 ? 'avatar_diamond_sovereign' : (
+             avatarId == 19 ? 'avatar_mythic_emperor' : '')))))));
+    }
+
+    function hasEquippedUnlocked(data) {
+      let items = optList(data, 'unlockedItems');
+      let badges = optList(data, 'unlockedBadges');
+      let badgeId = optStr(data, 'equippedBadgeId');
+      let paidAvatarItem = paidAvatarItemForId(data.avatarId);
+      return data.avatarId is int &&
+             data.avatarId >= 0 &&
+             data.avatarId <= 19 &&
+             (data.avatarId <= 11 || (paidAvatarItem != '' && paidAvatarItem in items)) &&
+             (data.equippedBoardTheme in starterBoardIds() || data.equippedBoardTheme in items) &&
+             (data.equippedDiceTheme in starterDiceIds() || data.equippedDiceTheme in items) &&
+             (data.equippedTokenStyle in starterTokenIds() || data.equippedTokenStyle in items) &&
+             (badgeId == '' || badgeId in badges);
+    }
+
+    function isValidOnlineRoom(data) {
+      return isValidRoomCode(data.roomCode) &&
+             data.hostUid is string &&
+             data.hostUid.size() >= 1 &&
+             data.hostUid.size() <= 128 &&
+             data.hostName is string &&
+             data.hostName.size() >= 1 &&
+             data.hostName.size() <= 24 &&
+             data.status in ['waiting', 'playing', 'finished', 'closed'] &&
+             data.matchMode in ['quick', 'random', 'friends', 'tournament'] &&
+             data.publicRoom is bool &&
+             data.publicListing is bool &&
+             data.publicListing == (data.publicRoom && data.status == 'waiting') &&
+             data.maxPlayers is int &&
+             data.maxPlayers >= 2 &&
+             data.maxPlayers <= 4 &&
+             data.hostColor is string &&
+             isValidColorName(data.hostColor) &&
+             data.memberUids is list &&
+             data.memberUids.size() >= 1 &&
+             data.memberUids.size() <= 4 &&
+             data.memberUids[0] is string &&
+             data.members is list &&
+             data.members.size() >= 1 &&
+             data.members.size() <= 4 &&
+             data.members[0] is map &&
+             data.rules is map &&
+             data.rules.tokensPerPlayer is int &&
+             data.rules.tokensPerPlayer >= 1 &&
+             data.rules.tokensPerPlayer <= 4 &&
+             data.rules.diceCount is int &&
+             data.rules.diceCount >= 1 &&
+             data.rules.diceCount <= 2 &&
+             data.winnerUids is list &&
+             data.winnerUids.size() <= 4 &&
+             (data.winnerUids.size() == 0 || data.winnerUids[0] is string) &&
+             data.standingsUids is list &&
+             data.standingsUids.size() <= 4 &&
+             (data.standingsUids.size() == 0 || data.standingsUids[0] is string) &&
+             data.firstOpeningUid is string &&
+             data.firstOpeningUid.size() <= 128 &&
+             data.firstHomeUid is string &&
+             data.firstHomeUid.size() <= 128 &&
+             data.dayKey is string &&
+             data.dayKey.size() <= 12 &&
+             data.actionSummaryByUid is map &&
+             data.actionSummaryByUid.size() <= 4 &&
+             data.tournamentId is string &&
+             data.tournamentId.size() <= 32 &&
+             data.tournamentMatchId is string &&
+             data.tournamentMatchId.size() <= 16 &&
+             data.seq is int &&
+             data.seq >= 0 &&
+             data.seq <= 100000 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidOnlineEvent(data) {
+      return isValidRoomCode(data.roomId) &&
+             data.memberUids is list &&
+             data.memberUids.size() >= 1 &&
+             data.memberUids.size() <= 4 &&
+             data.memberUids[0] is string &&
+             data.senderUid is string &&
+             data.senderUid.size() >= 1 &&
+             data.senderUid.size() <= 128 &&
+             data.kind in [
+               'ACTION_ROLL',
+               'ACTION_SELECT_DIE',
+               'ACTION_MOVE',
+               'ACTION_SKIP',
+               'ROLL_RESULT',
+               'SELECT_DIE_RESULT',
+               'MOVE_RESULT',
+               'SKIP_RESULT',
+               'PLAYER_LEFT'
+             ] &&
+             data.playerColor is string &&
+             isValidColorName(data.playerColor) &&
+             data.seq is int &&
+             data.seq >= 0 &&
+             data.seq <= 100000 &&
+             data.diceValues is list &&
+             data.diceValues.size() <= 2 &&
+             (data.diceValues.size() == 0 || data.diceValues[0] is int) &&
+             data.dieIndex is int &&
+             data.dieIndex >= 0 &&
+             data.dieIndex <= 1 &&
+             data.tokenId is int &&
+             data.tokenId >= 0 &&
+             data.tokenId <= 3 &&
+             data.promotionName is string &&
+             data.promotionName.size() <= 16 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time;
+    }
+
+    function isValidOnlineTournament(data) {
+      return isValidTourneyCode(data.tourneyId) &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 36 &&
+             data.hostUid is string &&
+             data.hostUid.size() >= 1 &&
+             data.hostUid.size() <= 128 &&
+             data.hostName is string &&
+             data.hostName.size() >= 1 &&
+             data.hostName.size() <= 24 &&
+             data.status in ['waiting', 'playing', 'finished', 'cancelled'] &&
+             data.bracketSize is int &&
+             data.bracketSize >= 4 &&
+             data.bracketSize <= 100 &&
+             data.podSize is int &&
+             data.podSize in [2, 3, 4] &&
+             data.simultaneousMatches is bool &&
+             data.hostFeeCoins is int &&
+             data.hostFeeCoins == data.bracketSize * 2 &&
+             data.entryFee in [40, 100, 200, 500] &&
+             data.tokensPerPlayer is int &&
+             data.tokensPerPlayer >= 1 &&
+             data.tokensPerPlayer <= 4 &&
+             data.rules is map &&
+             data.rules.tokensPerPlayer is int &&
+             data.rules.tokensPerPlayer == data.tokensPerPlayer &&
+             data.rules.diceCount is int &&
+             data.rules.diceCount >= 1 &&
+             data.rules.diceCount <= 2 &&
+             data.publicListing is bool &&
+             data.publicListing == (data.status == 'waiting') &&
+             data.participantUids is list &&
+             data.participantUids.size() <= data.bracketSize &&
+             data.participants is list &&
+             data.participants.size() == data.participantUids.size() &&
+             data.refundedUids is list &&
+             data.refundedUids.size() <= data.bracketSize &&
+             data.payoutClaimedUids is list &&
+             data.payoutClaimedUids.size() <= 2 &&
+             data.matches is list &&
+             data.matches.size() <= 120 &&
+             data.championUid is string &&
+             data.championUid.size() <= 128 &&
+             data.runnerUpUid is string &&
+             data.runnerUpUid.size() <= 128 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function proofRoomScoreFromDoc(room, uid, dayKey, questId) {
+      return !(room.status == 'finished' &&
+               room.matchMode in ['random', 'quick', 'tournament'] &&
+               room.dayKey == dayKey &&
+               uid in room.memberUids &&
+               room.memberUids.size() >= 2) ? 0 : (
+        questId == 'win_online_3' ? (room.standingsUids.size() > 0 && room.standingsUids[0] == uid ? 1 : 0) : (
+        questId == 'play_quick_online_2' ? 1 : (
+        !(uid in room.actionSummaryByUid) ? 0 : (
+        questId == 'roll_six_5' ? (room.actionSummaryByUid[uid].sixes is int && room.actionSummaryByUid[uid].sixes >= 0 && room.actionSummaryByUid[uid].sixes <= 50 ? room.actionSummaryByUid[uid].sixes : 0) : (
+        questId == 'capture_opponent_4' ? (room.actionSummaryByUid[uid].captures is int && room.actionSummaryByUid[uid].captures >= 0 && room.actionSummaryByUid[uid].captures <= 25 ? room.actionSummaryByUid[uid].captures : 0) : (
+        room.actionSummaryByUid[uid].homes is int && room.actionSummaryByUid[uid].homes >= 0 && room.actionSummaryByUid[uid].homes <= 8 ? room.actionSummaryByUid[uid].homes : 0)))))
+      );
+    }
+
+    function proofRoomScore(roomId, uid, dayKey, questId) {
+      return (roomId is string && roomId.size() >= 4 && roomId.size() <= 16 && exists(/databases/$(database)/documents/online_rooms/$(roomId))) ?
+        proofRoomScoreFromDoc(get(/databases/$(database)/documents/online_rooms/$(roomId)).data, uid, dayKey, questId) : 0;
+    }
+
+    function sumProofContribution(ids, uid, dayKey, questId) {
+      return (ids.size() >= 1 ? proofRoomScore(ids[0], uid, dayKey, questId) : 0) +
+             (ids.size() >= 2 ? proofRoomScore(ids[1], uid, dayKey, questId) : 0) +
+             (ids.size() >= 3 ? proofRoomScore(ids[2], uid, dayKey, questId) : 0) +
+             (ids.size() >= 4 ? proofRoomScore(ids[3], uid, dayKey, questId) : 0) +
+             (ids.size() >= 5 ? proofRoomScore(ids[4], uid, dayKey, questId) : 0);
+    }
+
+    function hasDistinctProofIds(ids) {
+      return ids is list &&
+             ids.size() >= 1 &&
+             ids.size() <= 5 &&
+             ids[0] is string &&
+             (ids.size() < 2 || (ids[1] is string && ids[1] != ids[0])) &&
+             (ids.size() < 3 || (ids[2] is string && ids[2] != ids[0] && ids[2] != ids[1])) &&
+             (ids.size() < 4 || (ids[3] is string && ids[3] != ids[0] && ids[3] != ids[1] && ids[3] != ids[2])) &&
+             (ids.size() < 5 || (ids[4] is string && ids[4] != ids[0] && ids[4] != ids[1] && ids[4] != ids[2] && ids[4] != ids[3]));
+    }
+
+    function expectedRandomMatchDelta(room, uid) {
+      let eligible = room.status == 'finished' &&
+                     room.matchMode in ['random', 'quick'] &&
+                     uid in room.memberUids &&
+                     room.memberUids.size() >= 2;
+      let rankBonus = room.standingsUids.size() >= 1 && room.standingsUids[0] == uid ? 100 : (
+                      room.standingsUids.size() >= 2 && room.standingsUids[1] == uid ? 40 : (
+                      room.standingsUids.size() >= 3 && room.standingsUids[2] == uid ? 10 : 0));
+      return !eligible ? -1 : (
+        rankBonus +
+        (room.firstOpeningUid == uid ? 15 : 0) +
+        (room.firstHomeUid == uid ? 25 : 0)
+      );
+    }
+
+    function isShopPurchaseLedger(beforeUser, data) {
+      let costs = shopCostMap();
+      return data.unlockedItem in costs &&
+             !(data.unlockedItem in optList(beforeUser, 'unlockedItems')) &&
+             data.unlockedBadge == '' &&
+             data.roomId == '' &&
+             data.tourneyId == '' &&
+             data.questId == '' &&
+             data.proofRoomIds.size() == 0 &&
+             data.delta == -costs[data.unlockedItem] &&
+             data.balanceBefore >= costs[data.unlockedItem];
+    }
+
+    function isRandomMatchLedgerWithRoom(userId, txId, data, room) {
+      let expected = expectedRandomMatchDelta(room, userId);
+      return expected > 0 && data.delta == expected;
+    }
+
+    function isRandomMatchLedger(userId, txId, data) {
+      return isValidRoomCode(data.roomId) &&
+             txId == ('match_' + data.roomId) &&
+             data.unlockedItem == '' &&
+             data.unlockedBadge == '' &&
+             data.tourneyId == '' &&
+             data.questId == '' &&
+             data.proofRoomIds.size() == 0 &&
+             exists(/databases/$(database)/documents/online_rooms/$(data.roomId)) &&
+             isRandomMatchLedgerWithRoom(userId, txId, data, get(/databases/$(database)/documents/online_rooms/$(data.roomId)).data);
+    }
+
+    function isTournamentEntryLedgerWithDoc(userId, data, tourney) {
+      let expectedDebit = (tourney.hostUid == userId) ? (tourney.entryFee + tourney.hostFeeCoins) : tourney.entryFee;
+      return tourney.status == 'waiting' &&
+             userId in tourney.participantUids &&
+             !(userId in tourney.refundedUids) &&
+             data.delta == -expectedDebit &&
+             data.balanceBefore >= expectedDebit;
+    }
+
+    function isTournamentEntryLedger(userId, txId, data) {
+      return isValidTourneyCode(data.tourneyId) &&
+             txId == ('tourney_in_' + data.tourneyId + '_' + userId) &&
+             data.unlockedItem == '' &&
+             data.unlockedBadge == '' &&
+             data.roomId == '' &&
+             data.questId == '' &&
+             data.proofRoomIds.size() == 0 &&
+             existsAfter(/databases/$(database)/documents/online_tournaments/$(data.tourneyId)) &&
+             isTournamentEntryLedgerWithDoc(userId, data, getAfter(/databases/$(database)/documents/online_tournaments/$(data.tourneyId)).data);
+    }
+
+    function isTournamentRefundLedgerWithDocs(userId, data, tBefore, tAfter) {
+      let expectedRefund = (tBefore.status == 'cancelled' && tBefore.hostUid == userId) ? (tBefore.entryFee + tBefore.hostFeeCoins) : tBefore.entryFee;
+      return (
+               (tBefore.status == 'cancelled' && userId in tBefore.participantUids) ||
+               (tBefore.status == 'waiting' && !(userId in tAfter.participantUids) && userId in tAfter.refundedUids)
+             ) &&
+             data.delta == expectedRefund;
+    }
+
+    function isTournamentRefundLedger(userId, txId, data) {
+      return isValidTourneyCode(data.tourneyId) &&
+             txId == ('tourney_ref_' + data.tourneyId + '_' + userId) &&
+             data.unlockedItem == '' &&
+             data.unlockedBadge == '' &&
+             data.roomId == '' &&
+             data.questId == '' &&
+             data.proofRoomIds.size() == 0 &&
+             exists(/databases/$(database)/documents/users/$(userId)/coin_ledger/$('tourney_in_' + data.tourneyId + '_' + userId)) &&
+             exists(/databases/$(database)/documents/online_tournaments/$(data.tourneyId)) &&
+             existsAfter(/databases/$(database)/documents/online_tournaments/$(data.tourneyId)) &&
+             isTournamentRefundLedgerWithDocs(
+               userId,
+               data,
+               get(/databases/$(database)/documents/online_tournaments/$(data.tourneyId)).data,
+               getAfter(/databases/$(database)/documents/online_tournaments/$(data.tourneyId)).data
+             );
+    }
+
+    function isTournamentPayoutLedgerWithFinalRoom(userId, data, t, finalRoom) {
+      let pot = t.entryFee * t.bracketSize;
+      return finalRoom.status == 'finished' &&
+             finalRoom.matchMode == 'tournament' &&
+             finalRoom.tournamentId == data.tourneyId &&
+             finalRoom.winnerUids.size() >= 1 &&
+             finalRoom.winnerUids[0] == t.championUid &&
+             t.runnerUpUid in finalRoom.memberUids &&
+             data.delta == (userId == t.championUid ? ((pot * 3) / 4) : (pot / 4));
+    }
+
+    function isTournamentPayoutLedgerWithTourney(userId, data, t) {
+      let finalRoomCode = t.matches.size() > 0 ? t.matches[t.matches.size() - 1].roomCode : '';
+      return t.status == 'finished' &&
+             t.matches.size() >= 1 &&
+             userId in [t.championUid, t.runnerUpUid] &&
+             isValidRoomCode(finalRoomCode) &&
+             exists(/databases/$(database)/documents/online_rooms/$(finalRoomCode)) &&
+             isTournamentPayoutLedgerWithFinalRoom(userId, data, t, get(/databases/$(database)/documents/online_rooms/$(finalRoomCode)).data);
+    }
+
+    function isTournamentPayoutLedger(userId, txId, data) {
+      return isValidTourneyCode(data.tourneyId) &&
+             txId == ('tourney_out_' + data.tourneyId) &&
+             data.unlockedItem == '' &&
+             data.unlockedBadge == '' &&
+             data.roomId == '' &&
+             data.questId == '' &&
+             data.proofRoomIds.size() == 0 &&
+             exists(/databases/$(database)/documents/users/$(userId)/coin_ledger/$('tourney_in_' + data.tourneyId + '_' + userId)) &&
+             !exists(/databases/$(database)/documents/users/$(userId)/coin_ledger/$('tourney_ref_' + data.tourneyId + '_' + userId)) &&
+             exists(/databases/$(database)/documents/online_tournaments/$(data.tourneyId)) &&
+             isTournamentPayoutLedgerWithTourney(userId, data, get(/databases/$(database)/documents/online_tournaments/$(data.tourneyId)).data);
+    }
+
+    function isDailyMissionLedger(userId, txId, beforeUser, data) {
+      let spec = missionSpec(data.questId);
+      let expectedBadge = (spec.badge != '' && !(spec.badge in optList(beforeUser, 'unlockedBadges'))) ? spec.badge : '';
+      let expectedItem = (spec.skin != '' && !(spec.skin in optList(beforeUser, 'unlockedItems'))) ? spec.skin : '';
+      return isValidDayKey(data.dayKey) &&
+             isValidMissionId(data.questId) &&
+             txId == ('quest_' + data.dayKey + '_' + data.questId) &&
+             data.roomId == '' &&
+             data.tourneyId == '' &&
+             data.unlockedBadge == expectedBadge &&
+             data.unlockedItem == expectedItem &&
+             data.delta == (spec.base + ((expectedBadge == '' && expectedItem == '') ? spec.repeat : 0)) &&
+             hasDistinctProofIds(data.proofRoomIds) &&
+             sumProofContribution(data.proofRoomIds, userId, data.dayKey, data.questId) >= spec.target;
+    }
+
+    function isDailyGrandChestLedger(userId, txId, beforeUser, data) {
+      let expectedBadge = !('badge_quest_legend' in optList(beforeUser, 'unlockedBadges')) ? 'badge_quest_legend' : '';
+      return isValidDayKey(data.dayKey) &&
+             data.questId == 'daily_grand_chest' &&
+             txId == ('quest_' + data.dayKey + '_daily_grand_chest') &&
+             data.roomId == '' &&
+             data.tourneyId == '' &&
+             data.proofRoomIds.size() == 0 &&
+             data.unlockedItem == '' &&
+             exists(/databases/$(database)/documents/users/$(userId)/coin_ledger/$('quest_' + data.dayKey + '_win_online_3')) &&
+             exists(/databases/$(database)/documents/users/$(userId)/coin_ledger/$('quest_' + data.dayKey + '_roll_six_5')) &&
+             exists(/databases/$(database)/documents/users/$(userId)/coin_ledger/$('quest_' + data.dayKey + '_capture_opponent_4')) &&
+             exists(/databases/$(database)/documents/users/$(userId)/coin_ledger/$('quest_' + data.dayKey + '_reach_home_4')) &&
+             exists(/databases/$(database)/documents/users/$(userId)/coin_ledger/$('quest_' + data.dayKey + '_play_quick_online_2')) &&
+             data.unlockedBadge == expectedBadge &&
+             data.delta == (120 + (expectedBadge == '' ? 80 : 0));
+    }
+
+    function isDailyLoginLedger(txId, beforeUser, afterUser, data) {
+      let todayKey = utcDayKey(request.time);
+      let yesterdayKey = utcDayKey(request.time - duration.value(24, 'h'));
+      let twoDaysAgoKey = utcDayKey(request.time - duration.value(48, 'h'));
+      let tomorrowKey = utcDayKey(request.time + duration.value(24, 'h'));
+      let prevStreak = optInt(beforeUser, 'dailyLoginStreak');
+      let prevDayKey = optStr(beforeUser, 'lastLoginRewardDayKey');
+      let prevExpected = data.dayKey == todayKey ? yesterdayKey : (data.dayKey == yesterdayKey ? twoDaysAgoKey : todayKey);
+      let expectedStreak = (prevDayKey != '' && prevDayKey == prevExpected) ? (prevStreak + 1) : 1;
+      let cycleDay = ((expectedStreak - 1) % 7) + 1;
+      let spec = dailyLoginSpec(cycleDay);
+      return isValidDayKey(data.dayKey) &&
+             data.dayKey in [yesterdayKey, todayKey, tomorrowKey] &&
+             (prevDayKey == '' || data.dayKey > prevDayKey) &&
+             txId == ('login_' + data.dayKey) &&
+             data.questId == ('login_day_' + string(cycleDay)) &&
+             data.unlockedItem == '' &&
+             data.unlockedBadge == '' &&
+             data.roomId == '' &&
+             data.tourneyId == '' &&
+             data.proofRoomIds.size() == 0 &&
+             data.delta == spec.coins &&
+             afterUser.dailyLoginStreak == expectedStreak &&
+             afterUser.lastLoginRewardDayKey == data.dayKey;
+    }
+
+    function achievementMeetsTarget(userId, beforeUser, metric, target) {
+      return metric == 'quest_streak' ? (optInt(beforeUser, 'dailyQuestStreak') >= target) : (
+             metric == 'cosmetics' ? (optList(beforeUser, 'unlockedItems').size() >= target) : (
+               exists(/databases/$(database)/documents/leaderboard/$(userId)) && (
+                 metric == 'wins' ? (get(/databases/$(database)/documents/leaderboard/$(userId)).data.wins >= target) : (
+                 metric == 'games' ? (get(/databases/$(database)/documents/leaderboard/$(userId)).data.gamesPlayed >= target) : (
+                 metric == 'captures' ? (get(/databases/$(database)/documents/leaderboard/$(userId)).data.totalCaptures >= target) : (
+                 get(/databases/$(database)/documents/leaderboard/$(userId)).data.bestStreak >= target)))
+               )
+             ));
+    }
+
+    function isAchievementLedger(userId, txId, beforeUser, data) {
+      let spec = achievementSpec(data.questId);
+      let expectedBadge = !(spec.badge in optList(beforeUser, 'unlockedBadges')) ? spec.badge : '';
+      return isValidAchievementId(data.questId) &&
+             txId == ('ach_' + data.questId) &&
+             data.roomId == '' &&
+             data.tourneyId == '' &&
+             data.dayKey == '' &&
+             data.proofRoomIds.size() == 0 &&
+             data.unlockedItem == '' &&
+             data.unlockedBadge == expectedBadge &&
+             data.delta == spec.coins &&
+             achievementMeetsTarget(userId, beforeUser, spec.metric, spec.target);
+    }
+
+    function isRankRewardLedgerWithLb(beforeUser, data, lb) {
+      let spec = rankRewardSpec(data.questId);
+      let expectedItem = !(spec.item in optList(beforeUser, 'unlockedItems')) ? spec.item : '';
+      let expectedBadge = !(spec.badge in optList(beforeUser, 'unlockedBadges')) ? spec.badge : '';
+      return lb.trophies >= spec.minTrophies &&
+             lb.gamesPlayed >= spec.minGames &&
+             data.unlockedItem == expectedItem &&
+             data.unlockedBadge == expectedBadge &&
+             data.delta == spec.coins;
+    }
+
+    function isRankRewardLedger(userId, txId, beforeUser, data) {
+      return isValidRankRewardId(data.questId) &&
+             txId == ('rank_' + data.questId) &&
+             data.roomId == '' &&
+             data.tourneyId == '' &&
+             data.dayKey == '' &&
+             data.proofRoomIds.size() == 0 &&
+             exists(/databases/$(database)/documents/leaderboard/$(userId)) &&
+             isRankRewardLedgerWithLb(beforeUser, data, get(/databases/$(database)/documents/leaderboard/$(userId)).data);
+    }
+
+    function isSeasonBonusLedger(txId, data) {
+      return isValidSeasonKey(data.dayKey) &&
+             data.dayKey < utcSeasonKey(request.time) &&
+             txId == ('season_' + data.dayKey) &&
+             data.unlockedItem == '' &&
+             data.unlockedBadge == '' &&
+             data.roomId == '' &&
+             data.tourneyId == '' &&
+             data.questId.matches('^trophies_[0-9]{1,7}$') &&
+             data.proofRoomIds.size() == 0 &&
+             data.delta in [25, 60, 125, 250, 400, 650, 900, 1500];
+    }
+
+    function isAdRewardLedger(txId, data) {
+      let todayKey = utcDayKey(request.time);
+      let yesterdayKey = utcDayKey(request.time - duration.value(24, 'h'));
+      let tomorrowKey = utcDayKey(request.time + duration.value(24, 'h'));
+      let slotSuffix = data.questId == 'slot_1' ? '1' : (data.questId == 'slot_2' ? '2' : '3');
+      return isValidDayKey(data.dayKey) &&
+             data.dayKey in [yesterdayKey, todayKey, tomorrowKey] &&
+             data.questId in ['slot_1', 'slot_2', 'slot_3'] &&
+             txId == ('ad_' + data.dayKey + '_' + slotSuffix) &&
+             data.delta == 25 &&
+             data.unlockedItem == '' &&
+             data.unlockedBadge == '' &&
+             data.roomId == '' &&
+             data.tourneyId == '' &&
+             data.proofRoomIds.size() == 0;
+    }
+
+    function isAdminCoinGrantLedger(txId, data) {
+      return isAdmin() &&
+             txId.matches('^admin_[a-zA-Z0-9_\\-]{3,120}$') &&
+             data.delta != 0 &&
+             data.delta >= -100000 &&
+             data.delta <= 100000 &&
+             data.unlockedItem == '' &&
+             data.unlockedBadge == '' &&
+             data.roomId == '' &&
+             data.tourneyId == '' &&
+             data.dayKey == '' &&
+             data.proofRoomIds.size() == 0;
+    }
+
+    function isValidCoinLedgerEntryWithUsers(userId, txId, data, beforeUser, afterUser) {
+      return data.txId == txId &&
+             data.userId == userId &&
+             data.delta is int &&
+             data.balanceBefore is int &&
+             data.balanceAfter is int &&
+             data.balanceBefore == beforeUser.coins &&
+             data.balanceAfter == data.balanceBefore + data.delta &&
+             data.balanceAfter >= 0 &&
+             data.balanceAfter <= 10000000 &&
+             data.unlockedItem is string &&
+             data.unlockedItem.size() <= 48 &&
+             data.unlockedBadge is string &&
+             data.unlockedBadge.size() <= 48 &&
+             data.roomId is string &&
+             data.roomId.size() <= 32 &&
+             data.tourneyId is string &&
+             data.tourneyId.size() <= 32 &&
+             data.questId is string &&
+             data.questId.size() <= 48 &&
+             data.dayKey is string &&
+             data.dayKey.size() <= 12 &&
+             data.proofRoomIds is list &&
+             data.proofRoomIds.size() <= 5 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             afterUser.lastLedgerTxId == txId &&
+             afterUser.coins == data.balanceAfter &&
+             (
+               (data.type == 'ADMIN_COIN_GRANT' && isAdminCoinGrantLedger(txId, data)) ||
+               (
+                 optBool(beforeUser, 'blocked') == false && (
+                   (data.type == 'DAILY_LOGIN_REWARD' && isDailyLoginLedger(txId, beforeUser, afterUser, data)) ||
+                   (data.type == 'SHOP_PURCHASE' && isShopPurchaseLedger(beforeUser, data)) ||
+                   (data.type == 'TOURNAMENT_ENTRY' && isTournamentEntryLedger(userId, txId, data)) ||
+                   (data.type == 'TOURNAMENT_REFUND' && isTournamentRefundLedger(userId, txId, data))
+                 )
+               )
+             );
+    }
+
+    function isValidCoinLedgerEntry(userId, txId, data) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+             existsAfter(/databases/$(database)/documents/users/$(userId)) &&
+             isValidCoinLedgerEntryWithUsers(
+               userId,
+               txId,
+               data,
+               get(/databases/$(database)/documents/users/$(userId)).data,
+               getAfter(/databases/$(database)/documents/users/$(userId)).data
+             );
+    }
+
+    function isAtomicUserEconomyUpdateWithLedger(userId, ledger) {
+      let existingItems = optList(existing(), 'unlockedItems');
+      let incomingItems = optList(incoming(), 'unlockedItems');
+      let existingBadges = optList(existing(), 'unlockedBadges');
+      let incomingBadges = optList(incoming(), 'unlockedBadges');
+      return ledger.userId == userId &&
+             ledger.balanceAfter == incoming().coins &&
+             (
+               (ledger.unlockedItem == '' && incomingItems == existingItems) ||
+               (ledger.unlockedItem != '' && incomingItems.hasAll(existingItems) && incomingItems.size() == existingItems.size() + 1 && ledger.unlockedItem in incomingItems)
+             ) &&
+             (
+               (ledger.unlockedBadge == '' && incomingBadges == existingBadges) ||
+               (ledger.unlockedBadge != '' && incomingBadges.hasAll(existingBadges) && incomingBadges.size() == existingBadges.size() + 1 && ledger.unlockedBadge in incomingBadges)
+             ) &&
+             (
+               (
+                 ledger.type == 'DAILY_LOGIN_REWARD' &&
+                 incoming().diff(existing()).affectedKeys().hasOnly([
+                   'coins',
+                   'dailyLoginStreak',
+                   'lastLoginRewardDayKey',
+                   'lastLedgerTxId',
+                   'updatedAt'
+                 ])
+               ) || (
+                 ledger.type != 'DAILY_LOGIN_REWARD' &&
+                 incoming().diff(existing()).affectedKeys().hasOnly([
+                   'coins',
+                   'unlockedItems',
+                   'unlockedBadges',
+                   'avatarId',
+                   'equippedBoardTheme',
+                   'equippedDiceTheme',
+                   'equippedTokenStyle',
+                   'equippedBadgeId',
+                   'dailyQuestStreak',
+                   'lastLedgerTxId',
+                   'updatedAt'
+                 ])
+               )
+             );
+    }
+
+    function isAtomicUserEconomyUpdate(userId) {
+      let txId = optStr(incoming(), 'lastLedgerTxId');
+      return txId.size() >= 3 &&
+             txId != optStr(existing(), 'lastLedgerTxId') &&
+             existsAfter(/databases/$(database)/documents/users/$(userId)/coin_ledger/$(txId)) &&
+             isAtomicUserEconomyUpdateWithLedger(
+               userId,
+               getAfter(/databases/$(database)/documents/users/$(userId)/coin_ledger/$(txId)).data
+             );
+    }
+
+    function isAdminCoinGrantUserUpdateWithLedger(userId, ledger) {
+      return ledger.userId == userId &&
+             ledger.type == 'ADMIN_COIN_GRANT' &&
+             ledger.balanceAfter == incoming().coins;
+    }
+
+    function isAdminCoinGrantUserUpdate(userId) {
+      let txId = optStr(incoming(), 'lastLedgerTxId');
+      return txId.size() >= 3 &&
+             txId != optStr(existing(), 'lastLedgerTxId') &&
+             existsAfter(/databases/$(database)/documents/users/$(userId)/coin_ledger/$(txId)) &&
+             isAdminCoinGrantUserUpdateWithLedger(
+               userId,
+               getAfter(/databases/$(database)/documents/users/$(userId)/coin_ledger/$(txId)).data
+             );
+    }
+
+    function isOwnerAccountErasureUpdate() {
+      return optStr(incoming(), 'accountStatus') == 'deleted' &&
+             incoming().displayName == 'Deleted Player' &&
+             incoming().avatarId == 0 &&
+             incoming().coins == 0 &&
+             optBool(incoming(), 'onlineNow') == false &&
+             incoming().gamesPlayed == 0 &&
+             incoming().gamesWon == 0 &&
+             incoming().totalCaptures == 0 &&
+             incoming().totalSixes == 0 &&
+             optInt(incoming(), 'totalPlayTimeSeconds') == 0 &&
+             optInt(incoming(), 'sessionsPlayed') == 0 &&
+             incoming().equippedBoardTheme == 'board_classic' &&
+             incoming().equippedDiceTheme == 'dice_ivory' &&
+             incoming().equippedTokenStyle == 'token_classic' &&
+             optStr(incoming(), 'equippedBadgeId') == '' &&
+             optList(incoming(), 'unlockedItems').size() == 0 &&
+             optList(incoming(), 'unlockedBadges').size() == 0 &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'accountStatus',
+               'displayName',
+               'avatarId',
+               'coins',
+               'onlineNow',
+               'gamesPlayed',
+               'gamesWon',
+               'totalCaptures',
+               'totalSixes',
+               'totalPlayTimeSeconds',
+               'sessionsPlayed',
+               'equippedBoardTheme',
+               'equippedDiceTheme',
+               'equippedTokenStyle',
+               'equippedBadgeId',
+               'unlockedItems',
+               'unlockedBadges',
+               'updatedAt'
+             ]);
+    }
+
+    match /users/{userId} {
+      // Newly registered users can check, create, and read their own profile.
+      // Verified admin can read and moderate player profiles.
+      // Hard delete is permanently forbidden to prevent reset-farming starter coins (Play Store deletion uses erasure update).
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().avatarId <= 11 &&
+                       incoming().coins == 250 &&
+                       incoming().unlockedItems.size() == 0 &&
+                       incoming().unlockedBadges.size() == 0 &&
+                       incoming().dailyLoginStreak == 0 &&
+                       incoming().lastLoginRewardDayKey == '' &&
+                       incoming().lastLedgerTxId == '' &&
+                       incoming().equippedBoardTheme in starterBoardIds() &&
+                       incoming().equippedDiceTheme in starterDiceIds() &&
+                       incoming().equippedTokenStyle in starterTokenIds() &&
+                       incoming().equippedBadgeId == '' &&
+                       optBool(incoming(), 'blocked') == false &&
+                       optStr(incoming(), 'blockedReason') == '' &&
+                       optStr(incoming(), 'accountStatus') in ['', 'active'] &&
+                       !('playerValue' in incoming()) &&
+                       !('adRestriction' in incoming()) &&
+                       !('totalAdsWatched' in incoming()) &&
+                       !('totalRewardedAds' in incoming()) &&
+                       !('totalAdRewardCoins' in incoming()) &&
+                       !('country' in incoming()) &&
+                       incoming().keys().hasAll([
+                         'userId',
+                         'displayName',
+                         'avatarId',
+                         'coins',
+                         'gamesPlayed',
+                         'gamesWon',
+                         'totalCaptures',
+                         'totalSixes',
+                         'equippedBoardTheme',
+                         'equippedDiceTheme',
+                         'equippedTokenStyle',
+                         'equippedBadgeId',
+                         'unlockedItems',
+                         'unlockedBadges',
+                         'dailyQuestStreak',
+                         'dailyLoginStreak',
+                         'lastLoginRewardDayKey',
+                         'lastLedgerTxId',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId',
+                         'displayName',
+                         'avatarId',
+                         'coins',
+                         'gamesPlayed',
+                         'gamesWon',
+                         'totalCaptures',
+                         'totalSixes',
+                         'equippedBoardTheme',
+                         'equippedDiceTheme',
+                         'equippedTokenStyle',
+                         'equippedBadgeId',
+                         'unlockedItems',
+                         'unlockedBadges',
+                         'dailyQuestStreak',
+                         'dailyLoginStreak',
+                         'lastLoginRewardDayKey',
+                         'lastLedgerTxId',
+                         'totalPlayTimeSeconds',
+                         'sessionsPlayed',
+                         'onlineNow',
+                         'lastActiveAt',
+                         'seasonKey',
+                         'seasonCarryoverTrophies',
+                         'blocked',
+                         'blockedReason',
+                         'accountStatus',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      // Owner Update 1: Non-economy profile, presence, playtime, and equip updates (server-only stats/ad/value/restriction protected)
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       optStr(incoming(), 'lastLedgerTxId') == optStr(existing(), 'lastLedgerTxId') &&
+                       optStr(incoming(), 'accountStatus') != 'deleted' &&
+                       incoming().userId == existing().userId &&
+                       (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+                       optBool(incoming(), 'blocked') == optBool(existing(), 'blocked') &&
+                       optStr(incoming(), 'blockedReason') == optStr(existing(), 'blockedReason') &&
+                       incoming().coins == existing().coins &&
+                       optList(incoming(), 'unlockedItems') == optList(existing(), 'unlockedItems') &&
+                       optList(incoming(), 'unlockedBadges') == optList(existing(), 'unlockedBadges') &&
+                       optInt(incoming(), 'dailyLoginStreak') == optInt(existing(), 'dailyLoginStreak') &&
+                       optStr(incoming(), 'lastLoginRewardDayKey') == optStr(existing(), 'lastLoginRewardDayKey') &&
+                       optInt(incoming(), 'dailyQuestStreak') == optInt(existing(), 'dailyQuestStreak') &&
+                       optInt(incoming(), 'seasonCarryoverTrophies') == optInt(existing(), 'seasonCarryoverTrophies') &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName',
+                         'avatarId',
+                         'gamesPlayed',
+                         'gamesWon',
+                         'totalCaptures',
+                         'totalSixes',
+                         'equippedBoardTheme',
+                         'equippedDiceTheme',
+                         'equippedTokenStyle',
+                         'equippedBadgeId',
+                         'totalPlayTimeSeconds',
+                         'sessionsPlayed',
+                         'onlineNow',
+                         'lastActiveAt',
+                         'seasonKey',
+                         'accountStatus',
+                         'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming()) &&
+                       hasEquippedUnlocked(incoming());
+
+      // Owner Update 2: Atomic ledger-verified economy update
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       !optBool(existing(), 'blocked') &&
+                       optStr(incoming(), 'lastLedgerTxId') != optStr(existing(), 'lastLedgerTxId') &&
+                       incoming().userId == existing().userId &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().coins is int &&
+                       incoming().coins >= 0 &&
+                       incoming().coins <= 10000000 &&
+                       hasEquippedUnlocked(incoming()) &&
+                       isAtomicUserEconomyUpdate(userId);
+
+      // Owner Update 3: Google Play Store owner data erasure
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       optStr(incoming(), 'accountStatus') == 'deleted' &&
+                       incoming().userId == existing().userId &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       optBool(incoming(), 'blocked') == optBool(existing(), 'blocked') &&
+                       optStr(incoming(), 'blockedReason') == optStr(existing(), 'blockedReason') &&
+                       isOwnerAccountErasureUpdate();
+
+      // Admin Update A: Block / Unblock player
+      allow update: if isAdmin() &&
+                       isValidId(userId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['blocked', 'blockedReason', 'updatedAt']) &&
+                       incoming().blocked is bool &&
+                       incoming().blockedReason is string &&
+                       incoming().blockedReason.size() <= 160 &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time;
+
+      // Admin Update B: Atomic ADMIN_COIN_GRANT coin adjustment
+      allow update: if isAdmin() &&
+                       isValidId(userId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'lastLedgerTxId', 'updatedAt']) &&
+                       incoming().coins is int &&
+                       incoming().coins >= 0 &&
+                       incoming().coins <= 10000000 &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isAdminCoinGrantUserUpdate(userId);
+
+      // Owner self-delete (Play Store data deletion) and verified admin delete; cross-user delete stays denied.
+      allow delete: if isValidId(userId) && (
+        (isSignedIn() && request.auth.uid == userId) ||
+        (isAdmin() && request.auth.uid != userId)
+      );
+
+      match /coin_ledger/{txId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(txId) && (request.auth.uid == userId || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (isAdmin() || resource.data.userId == request.auth.uid);
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(txId) &&
+                         (request.auth.uid == userId || (isAdmin() && incoming().type == 'ADMIN_COIN_GRANT')) &&
+                         incoming().size() == 14 &&
+                         incoming().keys().hasAll([
+                           'txId',
+                           'userId',
+                           'type',
+                           'delta',
+                           'balanceBefore',
+                           'balanceAfter',
+                           'unlockedItem',
+                           'unlockedBadge',
+                           'roomId',
+                           'tourneyId',
+                           'questId',
+                           'dayKey',
+                           'proofRoomIds',
+                           'createdAt'
+                         ]) &&
+                         isValidCoinLedgerEntry(userId, txId, incoming());
+
+        allow update: if false;
+        allow delete: if isValidId(userId) && (
+          (isSignedIn() && request.auth.uid == userId) ||
+          (isAdmin() && request.auth.uid != userId)
+        );
+      }
+
+      match /trophy_history/{histId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+        allow create: if isAdmin() &&
+                         isValidId(userId) &&
+                         isValidId(histId) &&
+                         incoming().targetUid == userId &&
+                         incoming().delta is int &&
+                         incoming().delta != 0 &&
+                         incoming().delta >= -10000 &&
+                         incoming().delta <= 10000 &&
+                         incoming().trophiesBefore is int &&
+                         incoming().trophiesBefore >= 0 &&
+                         incoming().trophiesAfter is int &&
+                         incoming().trophiesAfter >= 0 &&
+                         incoming().trophiesAfter <= 1000000 &&
+                         incoming().reason is string &&
+                         incoming().reason.size() >= 3 &&
+                         incoming().reason.size() <= 180 &&
+                         incoming().adminUid == request.auth.uid &&
+                         incoming().createdAtMs is int;
+        allow update: if false;
+        allow delete: if isValidId(userId) && (
+          (isSignedIn() && request.auth.uid == userId) ||
+          (isAdmin() && request.auth.uid != userId)
+        );
+      }
+
+      match /ad_events/{eventId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+        allow create, update: if false;
+        allow delete: if isValidId(userId) && (
+          (isSignedIn() && request.auth.uid == userId) ||
+          (isAdmin() && request.auth.uid != userId)
+        );
+      }
+
+      match /friends/{friendUid} {
+        allow get, list: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+        allow create, update: if false;
+        allow delete: if isValidId(userId) && (
+          (isSignedIn() && request.auth.uid == userId) ||
+          (isAdmin() && request.auth.uid != userId)
+        );
+      }
+
+      match /inbox/{notifId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+        allow create: if false;
+        allow delete: if isValidId(userId) && (
+          (isSignedIn() && request.auth.uid == userId) ||
+          (isAdmin() && request.auth.uid != userId)
+        );
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAtMs']) &&
+                         incoming().read == true &&
+                         incoming().readAtMs is int &&
+                         incoming().readAtMs >= 0;
+      }
+    }
+
+    match /users_private/{userId} {
+      // Player country and sensitive telemetry are admin-only on read and strictly backend-written.
+      allow get, list: if isAdmin();
+      allow create, update: if false;
+      allow delete: if isValidId(userId) && (
+        (isSignedIn() && request.auth.uid == userId) ||
+        (isAdmin() && request.auth.uid != userId)
+      );
+    }
+
+    match /leaderboard/{userId} {
+      // Signed-in players can read ranked entries (and own missing doc check on sign-up).
+      allow get: if isSignedIn() &&
+                    isValidId(userId) &&
+                    (isAdmin() || request.auth.uid == userId || (resource != null && existing().trophies >= 0));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.trophies >= 0);
+
+      // Clients can only create a clean zero-stat profile row (no self-assigned trophies/wins/captures).
+      allow create: if isSignedIn() &&
+                       !isCallerBlocked() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().trophies == 0 &&
+                       incoming().wins == 0 &&
+                       incoming().gamesPlayed == 0 &&
+                       incoming().totalCaptures == 0 &&
+                       incoming().bestStreak == 0 &&
+                       incoming().leagueTitle == 'Bronze III' &&
+                       incoming().leagueFamily == 'BRONZE' &&
+                       incoming().keys().hasAll([
+                         'userId',
+                         'displayName',
+                         'avatarId',
+                         'trophies',
+                         'leagueTitle',
+                         'leagueFamily',
+                         'wins',
+                         'gamesPlayed',
+                         'totalCaptures',
+                         'bestStreak',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId',
+                         'displayName',
+                         'avatarId',
+                         'trophies',
+                         'leagueTitle',
+                         'leagueFamily',
+                         'wins',
+                         'gamesPlayed',
+                         'totalCaptures',
+                         'bestStreak',
+                         'seasonKey',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       isValidLeaderboardEntry(incoming());
+
+      // Clients may only update public cosmetic display fields; trophies/wins/ranks are backend/admin-only.
+      allow update: if isSignedIn() &&
+                       !isCallerBlocked() &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           isAdmin() &&
+                           incoming().trophies is int &&
+                           incoming().trophies >= 0 &&
+                           incoming().trophies <= 1000000 &&
+                           incoming().leagueTitle is string &&
+                           incoming().leagueTitle.size() >= 1 &&
+                           incoming().leagueTitle.size() <= 32 &&
+                           incoming().leagueFamily is string &&
+                           isValidLeagueFamily(incoming().leagueFamily) &&
+                           incoming().updatedAt is timestamp &&
+                           incoming().updatedAt <= request.time
+                         ) ||
+                         (
+                           request.auth.uid == userId &&
+                           isValidLeaderboardEntry(incoming()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'displayName',
+                             'avatarId',
+                             'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if (isSignedIn() && isValidId(userId) && request.auth.uid == userId) ||
+                       (isAdmin() && isValidId(userId) && request.auth.uid != userId);
+    }
+
+    function isAuthorizedTournamentRoomWithDoc(data, t) {
+      return t.status == 'playing' &&
+             request.auth.uid in t.participantUids &&
+             data.maxPlayers <= t.podSize;
+    }
+
+    function isAuthorizedTournamentRoomCreate(data) {
+      return isValidTourneyCode(data.tournamentId) &&
+             data.tournamentMatchId.size() >= 1 &&
+             data.maxPlayers in [2, 3, 4] &&
+             exists(/databases/$(database)/documents/online_tournaments/$(data.tournamentId)) &&
+             isAuthorizedTournamentRoomWithDoc(data, get(/databases/$(database)/documents/online_tournaments/$(data.tournamentId)).data);
+    }
+
+    function isValidTournamentFinishWithRoom(tourneyId, data, finalRoom) {
+      return finalRoom.status == 'finished' &&
+             finalRoom.matchMode == 'tournament' &&
+             finalRoom.tournamentId == tourneyId &&
+             finalRoom.winnerUids.size() >= 1 &&
+             finalRoom.winnerUids[0] == data.championUid &&
+             data.runnerUpUid in finalRoom.memberUids;
+    }
+
+    function isValidTournamentFinish(tourneyId, data) {
+      let finalMatch = data.matches[data.matches.size() - 1];
+      return data.matches.size() > 0 &&
+             data.championUid != '' &&
+             data.runnerUpUid != '' &&
+             finalMatch.winnerUid == data.championUid &&
+             isValidRoomCode(finalMatch.roomCode) &&
+             exists(/databases/$(database)/documents/online_rooms/$(finalMatch.roomCode)) &&
+             isValidTournamentFinishWithRoom(tourneyId, data, get(/databases/$(database)/documents/online_rooms/$(finalMatch.roomCode)).data);
+    }
+
+    match /online_rooms/{roomId} {
+      allow get: if isSignedIn() &&
+                    isValidRoomCode(roomId) &&
+                    (isAdmin() || resource == null || existing().status == 'waiting' || request.auth.uid in existing().memberUids);
+
+      allow list: if isSignedIn() &&
+                     (isAdmin() || resource.data.publicListing == true || request.auth.uid in resource.data.memberUids);
+
+      allow create: if isSignedIn() &&
+                       !isCallerBlocked() &&
+                       isValidRoomCode(roomId) &&
+                       incoming().roomCode == roomId &&
+                       incoming().hostUid == request.auth.uid &&
+                       incoming().status == 'waiting' &&
+                       incoming().memberUids.size() == 1 &&
+                       incoming().memberUids[0] == request.auth.uid &&
+                       incoming().members.size() == 1 &&
+                       incoming().members[0].uid == request.auth.uid &&
+                       incoming().winnerUids.size() == 0 &&
+                       incoming().standingsUids.size() == 0 &&
+                       incoming().firstOpeningUid == '' &&
+                       incoming().firstHomeUid == '' &&
+                       incoming().dayKey == '' &&
+                       incoming().actionSummaryByUid.size() == 0 &&
+                       incoming().seq == 0 &&
+                       (
+                         (incoming().matchMode != 'tournament' && incoming().tournamentId == '' && incoming().tournamentMatchId == '') ||
+                         (incoming().matchMode == 'tournament' && isAuthorizedTournamentRoomCreate(incoming()))
+                       ) &&
+                       incoming().keys().hasAll([
+                         'roomCode',
+                         'hostUid',
+                         'hostName',
+                         'status',
+                         'matchMode',
+                         'publicRoom',
+                         'publicListing',
+                         'maxPlayers',
+                         'hostColor',
+                         'memberUids',
+                         'members',
+                         'rules',
+                         'winnerUids',
+                         'standingsUids',
+                         'firstOpeningUid',
+                         'firstHomeUid',
+                         'dayKey',
+                         'actionSummaryByUid',
+                         'tournamentId',
+                         'tournamentMatchId',
+                         'seq',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'roomCode',
+                         'hostUid',
+                         'hostName',
+                         'status',
+                         'matchMode',
+                         'publicRoom',
+                         'publicListing',
+                         'maxPlayers',
+                         'hostColor',
+                         'memberUids',
+                         'members',
+                         'rules',
+                         'winnerUids',
+                         'standingsUids',
+                         'firstOpeningUid',
+                         'firstHomeUid',
+                         'dayKey',
+                         'actionSummaryByUid',
+                         'tournamentId',
+                         'tournamentMatchId',
+                         'seq',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       isValidOnlineRoom(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidRoomCode(roomId) &&
+                       isValidOnlineRoom(incoming()) &&
+                       !(existing().status in ['finished', 'closed']) &&
+                       incoming().roomCode == existing().roomCode &&
+                       incoming().hostUid == existing().hostUid &&
+                       incoming().matchMode == existing().matchMode &&
+                       incoming().tournamentId == existing().tournamentId &&
+                       incoming().tournamentMatchId == existing().tournamentMatchId &&
+                       incoming().createdAt == existing().createdAt && (
+                         (
+                           existing().status == 'waiting' && (
+                             // Action 1: Join a waiting room
+                             (
+                               !isCallerBlocked() &&
+                               incoming().status == 'waiting' &&
+                               !(request.auth.uid in existing().memberUids) &&
+                               request.auth.uid in incoming().memberUids &&
+                               incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                               incoming().memberUids.size() <= existing().maxPlayers &&
+                               incoming().memberUids.hasAll(existing().memberUids) &&
+                               incoming().members.size() == existing().members.size() + 1 &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'members', 'updatedAt'])
+                             ) ||
+                             // Action 2: Non-host member leaves waiting room
+                             (
+                               incoming().status == 'waiting' &&
+                               request.auth.uid in existing().memberUids &&
+                               request.auth.uid != existing().hostUid &&
+                               !(request.auth.uid in incoming().memberUids) &&
+                               existing().memberUids.hasAll(incoming().memberUids) &&
+                               incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                               incoming().members.size() == existing().members.size() - 1 &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'members', 'updatedAt'])
+                             ) ||
+                             // Action 3: Host updates waiting lobby configuration
+                             (
+                               request.auth.uid == existing().hostUid &&
+                               incoming().status == 'waiting' &&
+                               incoming().memberUids == existing().memberUids &&
+                               incoming().members.size() == existing().members.size() &&
+                               incoming().maxPlayers >= existing().memberUids.size() &&
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'publicRoom',
+                                 'publicListing',
+                                 'maxPlayers',
+                                 'hostColor',
+                                 'rules',
+                                 'members',
+                                 'updatedAt'
+                               ])
+                             ) ||
+                             // Action 4: Host starts the match (2+ human members)
+                             (
+                               request.auth.uid == existing().hostUid &&
+                               incoming().status == 'playing' &&
+                               existing().memberUids.size() >= 2 &&
+                               incoming().publicListing == false &&
+                               incoming().memberUids == existing().memberUids &&
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'status',
+                                 'publicListing',
+                                 'members',
+                                 'seq',
+                                 'updatedAt'
+                               ])
+                             ) ||
+                             // Action 5a: Host closes a waiting room
+                             (
+                               request.auth.uid == existing().hostUid &&
+                               incoming().status == 'closed' &&
+                               incoming().publicListing == false &&
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'status',
+                                 'publicListing',
+                                 'winnerUids',
+                                 'standingsUids',
+                                 'firstOpeningUid',
+                                 'firstHomeUid',
+                                 'dayKey',
+                                 'actionSummaryByUid',
+                                 'updatedAt'
+                               ])
+                             )
+                           )
+                         ) || (
+                           // Action 5b: Host may close/abort a playing room ONLY without declaring winners or stats;
+                           // trusted match settlement ('finished') is exclusively backend/admin-only.
+                           existing().status == 'playing' &&
+                           request.auth.uid == existing().hostUid &&
+                           incoming().status == 'closed' &&
+                           incoming().publicListing == false &&
+                           incoming().winnerUids.size() == 0 &&
+                           incoming().standingsUids.size() == 0 &&
+                           incoming().firstOpeningUid == '' &&
+                           incoming().firstHomeUid == '' &&
+                           incoming().dayKey == '' &&
+                           incoming().actionSummaryByUid.size() == 0 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status',
+                             'publicListing',
+                             'winnerUids',
+                             'standingsUids',
+                             'firstOpeningUid',
+                             'firstHomeUid',
+                             'dayKey',
+                             'actionSummaryByUid',
+                             'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidRoomCode(roomId) && request.auth.uid == existing().hostUid && existing().status == 'waiting';
+
+      match /server_state/{docId} {
+        allow read, write: if false;
+      }
+
+      match /events/{eventId} {
+        allow get: if isSignedIn() &&
+                      isValidRoomCode(roomId) &&
+                      isValidId(eventId) &&
+                      request.auth.uid in existing().memberUids;
+
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidRoomCode(roomId) &&
+                         isValidId(eventId) &&
+                         incoming().keys().hasAll([
+                           'roomId',
+                           'memberUids',
+                           'senderUid',
+                           'kind',
+                           'playerColor',
+                           'seq',
+                           'diceValues',
+                           'dieIndex',
+                           'tokenId',
+                           'promotionName',
+                           'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'roomId',
+                           'memberUids',
+                           'senderUid',
+                           'kind',
+                           'playerColor',
+                           'seq',
+                           'diceValues',
+                           'dieIndex',
+                           'tokenId',
+                           'promotionName',
+                           'createdAt'
+                         ]) &&
+                         isValidOnlineEvent(incoming()) &&
+                         incoming().roomId == roomId &&
+                         incoming().senderUid == request.auth.uid &&
+                         exists(/databases/$(database)/documents/online_rooms/$(roomId)) &&
+                         get(/databases/$(database)/documents/online_rooms/$(roomId)).data.status == 'playing' &&
+                         request.auth.uid in get(/databases/$(database)/documents/online_rooms/$(roomId)).data.memberUids &&
+                         incoming().memberUids == get(/databases/$(database)/documents/online_rooms/$(roomId)).data.memberUids &&
+                         // Clients may only submit intent actions or leave; authoritative dice/move results are strictly backend-generated.
+                         incoming().kind in ['ACTION_ROLL', 'ACTION_SELECT_DIE', 'ACTION_MOVE', 'ACTION_SKIP', 'PLAYER_LEFT'];
+
+        allow update, delete: if false;
+      }
+
+      match /chat_events/{chatId} {
+        allow get: if isSignedIn() &&
+                      isValidRoomCode(roomId) &&
+                      isValidId(chatId) &&
+                      request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow write: if false;
+      }
+    }
+
+    match /online_tournaments/{tourneyId} {
+      allow get: if isSignedIn() && isValidTourneyCode(tourneyId);
+      allow list: if isSignedIn() &&
+                     (isAdmin() || resource.data.publicListing == true || request.auth.uid in resource.data.participantUids);
+
+      allow create: if isSignedIn() &&
+                       !isCallerBlocked() &&
+                       isValidTourneyCode(tourneyId) &&
+                       incoming().tourneyId == tourneyId &&
+                       incoming().hostUid == request.auth.uid &&
+                       incoming().status == 'waiting' &&
+                       incoming().publicListing == true &&
+                       incoming().participantUids == [request.auth.uid] &&
+                       incoming().participants.size() == 1 &&
+                       incoming().participants[0].uid == request.auth.uid &&
+                       incoming().refundedUids.size() == 0 &&
+                       incoming().payoutClaimedUids.size() == 0 &&
+                       incoming().matches.size() == 0 &&
+                       incoming().championUid == '' &&
+                       incoming().runnerUpUid == '' &&
+                       existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_in_' + tourneyId + '_' + request.auth.uid)) &&
+                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_in_' + tourneyId + '_' + request.auth.uid)).data.type == 'TOURNAMENT_ENTRY' &&
+                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_in_' + tourneyId + '_' + request.auth.uid)).data.delta == -(incoming().entryFee + incoming().hostFeeCoins) &&
+                       incoming().keys().hasAll([
+                         'tourneyId',
+                         'title',
+                         'hostUid',
+                         'hostName',
+                         'status',
+                         'bracketSize',
+                         'podSize',
+                         'simultaneousMatches',
+                         'hostFeeCoins',
+                         'entryFee',
+                         'tokensPerPlayer',
+                         'rules',
+                         'publicListing',
+                         'participantUids',
+                         'participants',
+                         'refundedUids',
+                         'payoutClaimedUids',
+                         'matches',
+                         'championUid',
+                         'runnerUpUid',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'tourneyId',
+                         'title',
+                         'hostUid',
+                         'hostName',
+                         'status',
+                         'bracketSize',
+                         'podSize',
+                         'simultaneousMatches',
+                         'hostFeeCoins',
+                         'entryFee',
+                         'tokensPerPlayer',
+                         'rules',
+                         'publicListing',
+                         'participantUids',
+                         'participants',
+                         'refundedUids',
+                         'payoutClaimedUids',
+                         'matches',
+                         'championUid',
+                         'runnerUpUid',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       isValidOnlineTournament(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidTourneyCode(tourneyId) &&
+                       isValidOnlineTournament(incoming()) &&
+                       existing().status != 'cancelled' &&
+                       incoming().tourneyId == existing().tourneyId &&
+                       incoming().hostUid == existing().hostUid &&
+                       incoming().hostName == existing().hostName &&
+                       incoming().bracketSize == existing().bracketSize &&
+                       incoming().podSize == existing().podSize &&
+                       incoming().simultaneousMatches == existing().simultaneousMatches &&
+                       incoming().hostFeeCoins == existing().hostFeeCoins &&
+                       incoming().entryFee == existing().entryFee &&
+                       incoming().tokensPerPlayer == existing().tokensPerPlayer &&
+                       incoming().rules == existing().rules &&
+                       incoming().createdAt == existing().createdAt && (
+                         (
+                           existing().status == 'waiting' && (
+                             // Action A: Join waiting tournament (atomic entry fee debit required)
+                             (
+                               !isCallerBlocked() &&
+                               incoming().status == 'waiting' &&
+                               !(request.auth.uid in existing().participantUids) &&
+                               !(request.auth.uid in existing().refundedUids) &&
+                               request.auth.uid in incoming().participantUids &&
+                               incoming().participantUids.size() == existing().participantUids.size() + 1 &&
+                               incoming().participantUids.size() <= existing().bracketSize &&
+                               incoming().participantUids.hasAll(existing().participantUids) &&
+                               incoming().participants.size() == existing().participants.size() + 1 &&
+                               existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_in_' + tourneyId + '_' + request.auth.uid)) &&
+                               getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_in_' + tourneyId + '_' + request.auth.uid)).data.type == 'TOURNAMENT_ENTRY' &&
+                               getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_in_' + tourneyId + '_' + request.auth.uid)).data.delta == -existing().entryFee &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'participants', 'updatedAt'])
+                             ) ||
+                             // Action B: Non-host leaves waiting tournament (atomic entry refund required)
+                             (
+                               incoming().status == 'waiting' &&
+                               request.auth.uid in existing().participantUids &&
+                               request.auth.uid != existing().hostUid &&
+                               !(request.auth.uid in existing().refundedUids) &&
+                               !(request.auth.uid in incoming().participantUids) &&
+                               request.auth.uid in incoming().refundedUids &&
+                               incoming().refundedUids.hasAll(existing().refundedUids) &&
+                               incoming().refundedUids.size() == existing().refundedUids.size() + 1 &&
+                               existing().participantUids.hasAll(incoming().participantUids) &&
+                               incoming().participantUids.size() == existing().participantUids.size() - 1 &&
+                               incoming().participants.size() == existing().participants.size() - 1 &&
+                               existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_ref_' + tourneyId + '_' + request.auth.uid)) &&
+                               getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_ref_' + tourneyId + '_' + request.auth.uid)).data.type == 'TOURNAMENT_REFUND' &&
+                               getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/coin_ledger/$('tourney_ref_' + tourneyId + '_' + request.auth.uid)).data.delta == existing().entryFee &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'participants', 'refundedUids', 'updatedAt'])
+                             ) ||
+                             // Action C: Host cancels waiting tournament (members claim atomic refund individually)
+                             (
+                               request.auth.uid == existing().hostUid &&
+                               incoming().status == 'cancelled' &&
+                               incoming().publicListing == false &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'publicListing', 'updatedAt'])
+                             ) ||
+                             // Action D: Host starts filled bracket
+                             (
+                               request.auth.uid == existing().hostUid &&
+                               incoming().status == 'playing' &&
+                               existing().participantUids.size() == existing().bracketSize &&
+                               incoming().publicListing == false &&
+                               incoming().matches.size() >= 1 &&
+                               incoming().matches.size() <= 120 &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'publicListing', 'matches', 'updatedAt'])
+                             )
+                           )
+                         ) || (
+                           // Clients during playing may only bind roomCode (matches) while leaving status/champion/runnerUp untouched;
+                           // advancing winners, finishing tournaments, and payouts require verified backend/admin settlement.
+                           existing().status == 'playing' &&
+                           incoming().status == 'playing' &&
+                           request.auth.uid in existing().participantUids &&
+                           incoming().matches.size() == existing().matches.size() &&
+                           incoming().championUid == '' &&
+                           incoming().runnerUpUid == '' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['matches', 'updatedAt']) &&
+                           isAdmin()
+                         )
+                       );
+
+      allow delete: if false;
+    }
+
+    function isValidPlayerReport(data) {
+      return isValidId(data.reportId) &&
+             data.reporterUid is string &&
+             data.reporterUid.size() >= 1 &&
+             data.reporterUid.size() <= 128 &&
+             data.reporterName is string &&
+             data.reporterName.size() >= 1 &&
+             data.reporterName.size() <= 24 &&
+             data.reportedUid is string &&
+             data.reportedUid.size() >= 1 &&
+             data.reportedUid.size() <= 128 &&
+             data.reportedName is string &&
+             data.reportedName.size() >= 1 &&
+             data.reportedName.size() <= 24 &&
+             data.reason in ['cheating', 'abusive_name', 'harassment', 'match_throwing', 'other'] &&
+             data.details is string &&
+             data.details.size() <= 240 &&
+             data.sourceContext is string &&
+             data.sourceContext.size() >= 1 &&
+             data.sourceContext.size() <= 32 &&
+             data.status in ['open', 'reviewed', 'action_taken', 'dismissed'] &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /player_reports/{reportId} {
+      allow get: if isSignedIn() &&
+                    isValidId(reportId) &&
+                    (isAdmin() || (resource != null && resource.data.reporterUid == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.reporterUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       !isCallerBlocked() &&
+                       isValidId(reportId) &&
+                       incoming().reportId == reportId &&
+                       incoming().reporterUid == request.auth.uid &&
+                       incoming().reportedUid != request.auth.uid &&
+                       incoming().status == 'open' &&
+                       incoming().keys().hasAll([
+                         'reportId',
+                         'reporterUid',
+                         'reporterName',
+                         'reportedUid',
+                         'reportedName',
+                         'reason',
+                         'details',
+                         'sourceContext',
+                         'status',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'reportId',
+                         'reporterUid',
+                         'reporterName',
+                         'reportedUid',
+                         'reportedName',
+                         'reason',
+                         'details',
+                         'sourceContext',
+                         'status',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       isValidPlayerReport(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(reportId) &&
+                       incoming().reportId == existing().reportId &&
+                       incoming().reporterUid == existing().reporterUid &&
+                       incoming().reportedUid == existing().reportedUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidPlayerReport(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    function isValidAdUnitId(id) {
+      return id is string && id.size() >= 6 && id.size() <= 80;
+    }
+
+    function isValidAdPlacementConfig(data) {
+      return data.keys().hasAll([
+               'adsEnabled',
+               'rewardedCoinsEnabled',
+               'rewardedAdUnitId',
+               'interstitialAdUnitId',
+               'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'adsEnabled',
+               'hubBannerEnabled',
+               'offlineBannerEnabled',
+               'shopBannerEnabled',
+               'rewardedCoinsEnabled',
+               'postMatchInterstitialEnabled',
+               'backNavInterstitialEnabled',
+               'winMultiplierPopupEnabled',
+               'offlineComebackEnabled',
+               'winRewardMultiplier',
+               'bannerAdUnitId',
+               'rewardedAdUnitId',
+               'interstitialAdUnitId',
+               'updatedAt'
+             ]) &&
+             data.adsEnabled is bool &&
+             data.rewardedCoinsEnabled is bool &&
+             (!('hubBannerEnabled' in data) || data.hubBannerEnabled is bool) &&
+             (!('offlineBannerEnabled' in data) || data.offlineBannerEnabled is bool) &&
+             (!('shopBannerEnabled' in data) || data.shopBannerEnabled is bool) &&
+             (!('postMatchInterstitialEnabled' in data) || data.postMatchInterstitialEnabled is bool) &&
+             (!('backNavInterstitialEnabled' in data) || data.backNavInterstitialEnabled is bool) &&
+             (!('winMultiplierPopupEnabled' in data) || data.winMultiplierPopupEnabled is bool) &&
+             (!('offlineComebackEnabled' in data) || data.offlineComebackEnabled is bool) &&
+             (!('winRewardMultiplier' in data) || (data.winRewardMultiplier in [1.5, 2, 2.0])) &&
+             (!('bannerAdUnitId' in data) || isValidAdUnitId(data.bannerAdUnitId)) &&
+             isValidAdUnitId(data.rewardedAdUnitId) &&
+             isValidAdUnitId(data.interstitialAdUnitId) &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidSeasonConfig(data) {
+      return data.keys().hasAll([
+               'firstPlaceCoins',
+               'secondPlaceCoins',
+               'thirdPlaceCoins',
+               'resetFloorTrophies',
+               'retentionPercent',
+               'maxCarryoverTrophies'
+             ]) &&
+             data.firstPlaceCoins is int && data.firstPlaceCoins >= 0 && data.firstPlaceCoins <= 10000 &&
+             data.secondPlaceCoins is int && data.secondPlaceCoins >= 0 && data.secondPlaceCoins <= 10000 &&
+             data.thirdPlaceCoins is int && data.thirdPlaceCoins >= 0 && data.thirdPlaceCoins <= 10000 &&
+             data.resetFloorTrophies is int && data.resetFloorTrophies >= 0 && data.resetFloorTrophies <= 4000 &&
+             data.retentionPercent is int && data.retentionPercent >= 0 && data.retentionPercent <= 100 &&
+             data.maxCarryoverTrophies is int && data.maxCarryoverTrophies >= data.resetFloorTrophies && data.maxCarryoverTrophies <= 10000;
+    }
+
+    function isValidLiveOpsBanner(data) {
+      return data.enabled is bool &&
+             data.title is string &&
+             data.title.size() <= 64 &&
+             data.message is string &&
+             data.message.size() <= 240 &&
+             data.severity in ['info', 'event', 'warning'] &&
+             (!('ctaLabel' in data) || (data.ctaLabel is string && data.ctaLabel.size() <= 28)) &&
+             (!('ctaTarget' in data) || data.ctaTarget in ['none', 'online_lobby', 'shop', 'tournaments']);
+    }
+
+    match /admin_operators/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
+    match /admin_meta/{docId} {
+      allow get: if isAdmin() && isValidId(docId);
+      allow list: if false;
+      allow create, update: if isAdmin() &&
+                               docId == 'operator_access' &&
+                               incoming().keys().hasOnly(['enabled', 'updatedAt']) &&
+                               (!('enabled' in incoming()) || incoming().enabled is bool) &&
+                               incoming().updatedAt is timestamp &&
+                               incoming().updatedAt <= request.time;
+      allow delete: if false;
+    }
+
+    match /app_config/{docId} {
+      allow get: if docId in ['ad_placements', 'season_config', 'liveops_banner'];
+      allow list: if false;
+      allow create, update: if isAdmin() && (
+                               (docId == 'ad_placements' && isValidAdPlacementConfig(incoming())) ||
+                               (docId == 'season_config' && isValidSeasonConfig(incoming())) ||
+                               (docId == 'liveops_banner' && isValidLiveOpsBanner(incoming()))
+                             );
+      allow delete: if false;
+    }
+
+    match /global_notifications/{notifId} {
+      allow get, list: if isSignedIn();
+      allow write: if false;
+    }
+
+    match /friend_requests/{reqId} {
+      allow get: if isSignedIn() && (isAdmin() || (resource != null && request.auth.uid in existing().participantUids));
+      allow list: if isSignedIn() && (isAdmin() || request.auth.uid in resource.data.participantUids);
+      allow create, update: if false;
+      allow delete: if isSignedIn() && (isAdmin() || (resource != null && request.auth.uid in existing().participantUids));
+    }
+
+    match /room_invites/{inviteId} {
+      allow get: if isSignedIn() && (isAdmin() || (resource != null && request.auth.uid in existing().participantUids));
+      allow list: if isSignedIn() && (isAdmin() || request.auth.uid in resource.data.participantUids);
+      allow create, update: if false;
+      allow delete: if isSignedIn() && (isAdmin() || (resource != null && request.auth.uid in existing().participantUids));
+    }
+
+    match /ad_events/{txId} {
+      allow get, list: if isAdmin();
+      allow write: if false;
+    }
+
+    match /seasons/{seasonKey} {
+      allow get, list: if isSignedIn();
+      allow write: if false;
+
+      match /rankings/{uid} {
+        allow get, list: if isSignedIn();
+        allow write: if false;
+      }
+    }
+
+    match /admin_audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow write: if false;
+    }
+
+    match /clubs/{clubId} {
+      allow get, list: if isSignedIn();
+      allow write: if false;
+
+      match /members/{memberUid} {
+        allow get, list: if isSignedIn();
+        allow write: if false;
+      }
+
+      match /messages/{msgId} {
+        allow get, list: if isSignedIn() && (
+          isAdmin() ||
+          request.auth.uid in get(/databases/$(database)/documents/clubs/$(clubId)).data.memberUids
+        );
+        allow write: if false;
+      }
+    }
+  }
+}

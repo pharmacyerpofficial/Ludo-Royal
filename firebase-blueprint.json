@@ -1,0 +1,925 @@
+{
+  "entities": {
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public ranked Ludo Royale player entry storing League trophies, match statistics, and chosen display emblem without PII.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase user UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player's public in-game nickname (1 to 24 characters)."
+        },
+        "avatarId": {
+          "type": "integer",
+          "description": "Selected profile emblem index (0 to 19; indices 12..19 require shop unlock)."
+        },
+        "trophies": {
+          "type": "integer",
+          "description": "Calculated League trophy score (>= 0)."
+        },
+        "leagueTitle": {
+          "type": "string",
+          "description": "Human-readable League tier title such as Bronze III or Conqueror."
+        },
+        "leagueFamily": {
+          "type": "string",
+          "enum": [
+            "BRONZE",
+            "SILVER",
+            "GOLD",
+            "PLATINUM",
+            "DIAMOND",
+            "CROWN",
+            "CHAMPION",
+            "CONQUEROR"
+          ],
+          "description": "League family identifier."
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total ranked online matches won (>= 0)."
+        },
+        "gamesPlayed": {
+          "type": "integer",
+          "description": "Total completed ranked online matches (>= 0)."
+        },
+        "totalCaptures": {
+          "type": "integer",
+          "description": "Total ranked online opponent tokens captured (>= 0)."
+        },
+        "bestStreak": {
+          "type": "integer",
+          "description": "Best consecutive ranked online win streak (>= 0)."
+        },
+        "seasonKey": {
+          "type": "string",
+          "description": "Current UTC YYYY-MM season key for monthly trophy/rank resets."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated creation timestamp submitted via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated last update timestamp submitted via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "avatarId",
+        "trophies",
+        "leagueTitle",
+        "leagueFamily",
+        "wins",
+        "gamesPlayed",
+        "totalCaptures",
+        "bestStreak",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Backend-authoritative player profile, coin balance, unlocked cosmetics/badges, and ledger pointer.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase user UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player nickname (1 to 24 characters)."
+        },
+        "avatarId": {
+          "type": "integer",
+          "description": "Selected profile emblem index (0 to 19; indices 12..19 require shop unlock)."
+        },
+        "coins": {
+          "type": "integer",
+          "description": "Backend-verified coin balance (initialized at 250 and updated strictly via atomic coin_ledger transactions)."
+        },
+        "gamesPlayed": {
+          "type": "integer",
+          "description": "Total completed matches (>= 0)."
+        },
+        "gamesWon": {
+          "type": "integer",
+          "description": "Total wins (>= 0)."
+        },
+        "totalCaptures": {
+          "type": "integer",
+          "description": "Total opponent captures (>= 0)."
+        },
+        "totalSixes": {
+          "type": "integer",
+          "description": "Total sixes rolled (>= 0)."
+        },
+        "equippedBoardTheme": {
+          "type": "string",
+          "description": "Currently equipped board theme ID (must be starter-free or unlocked)."
+        },
+        "equippedDiceTheme": {
+          "type": "string",
+          "description": "Currently equipped dice skin ID (must be starter-free or unlocked)."
+        },
+        "equippedTokenStyle": {
+          "type": "string",
+          "description": "Currently equipped token style ID (must be starter-free or unlocked)."
+        },
+        "equippedBadgeId": {
+          "type": "string",
+          "description": "Equipped profile badge ID or empty string (must be unlocked)."
+        },
+        "unlockedItems": {
+          "type": "array",
+          "description": "Purchased/quest-unlocked non-starter cosmetic IDs (<= 128)."
+        },
+        "unlockedBadges": {
+          "type": "array",
+          "description": "Quest-unlocked profile badge IDs (<= 32)."
+        },
+        "dailyQuestStreak": {
+          "type": "integer",
+          "description": "Consecutive daily quest streak (>= 0)."
+        },
+        "lastLedgerTxId": {
+          "type": "string",
+          "description": "Document ID of the most recent atomic coin_ledger transaction updating this profile."
+        },
+        "totalPlayTimeSeconds": {
+          "type": "integer",
+          "description": "Cumulative foreground active playtime in seconds."
+        },
+        "sessionsPlayed": {
+          "type": "integer",
+          "description": "Total foreground play sessions recorded."
+        },
+        "onlineNow": {
+          "type": "boolean",
+          "description": "True while the player has an active foreground session."
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last foreground activity timestamp."
+        },
+        "seasonKey": {
+          "type": "string",
+          "description": "Active UTC YYYY-MM season key."
+        },
+        "seasonCarryoverTrophies": {
+          "type": "integer",
+          "description": "Trophies carried into the current monthly season after decay."
+        },
+        "blocked": {
+          "type": "boolean",
+          "description": "Server-enforced admin moderation block flag."
+        },
+        "blockedReason": {
+          "type": "string",
+          "description": "Admin moderation reason if blocked."
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["active", "deleted"],
+          "description": "Profile status; deleted indicates Play Store owner erasure."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated update timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "avatarId",
+        "coins",
+        "gamesPlayed",
+        "gamesWon",
+        "totalCaptures",
+        "totalSixes",
+        "equippedBoardTheme",
+        "equippedDiceTheme",
+        "equippedTokenStyle",
+        "equippedBadgeId",
+        "unlockedItems",
+        "unlockedBadges",
+        "dailyQuestStreak",
+        "lastLedgerTxId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CoinLedgerEntry": {
+      "title": "CoinLedgerEntry",
+      "description": "Immutable, rule-validated transaction entry under /users/{userId}/coin_ledger/{txId} authorizing every coin balance and unlock change.",
+      "type": "object",
+      "properties": {
+        "txId": {
+          "type": "string",
+          "description": "Ledger transaction document ID."
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase UID."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "DAILY_LOGIN_REWARD",
+            "AD_REWARD_CLAIM",
+            "SHOP_PURCHASE",
+            "RANDOM_MATCH_REWARD",
+            "TOURNAMENT_ENTRY",
+            "TOURNAMENT_REFUND",
+            "TOURNAMENT_PAYOUT",
+            "DAILY_MISSION_CLAIM",
+            "DAILY_GRAND_CHEST",
+            "ACHIEVEMENT_CLAIM",
+            "RANK_REWARD_CLAIM",
+            "SEASON_BONUS",
+            "ADMIN_COIN_GRANT"
+          ],
+          "description": "Ledger mutation category."
+        },
+        "delta": {
+          "type": "integer",
+          "description": "Signed integer coin delta."
+        },
+        "balanceBefore": {
+          "type": "integer",
+          "description": "User coin balance before this transaction."
+        },
+        "balanceAfter": {
+          "type": "integer",
+          "description": "User coin balance after this transaction."
+        },
+        "unlockedItem": {
+          "type": "string",
+          "description": "Unlocked cosmetic item ID or empty string."
+        },
+        "unlockedBadge": {
+          "type": "string",
+          "description": "Unlocked badge ID or empty string."
+        },
+        "roomId": {
+          "type": "string",
+          "description": "Associated OnlineRoom code for match rewards."
+        },
+        "tourneyId": {
+          "type": "string",
+          "description": "Associated OnlineTournament ID for entry/refund/payout."
+        },
+        "questId": {
+          "type": "string",
+          "description": "Daily mission ID or daily_grand_chest."
+        },
+        "dayKey": {
+          "type": "string",
+          "description": "YYYY-MM-DD UTC/local day key."
+        },
+        "proofRoomIds": {
+          "type": "array",
+          "description": "Finished online room codes proving online daily quest completion."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated creation timestamp."
+        }
+      },
+      "required": [
+        "txId",
+        "userId",
+        "type",
+        "delta",
+        "balanceBefore",
+        "balanceAfter",
+        "unlockedItem",
+        "unlockedBadge",
+        "roomId",
+        "tourneyId",
+        "questId",
+        "dayKey",
+        "proofRoomIds",
+        "createdAt"
+      ]
+    },
+    "OnlineRoom": {
+      "title": "OnlineRoom",
+      "description": "Real-time online Ludo Royale multiplayer room with host configuration, bounded member seats, finished standings/bonuses, and lifecycle state.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "description": "Uppercase room code matching document ID."
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the room host."
+        },
+        "hostName": {
+          "type": "string",
+          "description": "Display nickname of the room host."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "playing", "finished", "closed"],
+          "description": "Current room lifecycle state."
+        },
+        "matchMode": {
+          "type": "string",
+          "enum": ["quick", "random", "friends", "tournament"],
+          "description": "Match category determining matchmaking and coin/tournament rules."
+        },
+        "publicRoom": {
+          "type": "boolean",
+          "description": "True if listed publicly for open matchmaking."
+        },
+        "publicListing": {
+          "type": "boolean",
+          "description": "True only when publicRoom is true and status is waiting."
+        },
+        "maxPlayers": {
+          "type": "integer",
+          "description": "Configured player seat count (2 to 4)."
+        },
+        "hostColor": {
+          "type": "string",
+          "description": "PlayerColor enum name chosen by host."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list (1 to 4) of participant UIDs."
+        },
+        "members": {
+          "type": "array",
+          "description": "Bounded list (1 to 4) of seat metadata objects."
+        },
+        "rules": {
+          "type": "object",
+          "description": "Match LudoRules configuration map."
+        },
+        "winnerUids": {
+          "type": "array",
+          "description": "Bounded list (0 to 4) of winning participant UIDs once finished."
+        },
+        "standingsUids": {
+          "type": "array",
+          "description": "Ordered placement UIDs from 1st to 4th written on match completion."
+        },
+        "firstOpeningUid": {
+          "type": "string",
+          "description": "UID of player who opened the first token in the match, or empty string."
+        },
+        "firstHomeUid": {
+          "type": "string",
+          "description": "UID of player who reached home first in the match, or empty string."
+        },
+        "dayKey": {
+          "type": "string",
+          "description": "YYYY-MM-DD day key written on match finish for daily mission proof."
+        },
+        "actionSummaryByUid": {
+          "type": "object",
+          "description": "Per-UID map of { sixes, captures, homes } recorded on match finish."
+        },
+        "tournamentId": {
+          "type": "string",
+          "description": "Linked OnlineTournament ID for tournament duel rooms, or empty string."
+        },
+        "tournamentMatchId": {
+          "type": "string",
+          "description": "Linked bracket match ID for tournament duel rooms, or empty string."
+        },
+        "seq": {
+          "type": "integer",
+          "description": "Initial event sequence baseline (>= 0)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated update timestamp."
+        }
+      },
+      "required": [
+        "roomCode",
+        "hostUid",
+        "hostName",
+        "status",
+        "matchMode",
+        "publicRoom",
+        "publicListing",
+        "maxPlayers",
+        "hostColor",
+        "memberUids",
+        "members",
+        "rules",
+        "winnerUids",
+        "standingsUids",
+        "firstOpeningUid",
+        "firstHomeUid",
+        "dayKey",
+        "actionSummaryByUid",
+        "tournamentId",
+        "tournamentMatchId",
+        "seq",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OnlineMatchEvent": {
+      "title": "OnlineMatchEvent",
+      "description": "Immutable synchronized turn intent or host-authoritative dice/move broadcast event inside an online room.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "description": "Parent room ID."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized member UIDs from parent room."
+        },
+        "senderUid": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of event sender."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "ACTION_ROLL",
+            "ACTION_SELECT_DIE",
+            "ACTION_MOVE",
+            "ACTION_SKIP",
+            "ROLL_RESULT",
+            "SELECT_DIE_RESULT",
+            "MOVE_RESULT",
+            "SKIP_RESULT",
+            "PLAYER_LEFT"
+          ],
+          "description": "Turn protocol event kind."
+        },
+        "playerColor": {
+          "type": "string",
+          "description": "PlayerColor enum name associated with this event."
+        },
+        "seq": {
+          "type": "integer",
+          "description": "Authoritative host sequence number (>= 0)."
+        },
+        "diceValues": {
+          "type": "array",
+          "description": "Rolled dice values (0 to 2 ints)."
+        },
+        "dieIndex": {
+          "type": "integer",
+          "description": "Selected die index (0 or 1)."
+        },
+        "tokenId": {
+          "type": "integer",
+          "description": "Moved token ID (0 to 3)."
+        },
+        "promotionName": {
+          "type": "string",
+          "description": "ChessPromotion enum name or empty string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated creation timestamp."
+        }
+      },
+      "required": [
+        "roomId",
+        "memberUids",
+        "senderUid",
+        "kind",
+        "playerColor",
+        "seq",
+        "diceValues",
+        "dieIndex",
+        "tokenId",
+        "promotionName",
+        "createdAt"
+      ]
+    },
+    "OnlineTournament": {
+      "title": "OnlineTournament",
+      "description": "Coin-invested 4-player or 8-player online knockout Ludo tournament with entry fee escrow, refunds, live 1v1 duel rooms, and 75%/25% coin pot payout.",
+      "type": "object",
+      "properties": {
+        "tourneyId": {
+          "type": "string",
+          "description": "Uppercase tournament code matching document ID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Tournament title."
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Authenticated host UID."
+        },
+        "hostName": {
+          "type": "string",
+          "description": "Host display nickname."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "playing", "finished", "cancelled"],
+          "description": "Tournament lifecycle status."
+        },
+        "bracketSize": {
+          "type": "integer",
+          "enum": [4, 8],
+          "description": "Number of human participants (4 or 8)."
+        },
+        "entryFee": {
+          "type": "integer",
+          "enum": [40, 100, 200, 500],
+          "description": "Coins invested by each player on join."
+        },
+        "tokensPerPlayer": {
+          "type": "integer",
+          "enum": [1, 2, 4],
+          "description": "Tokens per player in bracket duel rooms."
+        },
+        "publicListing": {
+          "type": "boolean",
+          "description": "True only while waiting for players."
+        },
+        "participantUids": {
+          "type": "array",
+          "description": "Ordered list of enrolled participant UIDs."
+        },
+        "participants": {
+          "type": "array",
+          "description": "Participant display profiles and seeds."
+        },
+        "refundedUids": {
+          "type": "array",
+          "description": "UIDs that withdrew from waiting lobby and received atomic refunds."
+        },
+        "payoutClaimedUids": {
+          "type": "array",
+          "description": "Winner/Runner-up UIDs who claimed their prize payout."
+        },
+        "matches": {
+          "type": "array",
+          "description": "Knockout bracket matchups with bound roomCodes and winner UIDs."
+        },
+        "championUid": {
+          "type": "string",
+          "description": "UID of tournament champion (75% of pot)."
+        },
+        "runnerUpUid": {
+          "type": "string",
+          "description": "UID of tournament runner-up (25% of pot)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated update timestamp."
+        }
+      },
+      "required": [
+        "tourneyId",
+        "title",
+        "hostUid",
+        "hostName",
+        "status",
+        "bracketSize",
+        "entryFee",
+        "tokensPerPlayer",
+        "publicListing",
+        "participantUids",
+        "participants",
+        "refundedUids",
+        "payoutClaimedUids",
+        "matches",
+        "championUid",
+        "runnerUpUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlayerReport": {
+      "title": "PlayerReport",
+      "description": "User-submitted fair-play or conduct report reviewed by the verified app administrator.",
+      "type": "object",
+      "properties": {
+        "reportId": {
+          "type": "string",
+          "description": "Report document ID."
+        },
+        "reporterUid": {
+          "type": "string",
+          "description": "UID of the reporting player."
+        },
+        "reporterName": {
+          "type": "string",
+          "description": "Display nickname of reporting player."
+        },
+        "reportedUid": {
+          "type": "string",
+          "description": "UID of the reported player."
+        },
+        "reportedName": {
+          "type": "string",
+          "description": "Display nickname of reported player."
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["cheating", "abusive_name", "harassment", "match_throwing", "other"],
+          "description": "Moderation category code."
+        },
+        "details": {
+          "type": "string",
+          "description": "Optional context supplied by reporter."
+        },
+        "sourceContext": {
+          "type": "string",
+          "description": "Screen context where report originated."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "reviewed", "action_taken", "dismissed"],
+          "description": "Admin moderation resolution state."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated update timestamp."
+        }
+      },
+      "required": [
+        "reportId",
+        "reporterUid",
+        "reporterName",
+        "reportedUid",
+        "reportedName",
+        "reason",
+        "details",
+        "sourceContext",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminOperatorRecord": {
+      "title": "AdminOperatorRecord",
+      "description": "Server-provisioned operator authorization record keyed by UID (read-only for owner, client writes denied).",
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": "boolean",
+          "description": "Whether backend admin operator privileges are active."
+        }
+      },
+      "required": ["active"]
+    },
+    "AdminAccessGate": {
+      "title": "AdminAccessGate",
+      "description": "Backend admin verification gate document checked via Source.SERVER.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "True when operator console access is enabled."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated update timestamp."
+        }
+      }
+    },
+    "AdPlacementConfig": {
+      "title": "AdPlacementConfig",
+      "description": "Remote AdMob ad slot toggles and Ad Unit IDs managed strictly by verified admins.",
+      "type": "object",
+      "properties": {
+        "adsEnabled": {
+          "type": "boolean",
+          "description": "Master switch for all AdMob placements."
+        },
+        "hubBannerEnabled": {
+          "type": "boolean",
+          "description": "Play Hub banner placement toggle."
+        },
+        "offlineBannerEnabled": {
+          "type": "boolean",
+          "description": "Offline setup banner placement toggle."
+        },
+        "shopBannerEnabled": {
+          "type": "boolean",
+          "description": "Royal Shop banner placement toggle."
+        },
+        "rewardedCoinsEnabled": {
+          "type": "boolean",
+          "description": "Shop rewarded video coin bonus slot toggle."
+        },
+        "postMatchInterstitialEnabled": {
+          "type": "boolean",
+          "description": "Offline post-match interstitial ad placement toggle."
+        },
+        "bannerAdUnitId": {
+          "type": "string",
+          "description": "AdMob banner ad unit ID."
+        },
+        "rewardedAdUnitId": {
+          "type": "string",
+          "description": "AdMob rewarded video ad unit ID."
+        },
+        "interstitialAdUnitId": {
+          "type": "string",
+          "description": "AdMob interstitial ad unit ID."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-generated update timestamp."
+        }
+      },
+      "required": [
+        "adsEnabled",
+        "hubBannerEnabled",
+        "offlineBannerEnabled",
+        "shopBannerEnabled",
+        "rewardedCoinsEnabled",
+        "postMatchInterstitialEnabled",
+        "bannerAdUnitId",
+        "rewardedAdUnitId",
+        "interstitialAdUnitId",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-private backend-authoritative user profile and coin balance."
+    },
+    "/users/{userId}/coin_ledger/{txId}": {
+      "schema": {
+        "$ref": "#/entities/CoinLedgerEntry"
+      },
+      "description": "Immutable rule-verified ledger entries authorizing every coin and unlock change."
+    },
+    "/leaderboard/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Global ranked leaderboard entries keyed by authenticated userId."
+    },
+    "/online_rooms/{roomId}": {
+      "schema": {
+        "$ref": "#/entities/OnlineRoom"
+      },
+      "description": "Real-time online multiplayer Ludo rooms."
+    },
+    "/online_rooms/{roomId}/events/{eventId}": {
+      "schema": {
+        "$ref": "#/entities/OnlineMatchEvent"
+      },
+      "description": "Append-only synchronized match action & result events scoped to room members."
+    },
+    "/online_tournaments/{tourneyId}": {
+      "schema": {
+        "$ref": "#/entities/OnlineTournament"
+      },
+      "description": "Coin-invested 4P to 100P online knockout tournaments."
+    },
+    "/player_reports/{reportId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerReport"
+      },
+      "description": "Fair-play and conduct reports created by players and triaged by the verified admin."
+    },
+    "/admin_operators/{uid}": {
+      "schema": {
+        "$ref": "#/entities/AdminOperatorRecord"
+      },
+      "description": "Server-managed operator authorization records (client writes blocked)."
+    },
+    "/admin_meta/{docId}": {
+      "schema": {
+        "$ref": "#/entities/AdminAccessGate"
+      },
+      "description": "Backend-verified admin console access gate."
+    },
+    "/app_config/{docId}": {
+      "schema": {
+        "$ref": "#/entities/AdPlacementConfig"
+      },
+      "description": "Public read-only AdMob and Clash-of-Clans Season configuration writable exclusively by verified admins."
+    },
+    "/users_private/{userId}": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "uid": { "type": "string" },
+          "countryCode": { "type": "string" },
+          "countrySource": { "type": "string" }
+        }
+      },
+      "description": "Backend-captured player country code readable exclusively by verified admins."
+    },
+    "/users/{userId}/trophy_history/{histId}": {
+      "schema": { "type": "object" },
+      "description": "Immutable backend-recorded admin trophy adjustment ledger."
+    },
+    "/users/{userId}/ad_events/{eventId}": {
+      "schema": { "type": "object" },
+      "description": "Immutable AdMob SSV verified ad activity log per player."
+    },
+    "/ad_events/{txId}": {
+      "schema": { "type": "object" },
+      "description": "Global AdMob SSV replay guard and admin ad analytics feed."
+    },
+    "/seasons/{seasonKey}": {
+      "schema": { "type": "object" },
+      "description": "Settled competitive season archive preventing duplicate seasonal payouts."
+    },
+    "/seasons/{seasonKey}/rankings/{uid}": {
+      "schema": { "type": "object" },
+      "description": "Archived end-of-season player rankings and payouts."
+    },
+    "/admin_audit_logs/{logId}": {
+      "schema": { "type": "object" },
+      "description": "Immutable administrator action audit trail."
+    },
+    "/online_rooms/{roomId}/server_state/{docId}": {
+      "schema": { "type": "object" },
+      "description": "Backend-only authoritative game board state invisible to direct client writes."
+    },
+    "/online_rooms/{roomId}/chat_events/{chatId}": {
+      "schema": { "type": "object" },
+      "description": "Backend-validated preset quick chat & emote events scoped to room members."
+    },
+    "/users/{userId}/friends/{friendUid}": {
+      "schema": { "type": "object" },
+      "description": "Accepted friend records maintained by backend social transactions."
+    },
+    "/users/{userId}/inbox/{notifId}": {
+      "schema": { "type": "object" },
+      "description": "Targeted LiveOps player inbox messages writable only by backend admins and markable read by owner."
+    },
+    "/global_notifications/{notifId}": {
+      "schema": { "type": "object" },
+      "description": "Global LiveOps news and event notifications broadcast by admins."
+    },
+    "/friend_requests/{reqId}": {
+      "schema": { "type": "object" },
+      "description": "Pairwise friend requests readable only by the two participants."
+    },
+    "/room_invites/{inviteId}": {
+      "schema": { "type": "object" },
+      "description": "Direct friend waiting-room invites readable only by sender and recipient."
+    },
+    "/clubs/{clubId}": {
+      "schema": { "type": "object" },
+      "description": "Social clubs managed by Cloud Functions transactions."
+    },
+    "/clubs/{clubId}/members/{memberUid}": {
+      "schema": { "type": "object" },
+      "description": "Social club membership roster and role assignments."
+    },
+    "/clubs/{clubId}/messages/{msgId}": {
+      "schema": { "type": "object" },
+      "description": "Social club chat messages readable only by club members and admins."
+    }
+  }
+}
