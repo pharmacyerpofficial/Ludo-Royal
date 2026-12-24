@@ -149,6 +149,16 @@ internal val DICE_SKIN_OPTIONS: List<DiceSkinOption> = listOf(
     accentColor = Color(0xFF1E2448),
   ),
   DiceSkinOption(
+    id = "dice_chess_bw",
+    title = "Chess Black & White",
+    subtitle = "Champion II (3,600+) • High-contrast onyx & ivory chess die",
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("dice_chess_bw"),
+    badgeLabel = "Champion II",
+    swatchColor = Color(0xFF14161C),
+    accentColor = Color(0xFFFFFFFF),
+    rankRequirementLabel = "Champion II",
+  ),
+  DiceSkinOption(
     id = "dice_slate",
     title = "Royal Slate",
     subtitle = "Brushed slate blue with silver pips",
@@ -429,6 +439,16 @@ internal val BOARD_SKIN_OPTIONS: List<BoardSkinOption> = listOf(
     accentColor = Color(0xFFD9D3C7),
   ),
   BoardSkinOption(
+    id = "board_chess",
+    title = "Chess Arena",
+    subtitle = "Champion II (3,600+) • Checkered black & white marble board",
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("board_chess"),
+    badgeLabel = "Champion II",
+    swatchColor = Color(0xFF111827),
+    accentColor = Color(0xFFF59E0B),
+    rankRequirementLabel = "Champion II",
+  ),
+  BoardSkinOption(
     id = "board_emerald",
     title = "Emerald Felt",
     subtitle = "Rich tabletop casino felt surface",
@@ -631,6 +651,15 @@ internal val TOKEN_SKIN_OPTIONS: List<TokenSkinOption> = listOf(
     accentColor = Color(0xFFFFCA28),
   ),
   TokenSkinOption(
+    id = "token_champion_chess_pawn",
+    title = "Chess Small Pawn",
+    subtitle = "Champion II (3,600+) • Promotes randomly to Queen, Knight or Bishop at home",
+    cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("token_champion_chess_pawn"),
+    swatchColor = Color(0xFF111827),
+    accentColor = Color(0xFFF59E0B),
+    rankRequirementLabel = "Champion II",
+  ),
+  TokenSkinOption(
     id = "token_chess_pawn",
     title = "Chess Pawn",
     subtitle = "Staunton pawn • Promotes on Goal",
@@ -715,7 +744,7 @@ internal val TOKEN_SKIN_OPTIONS: List<TokenSkinOption> = listOf(
   TokenSkinOption(
     id = "token_royal_crown",
     title = "Royal Crown",
-    subtitle = "25-Win Masterwork • Three-spire gold coronet",
+    subtitle = "Unique • 25 Wins • Golden coronation halo at home",
     cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("token_royal_crown"),
     swatchColor = Color(0xFF38193B),
     accentColor = Color(0xFFFFD54F),
@@ -723,7 +752,7 @@ internal val TOKEN_SKIN_OPTIONS: List<TokenSkinOption> = listOf(
   TokenSkinOption(
     id = "token_phoenix_crest",
     title = "Phoenix Crest",
-    subtitle = "Flame-winged golden medallion",
+    subtitle = "Unique • 25 Wins • Flame wings & solar rebirth at home",
     cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("token_phoenix_crest"),
     swatchColor = Color(0xFF4E1B0E),
     accentColor = Color(0xFFFF8F3F),
@@ -731,7 +760,7 @@ internal val TOKEN_SKIN_OPTIONS: List<TokenSkinOption> = listOf(
   TokenSkinOption(
     id = "token_obsidian_gold",
     title = "Obsidian Crest",
-    subtitle = "35-Win Flagship • Black onyx inlaid with royal gold",
+    subtitle = "Unique • 35 Wins • Gilded triple-ring monarch seal at home",
     cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("token_obsidian_gold"),
     swatchColor = Color(0xFF121526),
     accentColor = Color(0xFFFFD54F),
@@ -747,7 +776,7 @@ internal val TOKEN_SKIN_OPTIONS: List<TokenSkinOption> = listOf(
   TokenSkinOption(
     id = "token_dragon_orb",
     title = "Dragon Spirit Orb",
-    subtitle = "Scaled jade sphere pulsing with ember core",
+    subtitle = "Unique • Awakens jade & ember dragon halo at home",
     cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("token_dragon_orb"),
     swatchColor = Color(0xFF0D3D30),
     accentColor = Color(0xFF5EEAD4),
@@ -763,7 +792,7 @@ internal val TOKEN_SKIN_OPTIONS: List<TokenSkinOption> = listOf(
   TokenSkinOption(
     id = "token_celestial_trident",
     title = "Celestial Trident",
-    subtitle = "25-Win Masterwork • Golden three-pronged sea relic",
+    subtitle = "Unique • 25 Wins • Sapphire-gold tidal aura at home",
     cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("token_celestial_trident"),
     swatchColor = Color(0xFF122C52),
     accentColor = Color(0xFFFFD54F),
@@ -771,7 +800,7 @@ internal val TOKEN_SKIN_OPTIONS: List<TokenSkinOption> = listOf(
   TokenSkinOption(
     id = "token_astral_monarch",
     title = "Astral Monarch",
-    subtitle = "30-Win Legend • Starlight halo sovereign seal",
+    subtitle = "Unique • 30 Wins • Orbiting starlight crown halo at home",
     cost = CoinEconomyCatalog.PAID_SHOP_COSTS.getValue("token_astral_monarch"),
     swatchColor = Color(0xFF21114D),
     accentColor = Color(0xFFE879F9),
@@ -799,7 +828,7 @@ internal val TOKEN_SKIN_OPTIONS: List<TokenSkinOption> = listOf(
   TokenSkinOption(
     id = "token_champion_aegis",
     title = "Champion Aegis",
-    subtitle = "Rank Exclusive • Reach Champion I (4,100 Trophies)",
+    subtitle = "Unique • Champion I Rank • Shield aura on safe stars & home",
     cost = 0,
     swatchColor = Color(0xFF4D0E1F),
     accentColor = Color(0xFFFFD54F),

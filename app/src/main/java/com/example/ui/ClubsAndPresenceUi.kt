@@ -134,7 +134,13 @@ fun ClubsDialog(
     }
   }
   LaunchedEffect(snapshot.myClub?.id) {
-    if (snapshot.myClub != null && tabIdx == 2) tabIdx = 0
+    if (snapshot.myClub != null) {
+      if (tabIdx == 1 || tabIdx == 2) tabIdx = 0
+      clubNameInput = ""
+      clubTagInput = ""
+      clubDescInput = ""
+      minTrophiesInput = "0"
+    }
   }
 
   LudoModalDialog(
@@ -418,9 +424,11 @@ fun ClubsDialog(
                         fontWeight = FontWeight.Bold,
                       )
                       Text(
-                        text = "Val ${member.playerValue}",
+                        text = member.leagueTitle.ifBlank { "Bronze III" },
                         style = MaterialTheme.typography.labelSmall,
                         color = ArenaTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                       )
                     }
                     if (member.uid != myUid) {

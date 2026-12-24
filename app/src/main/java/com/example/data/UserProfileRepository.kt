@@ -25,6 +25,16 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 @Keep
+data class PurchasedItemRecord(
+  val itemId: String = "",
+  val title: String = "",
+  val category: String = "",
+  val priceCoins: Int = 0,
+  val txId: String = "",
+  val purchasedAtMs: Long = 0L,
+)
+
+@Keep
 @IgnoreExtraProperties
 data class UserProfile(
   @DocumentId val id: String = "",
@@ -41,6 +51,7 @@ data class UserProfile(
   val equippedTokenStyle: String = "token_classic",
   val equippedBadgeId: String = "",
   val unlockedItems: List<String> = emptyList(),
+  val purchasedItems: List<PurchasedItemRecord> = emptyList(),
   val unlockedBadges: List<String> = emptyList(),
   val dailyQuestStreak: Int = 0,
   val dailyLoginStreak: Int = 0,
@@ -445,6 +456,19 @@ class UserProfileRepository(
       val equippedTokenStyle = (data["equippedTokenStyle"] as? String).orEmpty().ifBlank { "token_classic" }
       val equippedBadgeId = (data["equippedBadgeId"] as? String).orEmpty()
       val unlockedItems = (data["unlockedItems"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+      val purchasedItems = (data["purchasedItems"] as? List<*>)?.mapNotNull { raw ->
+        val m = raw as? Map<*, *> ?: return@mapNotNull null
+        val itemId = (m["itemId"] as? String).orEmpty()
+        if (itemId.isBlank()) return@mapNotNull null
+        PurchasedItemRecord(
+          itemId = itemId,
+          title = (m["title"] as? String).orEmpty().ifBlank { itemId },
+          category = (m["category"] as? String).orEmpty(),
+          priceCoins = ((m["priceCoins"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+          txId = (m["txId"] as? String).orEmpty(),
+          purchasedAtMs = ((m["purchasedAtMs"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+        )
+      }.orEmpty()
       val unlockedBadges = (data["unlockedBadges"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
       val dailyQuestStreak = ((data["dailyQuestStreak"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
       val dailyLoginStreak = ((data["dailyLoginStreak"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
@@ -494,6 +518,7 @@ class UserProfileRepository(
         equippedTokenStyle = equippedTokenStyle,
         equippedBadgeId = equippedBadgeId,
         unlockedItems = unlockedItems,
+        purchasedItems = purchasedItems,
         unlockedBadges = unlockedBadges,
         dailyQuestStreak = dailyQuestStreak,
         dailyLoginStreak = dailyLoginStreak,

@@ -230,6 +230,14 @@ internal data class ShopCosmetic(
   val avatarIcon: ImageVector? = null,
 )
 
+internal const val DEFAULT_SHOP_BOARD_ID = "board_classic"
+internal const val DEFAULT_SHOP_DICE_ID = "dice_ivory"
+internal const val DEFAULT_SHOP_TOKEN_ID = "token_classic"
+
+internal val SHOP_VISIBLE_BOARD_IDS: Set<String> = BOARD_SKIN_OPTIONS.map { it.id }.toSet()
+internal val SHOP_VISIBLE_DICE_IDS: Set<String> = DICE_SKIN_OPTIONS.map { it.id }.toSet()
+internal val SHOP_VISIBLE_TOKEN_IDS: Set<String> = TOKEN_SKIN_OPTIONS.map { it.id }.toSet()
+
 internal val PAID_AVATAR_OPTIONS: List<AvatarOption> = AVATAR_OPTIONS.filter { it.shopId != null }
 
 internal enum class ShopFilterChip(val label: String) {
@@ -241,65 +249,98 @@ internal enum class ShopFilterChip(val label: String) {
 }
 
 internal val AVATAR_COSMETICS: List<ShopCosmetic> = PAID_AVATAR_OPTIONS.map { opt ->
-  val pal = opt.color.palette()
   ShopCosmetic(
-    id = opt.shopId!!,
+    id = opt.shopId.orEmpty(),
     title = opt.title,
     subtitle = opt.subtitle,
     cost = opt.cost,
     category = ShopCategory.AVATAR,
-    swatchColor = pal.primary,
-    accentColor = GoldAccent,
-    badgeLabel = "Avatar",
+    swatchColor = opt.color.palette().primary,
+    accentColor = opt.color.palette().highlight,
+    badgeLabel = when {
+      opt.cost >= 2500 -> "Legendary"
+      opt.cost >= 1800 -> "Epic"
+      opt.cost >= 900 -> "Rare"
+      else -> "Common"
+    },
     avatarIcon = opt.icon,
   )
 }
 
-internal val TOKEN_COSMETICS = TOKEN_SKIN_OPTIONS.map { opt ->
-  ShopCosmetic(
-    id = opt.id,
-    title = opt.title,
-    subtitle = opt.subtitle,
-    cost = opt.cost,
-    category = ShopCategory.TOKEN,
-    swatchColor = opt.swatchColor,
-    accentColor = opt.accentColor,
-    badgeLabel = if (opt.rankRequirementLabel != null) opt.rankRequirementLabel else if (opt.cost >= 2400) "25-Win" else null,
-    questRewardHint = opt.questRewardHint,
-    rankRewardId = opt.rankRewardId,
-    rankRequirementLabel = opt.rankRequirementLabel,
-  )
-}
+internal val TOKEN_COSMETICS = TOKEN_SKIN_OPTIONS
+  .map { opt ->
+    val milestoneLabel = com.example.data.CoinEconomyCatalog.requiredMilestoneLabelOf(opt.id)
+    val isUnique = com.example.data.CoinEconomyCatalog.isUniqueToken(opt.id)
+    ShopCosmetic(
+      id = opt.id,
+      title = opt.title,
+      subtitle = opt.subtitle,
+      cost = opt.cost,
+      category = ShopCategory.TOKEN,
+      swatchColor = opt.swatchColor,
+      accentColor = opt.accentColor,
+      badgeLabel = when {
+        opt.rankRewardId != null -> opt.rankRequirementLabel ?: "Rank"
+        opt.questRewardHint != null -> "Quest"
+        opt.id == "token_champion_chess_pawn" -> "Champion II"
+        isUnique && milestoneLabel != null -> "Unique • $milestoneLabel"
+        isUnique && opt.cost > 0 -> "Unique"
+        milestoneLabel != null -> milestoneLabel
+        opt.cost == 0 -> "Default"
+        opt.cost >= 2500 -> "Legendary"
+        opt.cost >= 1700 -> "Epic"
+        opt.cost >= 1000 -> "Rare"
+        else -> "Common"
+      },
+      questRewardHint = opt.questRewardHint,
+      rankRewardId = opt.rankRewardId,
+      rankRequirementLabel = opt.rankRequirementLabel ?: milestoneLabel,
+    )
+  }
 
-internal val BOARD_COSMETICS = BOARD_SKIN_OPTIONS.map { opt ->
-  ShopCosmetic(
-    id = opt.id,
-    title = opt.title,
-    subtitle = opt.subtitle,
-    cost = opt.cost,
-    category = ShopCategory.BOARD,
-    swatchColor = opt.swatchColor,
-    accentColor = opt.accentColor,
-    badgeLabel = opt.badgeLabel,
-    rankRewardId = opt.rankRewardId,
-    rankRequirementLabel = opt.rankRequirementLabel,
-  )
-}
+internal val BOARD_COSMETICS = BOARD_SKIN_OPTIONS
+  .map { opt ->
+    val milestoneLabel = com.example.data.CoinEconomyCatalog.requiredMilestoneLabelOf(opt.id)
+    ShopCosmetic(
+      id = opt.id,
+      title = opt.title,
+      subtitle = opt.subtitle,
+      cost = opt.cost,
+      category = ShopCategory.BOARD,
+      swatchColor = opt.swatchColor,
+      accentColor = opt.accentColor,
+      badgeLabel = when {
+        opt.rankRewardId != null -> opt.rankRequirementLabel ?: opt.badgeLabel
+        milestoneLabel != null -> milestoneLabel
+        opt.cost == 0 -> opt.badgeLabel
+        else -> opt.badgeLabel
+      },
+      rankRewardId = opt.rankRewardId,
+      rankRequirementLabel = opt.rankRequirementLabel ?: milestoneLabel,
+    )
+  }
 
-internal val DICE_COSMETICS = DICE_SKIN_OPTIONS.map { opt ->
-  ShopCosmetic(
-    id = opt.id,
-    title = opt.title,
-    subtitle = opt.subtitle,
-    cost = opt.cost,
-    category = ShopCategory.DICE,
-    swatchColor = opt.swatchColor,
-    accentColor = opt.accentColor,
-    badgeLabel = opt.badgeLabel,
-    rankRewardId = opt.rankRewardId,
-    rankRequirementLabel = opt.rankRequirementLabel,
-  )
-}
+internal val DICE_COSMETICS = DICE_SKIN_OPTIONS
+  .map { opt ->
+    val milestoneLabel = com.example.data.CoinEconomyCatalog.requiredMilestoneLabelOf(opt.id)
+    ShopCosmetic(
+      id = opt.id,
+      title = opt.title,
+      subtitle = opt.subtitle,
+      cost = opt.cost,
+      category = ShopCategory.DICE,
+      swatchColor = opt.swatchColor,
+      accentColor = opt.accentColor,
+      badgeLabel = when {
+        opt.rankRewardId != null -> opt.rankRequirementLabel ?: opt.badgeLabel
+        milestoneLabel != null -> milestoneLabel
+        opt.cost == 0 -> opt.badgeLabel
+        else -> opt.badgeLabel
+      },
+      rankRewardId = opt.rankRewardId,
+      rankRequirementLabel = opt.rankRequirementLabel ?: milestoneLabel,
+    )
+  }
 
 @Composable
 fun PlayHubScreen(
@@ -382,7 +423,6 @@ fun PlayHubScreen(
   var showDailyLoginDialog by remember { mutableStateOf(false) }
   var showBoardThemes by remember { mutableStateOf(false) }
   var showPrivacyPolicy by remember { mutableStateOf(false) }
-  var showPlayerValueInfo by remember { mutableStateOf(false) }
   var showDeleteAccountDialog by remember { mutableStateOf(false) }
   var showInboxDialog by remember { mutableStateOf(false) }
   var showFriendsDialog by remember { mutableStateOf(false) }
@@ -425,9 +465,6 @@ fun PlayHubScreen(
     } else if (showSeasonRecapDialog) {
       modalGuard.markDismissed()
       onDismissSeasonRecap()
-    } else if (showPlayerValueInfo) {
-      modalGuard.markDismissed()
-      showPlayerValueInfo = false
     } else if (showPrivacyPolicy) {
       modalGuard.markDismissed()
       showPrivacyPolicy = false
@@ -1006,9 +1043,6 @@ fun PlayHubScreen(
                           showDeleteAccountDialog = true
                         }
                       },
-                      onOpenPlayerValueInfo = {
-                        if (modalGuard.canOpen()) showPlayerValueInfo = true
-                      },
                     )
                   }
                   HubTab.SHOP -> Unit
@@ -1137,14 +1171,6 @@ fun PlayHubScreen(
           modalGuard.markDismissed()
           showDeleteAccountDialog = false
         }
-      },
-    )
-    PlayerValueExplanationDialog(
-      visible = showPlayerValueInfo,
-      breakdown = stats.playerValueBreakdown,
-      onDismiss = {
-        modalGuard.markDismissed()
-        showPlayerValueInfo = false
       },
     )
     PlayerInboxDialog(
@@ -1525,6 +1551,19 @@ private fun PlayModeContent(
       stats = stats,
       onClaimRankReward = onClaimRankReward,
     )
+
+    if (isOnline) {
+      HubCompactTile(
+        title = "Royal Clubs",
+        subtitle = if (!myClubName.isNullOrBlank()) "$myClubName • Open club chat & ranks" else "Create or join a squad • Club chat & ranks",
+        icon = Icons.Rounded.Groups,
+        accentColor = Color(0xFF9E70FF),
+        onClick = onOpenClubs,
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("hub_royal_club_shortcut"),
+      )
+    }
 
     // Chunky Candy-Orange More Modes toggle (7.dp lip)
     ToyboxButton(

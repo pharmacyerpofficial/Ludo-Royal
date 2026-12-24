@@ -39,10 +39,19 @@ object CoinEconomyCatalog {
   val PAID_AVATAR_ITEM_BY_ID: Map<Int, String> =
     PAID_AVATAR_ID_BY_ITEM.entries.associate { (k, v) -> v to k }
 
-  // Must match shopCostMap() in firestore.rules identically.
-  // Progression ladder spans accessible entry items (420-650) up to 25-Win Grandmaster Masterworks (2500-3500).
+  const val CHAMPION_SHOP_MIN_TROPHIES = 3600
+  const val CHAMPION_SHOP_RANK_LABEL = "Champion II"
+
+  val CHESS_PAWN_TOKEN_IDS: Set<String> = setOf(
+    "token_chess_pawn",
+    "token_champion_chess_pawn",
+  )
+
+  // Must match shopCostMap() in firestore.rules and functions/src/shopCatalog.js identically.
+  // Progression ladder spans accessible entry items (420-650) up to Champion Chess (4000).
   val PAID_SHOP_COSTS: Map<String, Int> = mapOf(
     // Board themes (standard, neon, wood, luxury & 25-win prestige)
+    "board_chess" to 4000,
     "board_emerald" to 450,
     "board_sunset_amber" to 520,
     "board_crimson" to 650,
@@ -97,6 +106,9 @@ object CoinEconomyCatalog {
     "token_phoenix_crest" to 2950,
     "token_astral_monarch" to 3150,
     "token_obsidian_gold" to 3500,
+    // Champion-rank Black & White Chess Die & Small Pawn (sold separately, 4,000 Coins each)
+    "dice_chess_bw" to 4000,
+    "token_champion_chess_pawn" to 4000,
     // Paid Avatar Emblems (indices 12..19)
     "avatar_royal_dragon" to 500,
     "avatar_cyber_fox" to 680,
@@ -106,6 +118,41 @@ object CoinEconomyCatalog {
     "avatar_phoenix_lord" to 1800,
     "avatar_diamond_sovereign" to 2300,
     "avatar_mythic_emperor" to 2800,
+  )
+
+  val SHOP_MIN_TROPHIES_BY_ITEM: Map<String, Int> = mapOf(
+    "board_chess" to CHAMPION_SHOP_MIN_TROPHIES,
+    "dice_chess_bw" to CHAMPION_SHOP_MIN_TROPHIES,
+    "token_champion_chess_pawn" to CHAMPION_SHOP_MIN_TROPHIES,
+  )
+
+  // Must match shopRequiredWins() in firestore.rules and functions/src/shopCatalog.js identically.
+  val SHOP_MIN_WINS_BY_ITEM: Map<String, Int> = mapOf(
+    "board_obsidian_marble" to 25,
+    "board_midnight" to 30,
+    "board_celestial_gold" to 30,
+    "dice_ebony_inlay" to 25,
+    "dice_starlight_prism" to 25,
+    "dice_gold" to 25,
+    "dice_dark" to 30,
+    "token_celestial_trident" to 25,
+    "token_royal_crown" to 25,
+    "token_phoenix_crest" to 25,
+    "token_astral_monarch" to 30,
+    "token_obsidian_gold" to 35,
+  )
+
+  // Unique token abilities synced with UNIQUE_TOKEN_EFFECTS in functions/src/constants.js.
+  val UNIQUE_TOKEN_EFFECTS: Map<String, String> = mapOf(
+    "token_chess_pawn" to "CHESS_PROMOTION",
+    "token_champion_chess_pawn" to "CHESS_PROMOTION",
+    "token_phoenix_crest" to "PHOENIX_ASCEND",
+    "token_astral_monarch" to "ASTRAL_CROWN",
+    "token_obsidian_gold" to "SOVEREIGN_CROWN",
+    "token_celestial_trident" to "TRIDENT_CREST",
+    "token_royal_crown" to "ROYAL_CORONATION",
+    "token_champion_aegis" to "AEGIS_RADIANCE",
+    "token_dragon_orb" to "DRAGON_AWAKEN",
   )
 
   // Quest-only rewards cannot be bought in the shop.
@@ -137,6 +184,37 @@ object CoinEconomyCatalog {
   }
 
   fun isPurchasableInShop(itemId: String): Boolean = itemId in PAID_SHOP_COSTS
+
+  fun requiredTrophiesOf(itemId: String): Int = SHOP_MIN_TROPHIES_BY_ITEM[itemId] ?: 0
+
+  fun requiredWinsOf(itemId: String): Int = SHOP_MIN_WINS_BY_ITEM[itemId] ?: 0
+
+  fun requiredRankLabelOf(itemId: String): String? =
+    if (requiredTrophiesOf(itemId) >= CHAMPION_SHOP_MIN_TROPHIES) CHAMPION_SHOP_RANK_LABEL else null
+
+  fun requiredMilestoneLabelOf(itemId: String): String? = when {
+    requiredTrophiesOf(itemId) >= CHAMPION_SHOP_MIN_TROPHIES -> CHAMPION_SHOP_RANK_LABEL
+    requiredWinsOf(itemId) > 0 -> "${requiredWinsOf(itemId)} Wins"
+    else -> null
+  }
+
+  fun specialEffectOf(tokenStyleId: String): String? = UNIQUE_TOKEN_EFFECTS[tokenStyleId]
+
+  fun uniqueEffectLabelOf(tokenStyleId: String): String? = when (UNIQUE_TOKEN_EFFECTS[tokenStyleId]) {
+    "CHESS_PROMOTION" -> "Promotes to Queen, Knight or Bishop at home"
+    "PHOENIX_ASCEND" -> "Phoenix rebirth flame wings & solar halo at home"
+    "ASTRAL_CROWN" -> "Starlight orbiting crown halo at home"
+    "SOVEREIGN_CROWN" -> "Gilded triple-ring monarch seal at home"
+    "TRIDENT_CREST" -> "Sapphire-gold tidal sovereign aura at home"
+    "ROYAL_CORONATION" -> "Golden triple coronation glow at home"
+    "AEGIS_RADIANCE" -> "Golden shield aura on safe stars & home"
+    "DRAGON_AWAKEN" -> "Awakened jade & ember dragon halo at home"
+    else -> null
+  }
+
+  fun isChessPawnToken(tokenStyleId: String): Boolean = tokenStyleId in CHESS_PAWN_TOKEN_IDS
+
+  fun isUniqueToken(tokenStyleId: String): Boolean = tokenStyleId in UNIQUE_TOKEN_EFFECTS
 
   fun isRankExclusive(itemId: String): Boolean = itemId in RANK_EXCLUSIVE_ITEM_IDS
 

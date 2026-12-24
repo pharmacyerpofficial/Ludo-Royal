@@ -236,7 +236,7 @@ class FeatureAndSecurityTest {
   }
 
   @Test
-  fun `ui removes permanent banner placeholders, hides playtime from player profile, and renders player value`() {
+  fun `ui removes permanent banner placeholders, hides playtime and player value from player profile, and shows owned items`() {
     val signedInSampleStats = LudoStats(
       isBackendEconomySynced = true,
       profileName = "RoyalAce",
@@ -278,10 +278,9 @@ class FeatureAndSecurityTest {
     composeRule.onNodeWithTag("shop_ad_banner").assertDoesNotExist()
     composeRule.onNode(hasText("Playtime", substring = true, ignoreCase = true)).assertDoesNotExist()
 
-    composeRule.onNodeWithTag("player_value_card").performScrollTo().assertIsDisplayed()
-    composeRule.onNodeWithTag("player_value_info_button").performScrollTo().performClick()
-    composeRule.waitForIdle()
-    composeRule.onNodeWithTag("player_value_explanation_dialog", useUnmergedTree = true).assertIsDisplayed()
+    composeRule.onNodeWithTag("player_value_card").assertDoesNotExist()
+    composeRule.onNodeWithTag("player_value_info_button").assertDoesNotExist()
+    composeRule.onNodeWithTag("profile_owned_items_card", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
   }
 
   @Test
@@ -1638,5 +1637,62 @@ class FeatureAndSecurityTest {
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("admin_detail_delete_button", useUnmergedTree = true).performScrollTo().performClick()
     assertEquals("player_target_1", deletedUid)
+  }
+
+  @Test
+  fun `champion chess shop items cost 4000 each with champion II rank gate and pawn promotion parity`() {
+    val chessIds = listOf("board_chess", "dice_chess_bw", "token_champion_chess_pawn")
+    for (id in chessIds) {
+      assertEquals(4000, com.example.data.CoinEconomyCatalog.PAID_SHOP_COSTS[id])
+      assertEquals(3600, com.example.data.CoinEconomyCatalog.requiredTrophiesOf(id))
+      assertEquals("Champion II", com.example.data.CoinEconomyCatalog.requiredRankLabelOf(id))
+    }
+    assertTrue(com.example.data.CoinEconomyCatalog.isChessPawnToken("token_champion_chess_pawn"))
+    assertTrue(com.example.data.CoinEconomyCatalog.isChessPawnToken("token_chess_pawn"))
+    assertFalse(com.example.data.CoinEconomyCatalog.isChessPawnToken("token_classic"))
+
+    assertEquals(25, com.example.data.CoinEconomyCatalog.requiredWinsOf("token_phoenix_crest"))
+    assertEquals(30, com.example.data.CoinEconomyCatalog.requiredWinsOf("token_astral_monarch"))
+    assertEquals(35, com.example.data.CoinEconomyCatalog.requiredWinsOf("token_obsidian_gold"))
+    assertEquals("PHOENIX_ASCEND", com.example.data.CoinEconomyCatalog.specialEffectOf("token_phoenix_crest"))
+    assertEquals("ASTRAL_CROWN", com.example.data.CoinEconomyCatalog.specialEffectOf("token_astral_monarch"))
+    assertEquals("SOVEREIGN_CROWN", com.example.data.CoinEconomyCatalog.specialEffectOf("token_obsidian_gold"))
+    assertEquals("AEGIS_RADIANCE", com.example.data.CoinEconomyCatalog.specialEffectOf("token_champion_aegis"))
+    assertEquals(0, com.example.data.CoinEconomyCatalog.requiredWinsOf("token_chess_knight"))
+    assertTrue(com.example.data.CoinEconomyCatalog.isUniqueToken("token_phoenix_crest"))
+    assertFalse(com.example.data.CoinEconomyCatalog.isUniqueToken("token_classic"))
+  }
+
+  @Test
+  fun `play hub surfaces royal clubs shortcut when online and hides it when offline`() {
+    val onlineState = androidx.compose.runtime.mutableStateOf(true)
+    composeRule.setContent {
+      LudoRoyaleTheme {
+        PlayHubScreen(
+          activeTab = HubTab.PLAY,
+          stats = LudoStats(profileName = "Royale"),
+          onSelectTab = {},
+          onBackToWelcome = {},
+          onOpenOfflineSetup = {},
+          onOpenOnline = {},
+          onOpenBluetooth = {},
+          onOpenRules = {},
+          onToggleMusic = {},
+          onToggleSound = {},
+          onToggleVibration = {},
+          onPurchaseOrEquipShopItem = { _, _, _ -> },
+          onResetStats = {},
+          isOnline = onlineState.value,
+        )
+      }
+    }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("hub_royal_club_shortcut", useUnmergedTree = true)
+      .performScrollTo()
+      .assertIsDisplayed()
+
+    composeRule.runOnUiThread { onlineState.value = false }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("hub_royal_club_shortcut", useUnmergedTree = true).assertDoesNotExist()
   }
 }

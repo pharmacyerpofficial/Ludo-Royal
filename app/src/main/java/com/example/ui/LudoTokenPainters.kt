@@ -94,6 +94,8 @@ internal fun DrawScope.drawTokenPiece(
   isMoving: Boolean = false,
   pulse: Float = 0f,
   promotedPiece: ChessPromotion? = null,
+  isFinished: Boolean = false,
+  isOnSafeSquare: Boolean = false,
 ) {
   val pal = color.palette()
 
@@ -123,7 +125,7 @@ internal fun DrawScope.drawTokenPiece(
     )
   }
 
-  val activePromotion = if (promotedPiece != null && tokenStyleId == "token_chess_pawn") {
+  val activePromotion = if (promotedPiece != null && com.example.data.CoinEconomyCatalog.isChessPawnToken(tokenStyleId)) {
     promotedPiece
   } else {
     null
@@ -150,8 +152,19 @@ internal fun DrawScope.drawTokenPiece(
     return
   }
 
+  // Signature visual effects for unique milestone tokens at home or safe stars
+  if (isFinished || (tokenStyleId == "token_champion_aegis" && isOnSafeSquare)) {
+    drawUniqueTokenEffectAura(
+      center = center,
+      radius = radius,
+      tokenStyleId = tokenStyleId,
+      pulse = pulse,
+    )
+  }
+
   when (tokenStyleId) {
     "token_chess_pawn" -> drawChessPawnPiece(center, radius, pal, isMoving)
+    "token_champion_chess_pawn" -> drawChampionSmallChessPawnPiece(center, radius, pal, isMoving)
     "token_chess_knight" -> drawChessKnightPiece(center, radius, pal, isMoving)
     "token_chess_king" -> drawChessKingPiece(center, radius, pal, isMoving)
     "token_royal_gem" -> drawRoyalGemPiece(center, radius * 0.94f, pal, isMoving)
@@ -173,6 +186,152 @@ internal fun DrawScope.drawTokenPiece(
     "token_celestial_trident" -> drawCelestialTridentPiece(center, radius * 0.94f, pal, isMoving)
     "token_astral_monarch" -> drawAstralMonarchPiece(center, radius * 0.95f, pal, isMoving)
     else -> drawClassicDiscPiece(center, radius * 0.88f, pal, isMoving)
+  }
+}
+
+private fun DrawScope.drawUniqueTokenEffectAura(
+  center: Offset,
+  radius: Float,
+  tokenStyleId: String,
+  pulse: Float,
+) {
+  when (tokenStyleId) {
+    "token_phoenix_crest" -> {
+      drawCircle(
+        brush = Brush.radialGradient(
+          colors = listOf(Color(0xFFFFB300).copy(alpha = 0.56f), Color(0xFFFF5722).copy(alpha = 0.25f), Color.Transparent),
+          center = center,
+          radius = radius * 1.65f,
+        ),
+        radius = radius * 1.65f,
+        center = center,
+      )
+      for (side in listOf(-1f, 1f)) {
+        val wing = Path().apply {
+          moveTo(center.x + side * radius * 0.35f, center.y + radius * 0.1f)
+          quadraticTo(
+            center.x + side * radius * 1.45f, center.y - radius * 0.2f,
+            center.x + side * radius * 1.2f, center.y - radius * 0.95f,
+          )
+          quadraticTo(
+            center.x + side * radius * 0.85f, center.y - radius * 0.35f,
+            center.x + side * radius * 0.35f, center.y - radius * 0.2f,
+          )
+          close()
+        }
+        drawPath(wing, color = Color(0xFFFFB300).copy(alpha = 0.72f + pulse * 0.18f))
+      }
+    }
+    "token_astral_monarch" -> {
+      drawCircle(
+        brush = Brush.radialGradient(
+          colors = listOf(Color(0xFFE879F9).copy(alpha = 0.48f), Color(0xFF6366F1).copy(alpha = 0.22f), Color.Transparent),
+          center = center,
+          radius = radius * 1.62f,
+        ),
+        radius = radius * 1.62f,
+        center = center,
+      )
+      drawCircle(
+        color = Color(0xFFFFE066).copy(alpha = 0.75f),
+        radius = radius * (1.28f + pulse * 0.08f),
+        center = center,
+        style = Stroke(width = radius * 0.08f),
+      )
+      for (i in 0 until 4) {
+        val angle = (PI / 2.0) * i + pulse * 0.8
+        val starPos = Offset(
+          center.x + (cos(angle) * radius * 1.28f).toFloat(),
+          center.y + (sin(angle) * radius * 1.28f).toFloat(),
+        )
+        drawCircle(color = Color.White, radius = radius * 0.12f, center = starPos)
+      }
+    }
+    "token_obsidian_gold" -> {
+      drawCircle(
+        brush = Brush.radialGradient(
+          colors = listOf(Color(0xFFFFD54F).copy(alpha = 0.50f), Color.Transparent),
+          center = center,
+          radius = radius * 1.60f,
+        ),
+        radius = radius * 1.60f,
+        center = center,
+      )
+      drawCircle(
+        color = Color(0xFFFFD54F).copy(alpha = 0.85f),
+        radius = radius * 1.20f,
+        center = center,
+        style = Stroke(width = radius * 0.10f),
+      )
+      drawCircle(
+        color = Color(0xFFFFF3B0).copy(alpha = 0.65f),
+        radius = radius * 1.38f,
+        center = center,
+        style = Stroke(width = radius * 0.05f),
+      )
+    }
+    "token_celestial_trident" -> {
+      drawCircle(
+        brush = Brush.radialGradient(
+          colors = listOf(Color(0xFF38BDF8).copy(alpha = 0.52f), Color(0xFFFFD54F).copy(alpha = 0.22f), Color.Transparent),
+          center = center,
+          radius = radius * 1.56f,
+        ),
+        radius = radius * 1.56f,
+        center = center,
+      )
+      drawCircle(
+        color = Color(0xFFFFD54F).copy(alpha = 0.72f),
+        radius = radius * 1.22f,
+        center = center,
+        style = Stroke(width = radius * 0.08f),
+      )
+    }
+    "token_royal_crown" -> {
+      drawCircle(
+        brush = Brush.radialGradient(
+          colors = listOf(Color(0xFFFFD54F).copy(alpha = 0.52f), Color.Transparent),
+          center = center,
+          radius = radius * 1.55f,
+        ),
+        radius = radius * 1.55f,
+        center = center,
+      )
+      drawCircle(
+        color = GoldAccent.copy(alpha = 0.80f),
+        radius = radius * (1.20f + pulse * 0.08f),
+        center = center,
+        style = Stroke(width = radius * 0.09f),
+      )
+    }
+    "token_champion_aegis" -> {
+      drawCircle(
+        brush = Brush.radialGradient(
+          colors = listOf(Color(0xFFFFD54F).copy(alpha = 0.48f), Color(0xFFEF4444).copy(alpha = 0.16f), Color.Transparent),
+          center = center,
+          radius = radius * 1.52f,
+        ),
+        radius = radius * 1.52f,
+        center = center,
+      )
+      drawCircle(
+        color = Color(0xFFFFE066).copy(alpha = 0.82f),
+        radius = radius * 1.22f,
+        center = center,
+        style = Stroke(width = radius * 0.10f),
+      )
+    }
+    "token_dragon_orb" -> {
+      drawCircle(
+        brush = Brush.radialGradient(
+          colors = listOf(Color(0xFF5EEAD4).copy(alpha = 0.46f), Color(0xFFFF7A2E).copy(alpha = 0.22f), Color.Transparent),
+          center = center,
+          radius = radius * 1.50f,
+        ),
+        radius = radius * 1.50f,
+        center = center,
+      )
+    }
   }
 }
 
@@ -378,6 +537,36 @@ internal fun DrawScope.drawChessPawnPiece(
     ),
     radius = headR,
     center = headCenter,
+  )
+}
+
+internal fun DrawScope.drawChampionSmallChessPawnPiece(
+  center: Offset,
+  radius: Float,
+  pal: PlayerPalette,
+  isMoving: Boolean,
+) {
+  // Compact small chess pawn with crisp black/ivory chessboard pedestal + golden collar
+  val smallR = radius * 0.84f
+  val liftY = if (isMoving) -radius * 0.08f else 0f
+  val pieceCenter = Offset(center.x, center.y + liftY + radius * 0.08f)
+  drawCircle(
+    color = Color(0xFF111827).copy(alpha = 0.88f),
+    radius = radius * 0.86f,
+    center = Offset(center.x, center.y + radius * 0.20f),
+  )
+  drawCircle(
+    color = Color.White,
+    radius = radius * 0.86f,
+    center = Offset(center.x, center.y + radius * 0.20f),
+    style = Stroke(width = (radius * 0.09f).coerceAtLeast(1.4f)),
+  )
+  drawChessPawnPiece(pieceCenter, smallR, pal, isMoving)
+  // Tiny royal gold halo dot on top of the pawn collar to signify promotion power
+  drawCircle(
+    color = GoldAccent,
+    radius = (smallR * 0.14f).coerceAtLeast(2f),
+    center = Offset(pieceCenter.x, pieceCenter.y - smallR * 0.16f),
   )
 }
 

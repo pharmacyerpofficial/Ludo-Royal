@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AchievementProgress
 import com.example.data.AchievementSpec
+import com.example.data.CoinEconomyCatalog
 import com.example.data.DailyLoginCatalog
 import com.example.data.DailyLoginDayReward
 import com.example.data.DailyMissionProgress
@@ -288,14 +289,8 @@ internal fun BoardThemeSelectorDialog(
       }
     },
     text = {
-      val signatureIds = remember {
-        listOf("board_classic_wood", "board_futuristic_neon", "board_royal_marble")
-      }
-      val signatureOptions = remember {
-        signatureIds.mapNotNull { id -> BOARD_SKIN_OPTIONS.firstOrNull { it.id == id } }
-      }
       val otherBoardOptions = remember {
-        BOARD_SKIN_OPTIONS.filter { it.id !in signatureIds }
+        BOARD_SKIN_OPTIONS.filter { it.id in SHOP_VISIBLE_BOARD_IDS }
       }
 
       Column(
@@ -305,7 +300,7 @@ internal fun BoardThemeSelectorDialog(
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         Text(
-          text = "Pick your board design — Classic Wood, Neon Futuristic, Royal Marble, or unlockable arena boards.",
+          text = "Equip free classic boards, unlock common & milestone themes, or earn rank-exclusive arenas. Prices & milestones are verified by the backend.",
           style = MaterialTheme.typography.bodySmall,
           color = ArenaTextSecondary,
         )
@@ -326,84 +321,7 @@ internal fun BoardThemeSelectorDialog(
         }
 
         Text(
-          text = "Signature Board Designs",
-          style = MaterialTheme.typography.labelLarge,
-          color = GoldAccent,
-          fontWeight = FontWeight.Bold,
-        )
-
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag("signature_board_themes_row"),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          signatureOptions.forEach { option ->
-            val equipped = stats.equippedBoardTheme == option.id
-            Surface(
-              modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(16.dp))
-                .clickable(enabled = !equipped, role = Role.Button) {
-                  onSelectOrPurchaseBoardTheme(option.id, option.cost, ShopCategory.BOARD)
-                }
-                .testTag("signature_theme_card_${option.id}"),
-              shape = RoundedCornerShape(16.dp),
-              color = if (equipped) MintSuccess.copy(alpha = 0.14f) else ArenaSurfaceElevated,
-              border = BorderStroke(
-                width = if (equipped) 1.8.dp else 1.dp,
-                color = if (equipped) MintSuccess else option.accentColor.copy(alpha = 0.55f),
-              ),
-            ) {
-              Column(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(horizontal = 6.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                Box(
-                  modifier = Modifier
-                    .size(58.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .border(
-                      width = 1.5.dp,
-                      color = if (equipped) MintSuccess else option.accentColor.copy(alpha = 0.85f),
-                      shape = RoundedCornerShape(12.dp),
-                    ),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawBoardThemeMiniPreview(option.id)
-                  }
-                }
-                Text(
-                  text = option.title,
-                  style = MaterialTheme.typography.labelMedium,
-                  color = ArenaTextPrimary,
-                  fontWeight = FontWeight.Bold,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                Surface(
-                  shape = RoundedCornerShape(999.dp),
-                  color = if (equipped) MintSuccess.copy(alpha = 0.22f) else option.accentColor.copy(alpha = 0.18f),
-                ) {
-                  Text(
-                    text = if (equipped) "Active" else "Select",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (equipped) MintSuccess else option.accentColor,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                  )
-                }
-              }
-            }
-          }
-        }
-
-        Text(
-          text = "More Arena Themes",
+          text = "Available Boards",
           style = MaterialTheme.typography.labelLarge,
           color = ArenaTextSecondary,
           fontWeight = FontWeight.SemiBold,
@@ -411,7 +329,9 @@ internal fun BoardThemeSelectorDialog(
 
         otherBoardOptions.forEach { option ->
           val owned = option.id in stats.unlockedItems || (option.cost == 0 && option.rankRewardId == null)
-          val isRankLocked = !owned && option.rankRewardId != null
+          val minTrophies = CoinEconomyCatalog.requiredTrophiesOf(option.id)
+          val minWins = CoinEconomyCatalog.requiredWinsOf(option.id)
+          val isRankLocked = !owned && (option.rankRewardId != null || stats.leagueTrophies < minTrophies || stats.quickOnlineWins < minWins)
           val equipped = stats.equippedBoardTheme == option.id
           val canAfford = stats.isBackendEconomySynced && stats.coins >= option.cost
           val clickable = !equipped && (owned || (canAfford && !isRankLocked))

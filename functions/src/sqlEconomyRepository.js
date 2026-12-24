@@ -68,7 +68,7 @@ async function purchaseShopItemSql(pool, { userId, itemId }) {
 
   return withTransaction(pool, async (client) => {
     const playerRes = await client.query(
-      `SELECT user_id, coins, blocked, account_status
+      `SELECT user_id, coins, trophies, online_wins, blocked, account_status
          FROM players
         WHERE user_id = $1
           FOR UPDATE`,
@@ -89,7 +89,7 @@ async function purchaseShopItemSql(pool, { userId, itemId }) {
     }
 
     const priceRes = await client.query(
-      `SELECT item_id, category, price_coins
+      `SELECT item_id, title, category, price_coins, min_trophies, min_wins, required_rank_label, special_effect
          FROM shop_catalog
         WHERE item_id = $1 AND is_active = TRUE`,
       [cleanItem]
@@ -98,9 +98,21 @@ async function purchaseShopItemSql(pool, { userId, itemId }) {
       throw new Error("This item is not available for Coin purchase.");
     }
     const price = Number(priceRes.rows[0].price_coins);
+    const minTrophies = Math.max(0, Number(priceRes.rows[0].min_trophies || 0));
+    const minWins = Math.max(0, Number(priceRes.rows[0].min_wins || 0));
+    const rankLabel = String(priceRes.rows[0].required_rank_label || "Champion II");
+    const specialEffect = String(priceRes.rows[0].special_effect || "");
+    const playerTrophies = Math.max(0, Number(player.trophies || 0));
+    const playerWins = Math.max(0, Number(player.online_wins || 0));
     const beforeCoins = Number(player.coins);
     if (!Number.isInteger(price) || price <= 0) {
       throw new Error("Invalid server item price.");
+    }
+    if (minTrophies > 0 && playerTrophies < minTrophies) {
+      throw new Error(`Requires ${rankLabel} (${minTrophies}+ Trophies).`);
+    }
+    if (minWins > 0 && playerWins < minWins) {
+      throw new Error(`Requires ${minWins} Online Wins milestone.`);
     }
     if (beforeCoins < price) {
       throw new Error(`Need ${price} Coins (you have ${beforeCoins}).`);
@@ -127,7 +139,7 @@ async function purchaseShopItemSql(pool, { userId, itemId }) {
       [afterCoins, txId, cleanUid]
     );
 
-    return { itemId: cleanItem, unlockedNow: true, newCoinBalance: afterCoins, txId };
+    return { itemId: cleanItem, unlockedNow: true, newCoinBalance: afterCoins, specialEffect, txId };
   });
 }
 

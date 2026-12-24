@@ -89,6 +89,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -265,22 +266,37 @@ internal fun DrawScope.draw3DDiceCube(
     )
 
     val s = halfSpan
-    val c = (halfSpan - cornerCut).coerceAtLeast(0.1f)
-    val cTL = pt(-s, s)
-    val cTR = pt(s, s)
-    val cBR = pt(s, -s)
-    val cBL = pt(-s, -s)
+    val r = cornerCut.coerceIn(0f, halfSpan * 0.48f)
+    val c = s - r
+    // Circular cubic Bezier control offset so every corner is smoothly rounded in 3D perspective.
+    val k = r * 0.5522848f
 
     return Path().apply {
       moveTo(pt(-c, s).x, pt(-c, s).y)
       lineTo(pt(c, s).x, pt(c, s).y)
-      quadraticTo(cTR.x, cTR.y, pt(s, c).x, pt(s, c).y)
+      cubicTo(
+        pt(c + k, s).x, pt(c + k, s).y,
+        pt(s, c + k).x, pt(s, c + k).y,
+        pt(s, c).x, pt(s, c).y,
+      )
       lineTo(pt(s, -c).x, pt(s, -c).y)
-      quadraticTo(cBR.x, cBR.y, pt(c, -s).x, pt(c, -s).y)
+      cubicTo(
+        pt(s, -c - k).x, pt(s, -c - k).y,
+        pt(c + k, -s).x, pt(c + k, -s).y,
+        pt(c, -s).x, pt(c, -s).y,
+      )
       lineTo(pt(-c, -s).x, pt(-c, -s).y)
-      quadraticTo(cBL.x, cBL.y, pt(-s, -c).x, pt(-s, -c).y)
+      cubicTo(
+        pt(-c - k, -s).x, pt(-c - k, -s).y,
+        pt(-s, -c - k).x, pt(-s, -c - k).y,
+        pt(-s, -c).x, pt(-s, -c).y,
+      )
       lineTo(pt(-s, c).x, pt(-s, c).y)
-      quadraticTo(cTL.x, cTL.y, pt(-c, s).x, pt(-c, s).y)
+      cubicTo(
+        pt(-s, c + k).x, pt(-s, c + k).y,
+        pt(-c - k, s).x, pt(-c - k, s).y,
+        pt(-c, s).x, pt(-c, s).y,
+      )
       close()
     }
   }
@@ -289,33 +305,31 @@ internal fun DrawScope.draw3DDiceCube(
   val lipColor = dieColors.lip
 
   for (face in visibleFaces) {
-    val bodyShade = (face.lightShade * 0.78f).coerceIn(0.42f, 0.95f)
+    val bodyShade = (face.lightShade * 0.86f).coerceIn(0.48f, 0.98f)
     val outerBodyColor = Color(
       red = (lipColor.red * bodyShade).coerceIn(0f, 1f),
       green = (lipColor.green * bodyShade).coerceIn(0f, 1f),
       blue = (lipColor.blue * bodyShade).coerceIn(0f, 1f),
       alpha = 1f,
     )
-    val edgeStrokeColor = Color(
-      red = (lipColor.red * bodyShade * 0.65f).coerceIn(0f, 1f),
-      green = (lipColor.green * bodyShade * 0.65f).coerceIn(0f, 1f),
-      blue = (lipColor.blue * bodyShade * 0.65f).coerceIn(0f, 1f),
-      alpha = 1f,
-    )
-    // Solid outer cube shell so adjacent faces meet cleanly at chamfered cube edges
+    // Smooth borderless outer cube shell with minimal lip margin so faces meet seamlessly
     val shellPath = buildProjectedRoundedFacePath(
       faceCenter = face.center,
       uVec = face.tangentU,
       vVec = face.tangentV,
-      halfSpan = 1.015f,
-      cornerCut = 0.14f,
+      halfSpan = 0.98f,
+      cornerCut = 0.36f,
     )
-    drawPath(path = shellPath, color = outerBodyColor)
     drawPath(
       path = shellPath,
-      color = edgeStrokeColor,
-      style = Stroke(width = (size.minDimension * 0.022f).coerceAtLeast(1f)),
+      color = outerBodyColor,
+      style = Stroke(
+        width = (size.minDimension * 0.024f).coerceAtLeast(1.0f),
+        cap = StrokeCap.Round,
+        join = StrokeJoin.Round,
+      ),
     )
+    drawPath(path = shellPath, color = outerBodyColor)
 
     // Inset curved face plate shaded by surface normal lighting
     val faceLightTop = (face.lightShade * 1.05f).coerceIn(0f, 1f)
@@ -350,8 +364,8 @@ internal fun DrawScope.draw3DDiceCube(
       faceCenter = face.center,
       uVec = face.tangentU,
       vVec = face.tangentV,
-      halfSpan = 0.89f,
-      cornerCut = 0.22f,
+      halfSpan = 0.95f,
+      cornerCut = 0.35f,
     )
     drawPath(
       path = facePlatePath,
@@ -448,17 +462,24 @@ internal fun DrawScope.draw3DDiceCube(
       DiceMaterialStyle.STANDARD -> Unit
     }
 
-    val rimColor = if (dieColors.glowRim != null) {
-      dieColors.glowRim.copy(alpha = (0.78f * face.lightShade).coerceIn(0.35f, 0.96f))
-    } else if (dieColors.materialStyle == DiceMaterialStyle.WOOD_GRAIN) {
-      Color(0xFFFFE0A3).copy(alpha = 0.24f * face.lightShade)
-    } else {
-      Color.White.copy(alpha = if (diceThemeId == "dice_dark") 0.14f else 0.40f * face.lightShade)
+    val rimColor = when {
+      dieColors.materialStyle == DiceMaterialStyle.NEON_CIRCUIT && dieColors.glowRim != null ->
+        dieColors.glowRim.copy(alpha = (0.48f * face.lightShade).coerceIn(0.22f, 0.58f))
+      dieColors.glowRim != null ->
+        dieColors.glowRim.copy(alpha = (0.22f * face.lightShade).coerceIn(0.10f, 0.28f))
+      dieColors.materialStyle == DiceMaterialStyle.WOOD_GRAIN ->
+        Color(0xFFFFE0A3).copy(alpha = 0.10f * face.lightShade)
+      else ->
+        Color.White.copy(alpha = if (diceThemeId == "dice_dark") 0.06f else 0.14f * face.lightShade)
     }
     drawPath(
       path = facePlatePath,
       color = rimColor,
-      style = Stroke(width = (size.minDimension * 0.020f).coerceAtLeast(1f)),
+      style = Stroke(
+        width = (size.minDimension * 0.008f).coerceAtLeast(0.5f),
+        cap = StrokeCap.Round,
+        join = StrokeJoin.Round,
+      ),
     )
 
     if (sixCelebration > 0f) {
@@ -571,6 +592,14 @@ internal fun diceThemeColors(diceThemeId: String): DiceThemeColors {
       onePip = Color(0xFFB71C1C),
       glowRim = Color(0xFFFFF3B0),
       materialStyle = DiceMaterialStyle.METALLIC,
+    )
+    "dice_chess_bw" -> DiceThemeColors(
+      baseFace = Color(0xFF14161C),
+      lip = Color(0xFF000000),
+      standardPip = Color(0xFFFFFFFF),
+      onePip = Color(0xFFF9FAFB),
+      glowRim = Color(0xFFFFFFFF),
+      materialStyle = DiceMaterialStyle.STANDARD,
     )
     "dice_dark" -> DiceThemeColors(
       baseFace = Color(0xFF1E2448),

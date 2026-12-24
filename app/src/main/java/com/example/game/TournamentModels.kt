@@ -368,7 +368,7 @@ object TournamentEngine {
           val dieVal = remaining.removeAt(dieIdx)
           val movingTok = tokens[currentColor]?.firstOrNull { it.id == tokenId }
           val fromProgress = movingTok?.progress ?: -1
-          val goalPromotion = if (mover.tokenStyleId == "token_chess_pawn" && movingTok != null) {
+          val goalPromotion = if (com.example.data.CoinEconomyCatalog.isChessPawnToken(mover.tokenStyleId) && movingTok != null) {
             val toProg = LudoEngine.targetProgress(movingTok.progress, dieVal, rules, movingTok.layout)
             if (toProg == movingTok.layout.goalProgress) {
               val used = tokens[currentColor].orEmpty().mapNotNull { it.promotedPiece }.toSet()

@@ -846,6 +846,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         .catch { err -> if (err is CancellationException) throw err }
         .collect { _incomingRoomInvites.value = it }
     }
+    refreshClubs("")
   }
 
   private fun checkRejoinableAndSeasonRecap(uid: String) {
@@ -1055,7 +1056,16 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
           _economyMessage.value = "Unlocked! Remaining balance: ${outcome.newCoinBalance} Coins."
         }
       }.onFailure { err ->
-        _economyMessage.value = err.localizedMessage ?: "Unable to complete Coin purchase."
+        if (isStarterFree) {
+          val msg = err.localizedMessage.orEmpty()
+          if (msg.contains("PERMISSION_DENIED", ignoreCase = true)) {
+            _economyMessage.value = "Default item equipped on this device. Cloud sync needs updated Firestore rules."
+          } else {
+            _economyMessage.value = "Default item equipped locally."
+          }
+        } else {
+          _economyMessage.value = err.localizedMessage ?: "Unable to complete Coin purchase."
+        }
       }
     }
   }
@@ -3111,7 +3121,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
       val key = "BE_MOVE_${state.turnCount}_${state.currentTurnColor}_${state.remainingDice.size}_$dieIdx"
       if (onlineGuestSentActionKey != key) {
         onlineGuestSentActionKey = key
-        val promo = if (tokenStyleForPlayer(state.players, state.currentTurnColor) == "token_chess_pawn") {
+        val promo = if (CoinEconomyCatalog.isChessPawnToken(tokenStyleForPlayer(state.players, state.currentTurnColor))) {
           pickPromotionIfReachingGoal(state.tokens, state.players, state.currentTurnColor, tokenId, dieVal, state.config.rules)?.name.orEmpty()
         } else {
           ""
@@ -3523,7 +3533,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     fixedPromotion: ChessPromotion? = null,
   ) {
     val state = _gameState.value
-    val decidedPromotion = if (tokenStyleForPlayer(state.players, moverColor) == "token_chess_pawn") {
+    val decidedPromotion = if (CoinEconomyCatalog.isChessPawnToken(tokenStyleForPlayer(state.players, moverColor))) {
       fixedPromotion ?: pickPromotionIfReachingGoal(state.tokens, state.players, moverColor, tokenId, dieVal, state.config.rules)
     } else {
       null
@@ -3635,7 +3645,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         val key = "BE_AUTO_${state.turnCount}_${mover.color}_${state.remainingDice.size}_$firstUsableIdx"
         if (room != null && onlineGuestSentActionKey != key) {
           onlineGuestSentActionKey = key
-          val promo = if (tokenStyleForPlayer(state.players, mover.color) == "token_chess_pawn") {
+          val promo = if (CoinEconomyCatalog.isChessPawnToken(tokenStyleForPlayer(state.players, mover.color))) {
             pickPromotionIfReachingGoal(state.tokens, state.players, mover.color, legalIds.first(), dieVal, rules)?.name.orEmpty()
           } else {
             ""
@@ -3680,7 +3690,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     diceValue: Int,
     rules: LudoRules,
   ): ChessPromotion? {
-    if (tokenStyleForPlayer(players, moverColor) != "token_chess_pawn") return null
+    if (!CoinEconomyCatalog.isChessPawnToken(tokenStyleForPlayer(players, moverColor))) return null
     val moverToken = tokens[moverColor]?.firstOrNull { it.id == tokenId } ?: return null
     val toProgress = LudoEngine.targetProgress(moverToken.progress, diceValue, rules, moverToken.layout)
     if (toProgress != moverToken.layout.goalProgress) return null
@@ -3726,7 +3736,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     waitWhilePaused()
-    val goalPromotion = if (tokenStyleForPlayer(stateSnapshot.players, moverColor) == "token_chess_pawn") {
+    val goalPromotion = if (CoinEconomyCatalog.isChessPawnToken(tokenStyleForPlayer(stateSnapshot.players, moverColor))) {
       fixedPromotion ?: pickPromotionIfReachingGoal(snapshotTokens, stateSnapshot.players, moverColor, tokenId, diceValue, rules)
     } else {
       null
@@ -4468,7 +4478,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
               message.dieIndex in cur.remainingDice.indices
             ) {
               val dieVal = cur.remainingDice[message.dieIndex]
-              val promo = if (tokenStyleForPlayer(cur.players, message.moverColor) == "token_chess_pawn") {
+              val promo = if (CoinEconomyCatalog.isChessPawnToken(tokenStyleForPlayer(cur.players, message.moverColor))) {
                 message.promotionName?.let { raw ->
                   enumValues<ChessPromotion>().firstOrNull { it.name == raw }
                 }
@@ -4545,7 +4555,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     val rebuiltTokens = cur.tokens.mapValues { (color, existingList) ->
       val progresses = snapshot.tokensByColor[color]
       val promos = snapshot.promotionsByColor[color]
-      val isPawnPlayer = tokenStyleForPlayer(updatedPlayers, color) == "token_chess_pawn"
+      val isPawnPlayer = CoinEconomyCatalog.isChessPawnToken(tokenStyleForPlayer(updatedPlayers, color))
       existingList.sortedBy { it.id }.mapIndexed { idx, token ->
         val nextProg = progresses?.getOrNull(idx) ?: token.progress
         val nextPromoName = promos?.getOrNull(idx)
@@ -5238,7 +5248,7 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
                 players = state.players,
               )
               if (event.tokenId in legal) {
-                val promo = if (tokenStyleForPlayer(state.players, event.playerColor) == "token_chess_pawn") {
+                val promo = if (CoinEconomyCatalog.isChessPawnToken(tokenStyleForPlayer(state.players, event.playerColor))) {
                   event.promotionName.takeIf { it.isNotBlank() }?.let { raw ->
                     enumValues<ChessPromotion>().firstOrNull { it.name == raw }
                   }

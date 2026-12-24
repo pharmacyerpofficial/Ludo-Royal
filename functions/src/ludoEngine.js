@@ -17,6 +17,8 @@ const {
   FIRST_HOME_BONUS_COINS,
   DEFAULT_ONLINE_TURN_TIMER_SECONDS,
   AFK_STRIKES_TO_BOT,
+  CHESS_PAWN_TOKEN_IDS,
+  UNIQUE_TOKEN_EFFECTS,
   currentUtcDayKey,
 } = require("./constants");
 
@@ -94,6 +96,7 @@ function buildPlayersFromRoom(room) {
       color,
       boardSlot: slots[i],
       teamId: teamActive ? i % 2 : i,
+      tokenStyle: member ? String(member.tokenStyle || member.tokenStyleId || "token_classic") : "token_classic",
       forfeited: false,
     });
   }
@@ -583,8 +586,20 @@ function applyMove(prevState, uid, { dieIndex = 0, tokenId, promotionName = "" }
     throw new Error(`Illegal move: token ${tokenId} cannot move ${diceValue}.`);
   }
 
-  const validPromotions = new Set(["QUEEN", "KNIGHT", "BISHOP"]);
-  const goalPromotion = validPromotions.has(promotionName) ? promotionName : null;
+  const validPromotions = ["QUEEN", "KNIGHT", "BISHOP"];
+  const validPromotionSet = new Set(validPromotions);
+  let goalPromotion = validPromotionSet.has(promotionName) ? promotionName : null;
+  if (!goalPromotion && CHESS_PAWN_TOKEN_IDS.has(actor.tokenStyle || actor.tokenStyleId || "")) {
+    const movingTok = (state.tokens[state.currentTurnColor] || []).find((t) => t.id === tokenId);
+    if (movingTok && movingTok.progress >= 0 && movingTok.progress + diceValue === GOAL_PROGRESS) {
+      const usedPromos = new Set(
+        (state.tokens[state.currentTurnColor] || []).map((t) => t.promotedPiece).filter(Boolean)
+      );
+      const pool = validPromotions.filter((p) => !usedPromos.has(p));
+      const choices = pool.length > 0 ? pool : validPromotions;
+      goalPromotion = choices[defaultRngInt(0, choices.length)];
+    }
+  }
 
   const { updatedTokens, updatedFinished, outcome } = simulateMove(
     state.tokens,
@@ -648,6 +663,9 @@ function applyMove(prevState, uid, { dieIndex = 0, tokenId, promotionName = "" }
     }
   }
 
+  const actorTokenStyle = String(actor.tokenStyle || actor.tokenStyleId || "token_classic");
+  const goalSpecialEffect = outcome.reachedGoal ? (UNIQUE_TOKEN_EFFECTS[actorTokenStyle] || "") : "";
+
   return {
     state,
     outcome,
@@ -659,6 +677,7 @@ function applyMove(prevState, uid, { dieIndex = 0, tokenId, promotionName = "" }
       dieIndex: idx,
       tokenId,
       promotionName: goalPromotion || "",
+      specialEffect: goalSpecialEffect,
     },
   };
 }

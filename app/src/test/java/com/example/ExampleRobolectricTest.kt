@@ -684,7 +684,12 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("shop_coins_balance").assertDoesNotExist()
     composeTestRule.onNodeWithTag("shop_filter_all").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("shop_daily_missions_button").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("shop_filter_avatars").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("shop_filter_rank").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("shop_lazy_list").performScrollToNode(hasTestTag("shop_default_only_notice"))
+    composeTestRule.onNodeWithTag("shop_default_only_notice").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("shop_lazy_list").performScrollToNode(hasTestTag("shop_daily_missions_button"))
+    composeTestRule.onNodeWithTag("shop_daily_missions_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("tab_daily_quests").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("tab_career_achievements").performScrollTo().performClick()
@@ -785,14 +790,10 @@ class ExampleRobolectricTest {
 
     composeTestRule.onNodeWithTag("tab_board_themes").performScrollTo().performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("studio_lazy_list").performScrollToNode(hasTestTag("studio_signature_boards_row"))
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("studio_signature_board_board_royal_marble").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("studio_lazy_list").performScrollToNode(hasTestTag("studio_filter_marble"))
-    composeTestRule.onNodeWithTag("studio_filter_marble").performClick()
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("studio_lazy_list").performScrollToNode(hasTestTag("board_custom_option_board_royal_marble"))
-    composeTestRule.onNodeWithTag("board_custom_option_board_royal_marble").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("studio_signature_boards_row").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("studio_lazy_list").performScrollToNode(hasTestTag("board_custom_option_board_classic"))
+    composeTestRule.onNodeWithTag("board_custom_option_board_classic").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("board_custom_option_board_royal_marble").assertDoesNotExist()
   }
 
   @Test

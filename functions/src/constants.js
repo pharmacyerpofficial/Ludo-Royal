@@ -29,6 +29,23 @@ const STARTER_FREE_ITEMS = new Set([
   "token_chess_pawn",
 ]);
 
+const CHESS_PAWN_TOKEN_IDS = new Set([
+  "token_chess_pawn",
+  "token_champion_chess_pawn",
+]);
+
+const UNIQUE_TOKEN_EFFECTS = Object.freeze({
+  token_chess_pawn: "CHESS_PROMOTION",
+  token_champion_chess_pawn: "CHESS_PROMOTION",
+  token_phoenix_crest: "PHOENIX_ASCEND",
+  token_astral_monarch: "ASTRAL_CROWN",
+  token_obsidian_gold: "SOVEREIGN_CROWN",
+  token_celestial_trident: "TRIDENT_CREST",
+  token_royal_crown: "ROYAL_CORONATION",
+  token_champion_aegis: "AEGIS_RADIANCE",
+  token_dragon_orb: "DRAGON_AWAKEN",
+});
+
 const DEFAULT_REWARDED_AD_COINS = 25;
 const MAX_REWARDED_ADS_PER_DAY = 3;
 const QUICK_1ST_COINS = 100;
@@ -174,6 +191,8 @@ module.exports = {
   HOME_STRETCH_START,
   GOAL_PROGRESS,
   STARTER_FREE_ITEMS,
+  CHESS_PAWN_TOKEN_IDS,
+  UNIQUE_TOKEN_EFFECTS,
   DEFAULT_REWARDED_AD_COINS,
   MAX_REWARDED_ADS_PER_DAY,
   QUICK_1ST_COINS,

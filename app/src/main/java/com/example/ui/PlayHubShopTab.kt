@@ -256,7 +256,9 @@ internal fun ShopTabContent(
   }
 
   LazyColumn(
-    modifier = Modifier.fillMaxSize(),
+    modifier = Modifier
+      .fillMaxSize()
+      .testTag("shop_lazy_list"),
     contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
@@ -288,7 +290,7 @@ internal fun ShopTabContent(
                 color = ArenaTextPrimary,
               )
               Text(
-                text = "1st +100 Coins • 25-Win Masterworks & Rank Exclusives",
+                text = "Common, Milestone, Unique & Champion items • Backend verified",
                 style = MaterialTheme.typography.bodySmall,
                 color = ArenaTextSecondary,
               )
@@ -491,7 +493,21 @@ internal fun ShopTabContent(
           .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        val filters = ShopFilterChip.entries
+        val filters = remember {
+          buildList {
+            if (BOARD_COSMETICS.isNotEmpty()) add(ShopFilterChip.BOARDS)
+            if (DICE_COSMETICS.isNotEmpty()) add(ShopFilterChip.DICE)
+            if (TOKEN_COSMETICS.isNotEmpty()) add(ShopFilterChip.TOKENS)
+            if (AVATAR_COSMETICS.isNotEmpty()) add(ShopFilterChip.AVATARS)
+            if (
+              BOARD_COSMETICS.any { it.rankRewardId != null } ||
+              DICE_COSMETICS.any { it.rankRewardId != null } ||
+              TOKEN_COSMETICS.any { it.rankRewardId != null }
+            ) {
+              add(ShopFilterChip.RANK)
+            }
+          }
+        }
         filters.forEachIndexed { idx, chip ->
           val selected = selectedFilter == chip
           val cColor = vibgyorColorAt(idx, filters.size)
@@ -521,6 +537,24 @@ internal fun ShopTabContent(
       }
     }
 
+    item(key = "shop_default_only_notice", contentType = "shop_notice") {
+      Card(
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("shop_default_only_notice"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = ToyboxPuffyWhite),
+        border = BorderStroke(1.5.dp, ArenaOutline),
+      ) {
+        Text(
+          text = "Includes Common, Rare, Milestone (25–35 Wins), Unique home-effect tokens, Rank Exclusives, and Champion II Chess (4,000 Coins each). Prices & milestones are verified by the backend.",
+          style = MaterialTheme.typography.bodySmall,
+          color = ArenaTextSecondary,
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        )
+      }
+    }
+
     if (shownTokens.isNotEmpty()) {
       item(key = "shop_tokens_header", contentType = "shop_section_header") {
         Text(
@@ -544,6 +578,9 @@ internal fun ShopTabContent(
             val owned = item.id in stats.unlockedItems ||
               (item.cost == 0 && item.questRewardHint == null && item.rankRewardId == null)
             val rankProg = if (!owned) item.rankRewardId?.let { rankProgressById[it] } else null
+            val minTrophies = com.example.data.CoinEconomyCatalog.requiredTrophiesOf(item.id)
+            val minWins = com.example.data.CoinEconomyCatalog.requiredWinsOf(item.id)
+            val meetsMilestoneGate = owned || (stats.leagueTrophies >= minTrophies && stats.quickOnlineWins >= minWins)
             Box(modifier = Modifier.weight(1f)) {
               ShopItemCard(
                 item = item,
@@ -552,9 +589,10 @@ internal fun ShopTabContent(
                 canAfford = when {
                   item.questRewardHint != null -> owned
                   rankProg != null -> rankProg.canClaim
-                  else -> stats.isBackendEconomySynced && stats.coins >= item.cost
+                  else -> meetsMilestoneGate && stats.isBackendEconomySynced && stats.coins >= item.cost
                 },
                 requiresSignIn = !owned && item.cost > 0 && !stats.isBackendEconomySynced,
+                rankGateLocked = !owned && !meetsMilestoneGate,
                 tokenPreviewColor = previewColor,
                 rankReadyToClaim = rankProg?.canClaim == true,
                 onPreview = { onPreviewCosmetic(item) },
@@ -587,14 +625,6 @@ internal fun ShopTabContent(
             style = MaterialTheme.typography.titleMedium,
             color = ArenaTextPrimary,
           )
-          TextButton(
-            onClick = onOpenBoardThemes,
-            modifier = Modifier.testTag("shop_open_theme_menu_button"),
-          ) {
-            Icon(imageVector = Icons.Rounded.Palette, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(4.dp))
-            Text("Theme Menu", color = GoldAccent, style = MaterialTheme.typography.labelLarge)
-          }
         }
       }
       val boardRows = shownBoards.chunked(2)
@@ -610,13 +640,17 @@ internal fun ShopTabContent(
           row.forEach { item ->
             val owned = item.id in stats.unlockedItems || (item.cost == 0 && item.rankRewardId == null)
             val rankProg = if (!owned) item.rankRewardId?.let { rankProgressById[it] } else null
+            val minTrophies = com.example.data.CoinEconomyCatalog.requiredTrophiesOf(item.id)
+            val minWins = com.example.data.CoinEconomyCatalog.requiredWinsOf(item.id)
+            val meetsMilestoneGate = owned || (stats.leagueTrophies >= minTrophies && stats.quickOnlineWins >= minWins)
             Box(modifier = Modifier.weight(1f)) {
               ShopItemCard(
                 item = item,
                 owned = owned,
                 equipped = item.id == stats.equippedBoardTheme,
-                canAfford = if (rankProg != null) rankProg.canClaim else (stats.isBackendEconomySynced && stats.coins >= item.cost),
+                canAfford = if (rankProg != null) rankProg.canClaim else (meetsMilestoneGate && stats.isBackendEconomySynced && stats.coins >= item.cost),
                 requiresSignIn = !owned && item.cost > 0 && !stats.isBackendEconomySynced,
+                rankGateLocked = !owned && !meetsMilestoneGate,
                 rankReadyToClaim = rankProg?.canClaim == true,
                 onPreview = { onPreviewCosmetic(item) },
                 onAction = {
@@ -655,13 +689,17 @@ internal fun ShopTabContent(
           row.forEach { item ->
             val owned = item.id in stats.unlockedItems || (item.cost == 0 && item.rankRewardId == null)
             val rankProg = if (!owned) item.rankRewardId?.let { rankProgressById[it] } else null
+            val minTrophies = com.example.data.CoinEconomyCatalog.requiredTrophiesOf(item.id)
+            val minWins = com.example.data.CoinEconomyCatalog.requiredWinsOf(item.id)
+            val meetsMilestoneGate = owned || (stats.leagueTrophies >= minTrophies && stats.quickOnlineWins >= minWins)
             Box(modifier = Modifier.weight(1f)) {
               ShopItemCard(
                 item = item,
                 owned = owned,
                 equipped = item.id == stats.equippedDiceTheme,
-                canAfford = if (rankProg != null) rankProg.canClaim else (stats.isBackendEconomySynced && stats.coins >= item.cost),
+                canAfford = if (rankProg != null) rankProg.canClaim else (meetsMilestoneGate && stats.isBackendEconomySynced && stats.coins >= item.cost),
                 requiresSignIn = !owned && item.cost > 0 && !stats.isBackendEconomySynced,
+                rankGateLocked = !owned && !meetsMilestoneGate,
                 rankReadyToClaim = rankProg?.canClaim == true,
                 onPreview = { onPreviewCosmetic(item) },
                 onAction = {
@@ -729,6 +767,7 @@ internal fun ShopItemCard(
   equipped: Boolean,
   canAfford: Boolean,
   requiresSignIn: Boolean = false,
+  rankGateLocked: Boolean = false,
   tokenPreviewColor: PlayerColor = PlayerColor.RED,
   rankReadyToClaim: Boolean = false,
   onPreview: (() -> Unit)? = null,
@@ -902,12 +941,13 @@ internal fun ShopItemCard(
       // Chunky Candy-Gloss Action Button (7.dp darker bottom lip, bouncy spring)
       val isQuestLocked = !owned && item.questRewardHint != null
       val isRankLocked = !owned && item.rankRewardId != null
-      val enabled = (equipped || owned || canAfford || isQuestLocked || isRankLocked) && !equipped
+      val enabled = (equipped || owned || (canAfford && !rankGateLocked) || isQuestLocked || isRankLocked) && !equipped
       val btnFace = when {
         equipped -> ToyboxCandyGreen
         owned -> ToyboxCandyGreen
         isQuestLocked -> VibgyorLavender
         isRankLocked && !rankReadyToClaim -> VibgyorSkyBlue
+        rankGateLocked -> Color(0xFF334155)
         else -> ToyboxCandyOrange
       }
       val btnLip = when {
@@ -915,6 +955,7 @@ internal fun ShopItemCard(
         owned -> ToyboxCandyGreenLip
         isQuestLocked -> darkenColor(VibgyorLavender, 0.70f)
         isRankLocked && !rankReadyToClaim -> darkenColor(VibgyorSkyBlue, 0.70f)
+        rankGateLocked -> Color(0xFF1E293B)
         else -> ToyboxCandyOrangeLip
       }
       val btnContent = Color.White
@@ -951,6 +992,13 @@ internal fun ShopItemCard(
           isRankLocked -> Text(
             text = if (rankReadyToClaim) "CLAIM" else item.rankRequirementLabel ?: "Rank",
             style = MaterialTheme.typography.labelLarge,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          rankGateLocked -> Text(
+            text = "${item.rankRequirementLabel ?: "Champion"} • ${item.cost}",
+            style = MaterialTheme.typography.labelSmall,
             color = Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

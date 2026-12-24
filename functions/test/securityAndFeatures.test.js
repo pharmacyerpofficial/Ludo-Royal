@@ -1350,3 +1350,157 @@ test("admin coin adjustment and block enforce admin permission, bounds, ledger, 
   const telemetry = await adminService.getAdminTelemetry(db, "admin_1", { nowMs: 10002 });
   assert.equal(telemetry.openTournaments, 2);
 });
+
+test("shopCatalog enforces Champion II rank, 4000-coin separate purchases, purchasedItems profile, and use-anytime ownership", async () => {
+  const db = new InMemoryDb();
+  await seedBaseFixtures(db);
+  const shopService = require("../src/shopCatalog");
+
+  // Bob has 2400 trophies (< 3600 Champion II) -> blocked even with enough coins
+  await db.collection("users").doc("bob").update({ coins: 10000 });
+  await assert.rejects(
+    () => shopService.purchaseShopItem(db, "bob", { itemId: "token_champion_chess_pawn", nowMs: 20000 }),
+    /Champion II/
+  );
+
+  // Alice has 5200 trophies but only 500 coins -> insufficient coins
+  await assert.rejects(
+    () => shopService.purchaseShopItem(db, "alice", { itemId: "board_chess", nowMs: 20001 }),
+    /Need 4000 Coins/
+  );
+
+  // Give Alice 8500 coins -> buys board_chess (4000) and dice_chess_bw (4000) separately -> 500 remaining
+  await db.collection("users").doc("alice").update({ coins: 8500 });
+  const rBoard = await shopService.purchaseShopItem(db, "alice", { itemId: "board_chess", nowMs: 20002 });
+  assert.equal(rBoard.unlockedNow, true);
+  assert.equal(rBoard.priceCoins, 4000);
+  assert.equal(rBoard.newCoinBalance, 4500);
+
+  const rDice = await shopService.purchaseShopItem(db, "alice", { itemId: "dice_chess_bw", nowMs: 20003 });
+  assert.equal(rDice.unlockedNow, true);
+  assert.equal(rDice.priceCoins, 4000);
+  assert.equal(rDice.newCoinBalance, 500);
+
+  // Token is sold separately so Alice cannot buy it with only 500 coins left
+  await assert.rejects(
+    () => shopService.purchaseShopItem(db, "alice", { itemId: "token_champion_chess_pawn", nowMs: 20004 }),
+    /Need 4000 Coins/
+  );
+
+  const aliceUser = (await db.collection("users").doc("alice").get()).data();
+  assert.ok(aliceUser.unlockedItems.includes("board_chess"));
+  assert.ok(aliceUser.unlockedItems.includes("dice_chess_bw"));
+  assert.ok(!aliceUser.unlockedItems.includes("token_champion_chess_pawn"));
+  assert.equal(aliceUser.purchasedItems.length, 2);
+  assert.equal(aliceUser.purchasedItems[0].itemId, "board_chess");
+  assert.equal(aliceUser.purchasedItems[0].priceCoins, 4000);
+
+  const ledgerDocs = (await db.collection("users").doc("alice").collection("coin_ledger").get()).docs.map((d) => d.data());
+  const purchaseLedgers = ledgerDocs.filter((l) => l.type === "SHOP_PURCHASE");
+  assert.equal(purchaseLedgers.length, 2);
+
+  // Once owned, dropping below Champion rank still lets Alice use/re-select her bought item with 0 extra charge
+  await db.collection("leaderboard").doc("alice").update({ trophies: 500 });
+  const rRepeat = await shopService.purchaseShopItem(db, "alice", { itemId: "board_chess", nowMs: 20005 });
+  assert.equal(rRepeat.unlockedNow, false);
+  assert.equal(rRepeat.newCoinBalance, 500);
+});
+
+test("ludoEngine randomly promotes token_champion_chess_pawn to QUEEN, KNIGHT, or BISHOP on reaching home", () => {
+  const { buildInitialStateFromRoom, applyMove } = require("../src/ludoEngine");
+  const room = {
+    roomCode: "CHESS1",
+    members: [
+      { uid: "alice", name: "Alice", color: "RED", tokenStyle: "token_champion_chess_pawn" },
+      { uid: "bob", name: "Bob", color: "GREEN", tokenStyle: "token_classic" },
+    ],
+    rules: {
+      diceCount: 1,
+      tokensPerPlayer: 2,
+      exactRollToCenter: true,
+    },
+  };
+  let state = buildInitialStateFromRoom(room, 1000);
+  state.phase = "CHOOSING_TOKEN";
+  state.diceValues = [1];
+  state.selectedDieIndex = 0;
+  state.tokens.RED[0].progress = 55;
+  state.tokens.RED[0].promotedPiece = null;
+
+  const moved = applyMove(state, "alice", { dieIndex: 0, tokenId: 0 });
+  const promoted = moved.state.tokens.RED[0].promotedPiece;
+  assert.ok(["QUEEN", "KNIGHT", "BISHOP"].includes(promoted), `Unexpected promotion: ${promoted}`);
+  assert.equal(moved.state.tokens.RED[0].progress, 56);
+  assert.equal(moved.event.specialEffect, "CHESS_PROMOTION");
+});
+
+test("shopCatalog restores common, rare, milestone, quest, and rank items with server-side win milestone verification", async () => {
+  const db = new InMemoryDb();
+  await seedBaseFixtures(db);
+  const shopService = require("../src/shopCatalog");
+
+  // Full catalog includes defaults, commons, milestone/unique tokens, avatars, quest, and rank exclusives
+  assert.ok(shopService.SHOP_CATALOG.length >= 65, `Expected full catalog, got ${shopService.SHOP_CATALOG.length}`);
+  assert.ok(shopService.SHOP_CATALOG.some((i) => i.category === "AVATAR" && i.isActive));
+
+  // Common item purchase succeeds with enough coins and no win/trophy gate
+  await db.collection("users").doc("dave").update({ coins: 1000 });
+  await db.collection("leaderboard").doc("dave").update({ trophies: 100, wins: 1 });
+  const rCommon = await shopService.purchaseShopItem(db, "dave", { itemId: "token_chess_knight", nowMs: 30001 });
+  assert.equal(rCommon.unlockedNow, true);
+  assert.equal(rCommon.priceCoins, 450);
+  assert.equal(rCommon.newCoinBalance, 550);
+
+  // Unique 25-win milestone token is blocked when player has enough coins but fewer than 25 wins
+  await db.collection("users").doc("dave").update({ coins: 10000 });
+  await assert.rejects(
+    () => shopService.purchaseShopItem(db, "dave", { itemId: "token_phoenix_crest", nowMs: 30002 }),
+    /25 Online Wins/
+  );
+
+  // Unique 35-win token requires 35 wins even if player has 26 wins
+  await db.collection("leaderboard").doc("dave").update({ wins: 26 });
+  const rPhoenix = await shopService.purchaseShopItem(db, "dave", { itemId: "token_phoenix_crest", nowMs: 30003 });
+  assert.equal(rPhoenix.unlockedNow, true);
+  assert.equal(rPhoenix.specialEffect, "PHOENIX_ASCEND");
+  assert.equal(rPhoenix.newCoinBalance, 7050);
+
+  await assert.rejects(
+    () => shopService.purchaseShopItem(db, "dave", { itemId: "token_obsidian_gold", nowMs: 30004 }),
+    /35 Online Wins/
+  );
+
+  // Rank-exclusive and quest-exclusive items cannot be purchased with coins
+  await assert.rejects(
+    () => shopService.purchaseShopItem(db, "dave", { itemId: "token_champion_aegis", nowMs: 30005 }),
+    /Rank Exclusive/
+  );
+  await assert.rejects(
+    () => shopService.purchaseShopItem(db, "dave", { itemId: "token_celestial_lotus", nowMs: 30006 }),
+    /Quest Exclusive/
+  );
+});
+
+test("ludoEngine emits verified specialEffect when unique milestone token reaches home", () => {
+  const { buildInitialStateFromRoom, applyMove } = require("../src/ludoEngine");
+  const room = {
+    roomCode: "PHX001",
+    members: [
+      { uid: "alice", name: "Alice", color: "RED", tokenStyle: "token_phoenix_crest" },
+      { uid: "bob", name: "Bob", color: "GREEN", tokenStyle: "token_classic" },
+    ],
+    rules: {
+      diceCount: 1,
+      tokensPerPlayer: 2,
+      exactRollToCenter: true,
+    },
+  };
+  const state = buildInitialStateFromRoom(room, 1000);
+  state.phase = "CHOOSING_TOKEN";
+  state.diceValues = [1];
+  state.selectedDieIndex = 0;
+  state.tokens.RED[0].progress = 55;
+
+  const moved = applyMove(state, "alice", { dieIndex: 0, tokenId: 0 });
+  assert.equal(moved.event.specialEffect, "PHOENIX_ASCEND");
+});

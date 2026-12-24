@@ -13,6 +13,7 @@ const { runSeasonEndRollover, getPlayerSeasonRecap } = require("./src/seasonServ
 const matchService = require("./src/matchService");
 const socialService = require("./src/socialService");
 const adminService = require("./src/adminService");
+const shopService = require("./src/shopCatalog");
 
 const app = initializeApp();
 const db = getFirestore(app, FIRESTORE_DATABASE_ID);
@@ -166,6 +167,12 @@ exports.api = onRequest(async (req, res) => {
         break;
       case "economy/claimRankReward":
         data = await matchService.claimVerifiedRankReward(db, uid, body);
+        break;
+      case "economy/shopCatalog":
+        data = await shopService.listShopCatalogForPlayer(db, uid);
+        break;
+      case "economy/purchaseItem":
+        data = await shopService.purchaseShopItem(db, uid, body);
         break;
       case "tournament/claimPayout":
         data = await matchService.claimVerifiedTournamentPayout(db, uid, body);

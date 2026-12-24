@@ -257,6 +257,17 @@ class BackendApiClient(
     }
   }
 
+  suspend fun purchaseShopItem(itemId: String): Result<ShopPurchaseOutcome> {
+    val payload = JSONObject().put("itemId", itemId.trim())
+    return postJson("economy/purchaseItem", payload).map { json ->
+      ShopPurchaseOutcome(
+        itemId = json.optString("itemId", itemId.trim()),
+        unlockedNow = json.optBoolean("unlockedNow", false),
+        newCoinBalance = json.optInt("newCoinBalance", 0),
+      )
+    }
+  }
+
   suspend fun claimTournamentPayout(tourneyId: String): Result<Int> {
     val payload = JSONObject().put("tourneyId", tourneyId.trim().uppercase())
     return postJson("tournament/claimPayout", payload).map { it.optInt("coinsAwarded", 0) }

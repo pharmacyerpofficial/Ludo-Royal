@@ -208,7 +208,6 @@ internal fun ProfileTabContent(
   onOpenAdminConsole: () -> Unit,
   onOpenPrivacyPolicy: () -> Unit,
   onRequestDeleteAccount: () -> Unit,
-  onOpenPlayerValueInfo: () -> Unit,
 ) {
   val (avatarIcon, avatarColor) = AVATAR_ICONS[stats.avatarId.coerceIn(AVATAR_ICONS.indices)]
   val avatarPal = avatarColor.palette()
@@ -556,12 +555,7 @@ internal fun ProfileTabContent(
       ProfileStatBox("Best Streak", "${stats.bestWinStreak}", Modifier.weight(1f))
     }
 
-    PlayerValueCard(
-      breakdown = stats.playerValueBreakdown,
-      seasonTitle = SeasonSystem.seasonDisplayTitle(),
-      daysLeftInSeason = SeasonSystem.daysRemainingInSeason(),
-      onOpenInfo = onOpenPlayerValueInfo,
-    )
+    OwnedShopItemsCard(stats = stats)
 
     ToyboxButton(
       onClick = onOpenSettings,
@@ -663,6 +657,122 @@ internal fun ProfileStatBox(
         color = Color(0xFF475569),
         maxLines = 1,
       )
+    }
+  }
+}
+
+@Composable
+internal fun OwnedShopItemsCard(
+  stats: LudoStats,
+) {
+  val boughtItems = remember(stats.unlockedItems, stats.equippedBoardTheme, stats.equippedDiceTheme, stats.equippedTokenStyle) {
+    stats.unlockedItems
+      .distinct()
+      .filter { it !in com.example.data.CoinEconomyCatalog.STARTER_FREE_ITEMS }
+      .sorted()
+  }
+
+  ToyboxPanel(
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("profile_owned_items_card"),
+    cornerRadius = 20.dp,
+    borderWidth = 2.dp,
+    borderColor = ToyboxPanelBorder,
+    shadowDepth = 6.dp,
+    contentPadding = PaddingValues(16.dp),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth(),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "OWNED SHOP ITEMS",
+          style = MaterialTheme.typography.labelSmall,
+          color = GoldInk,
+          fontWeight = FontWeight.Bold,
+        )
+        Surface(
+          shape = RoundedCornerShape(8.dp),
+          color = GoldContainer,
+          border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
+        ) {
+          Text(
+            text = "${boughtItems.size} Bought",
+            style = MaterialTheme.typography.labelSmall,
+            color = GoldInkDeep,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+          )
+        }
+      }
+
+      if (boughtItems.isEmpty()) {
+        Text(
+          text = "No purchased items yet. Reach Champion II (3,600+ Trophies) to buy the Chess Arena board, Black & White die, or Chess Small Pawn for 4,000 Coins each.",
+          style = MaterialTheme.typography.bodySmall,
+          color = ArenaTextSecondary,
+        )
+      } else {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          boughtItems.forEach { itemId ->
+            val category = com.example.data.CoinEconomyCatalog.categoryOf(itemId)
+            val title = when (category) {
+              ShopCategory.BOARD -> boardSkinTitle(itemId)
+              ShopCategory.DICE -> diceSkinTitle(itemId)
+              ShopCategory.TOKEN -> tokenSkinTitle(itemId)
+              ShopCategory.AVATAR, null -> itemId
+            }
+            val categoryLabel = category?.name?.lowercase()?.replaceFirstChar { it.uppercase() } ?: "Item"
+            val equipped = itemId == stats.equippedBoardTheme ||
+              itemId == stats.equippedDiceTheme ||
+              itemId == stats.equippedTokenStyle
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = if (equipped) MintSuccess.copy(alpha = 0.14f) else ArenaSurfaceElevated,
+              border = BorderStroke(1.dp, if (equipped) MintSuccess else ArenaOutline),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("profile_owned_item_$itemId"),
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ArenaTextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text = categoryLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ArenaTextSecondary,
+                  )
+                }
+                Text(
+                  text = if (equipped) "Equipped" else "Owned",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = if (equipped) MintSuccess else GoldInkDeep,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

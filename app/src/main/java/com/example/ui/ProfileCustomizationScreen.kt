@@ -569,7 +569,7 @@ fun ProfileCustomizationScreen(
                 }
               }
 
-              AVATAR_OPTIONS.chunked(4).forEach { rowOptions ->
+              AVATAR_OPTIONS.filter { it.shopId == null }.chunked(4).forEach { rowOptions ->
                 Row(
                   modifier = Modifier.fillMaxWidth(),
                   horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -589,7 +589,7 @@ fun ProfileCustomizationScreen(
                         .clickable(enabled = isOwned || canAfford, role = Role.Button) {
                           if (isOwned) {
                             draftAvatarId = option.id
-                          } else if (option.shopId != null && canAfford) {
+                          } else if (canAfford && option.shopId != null) {
                             onUnlockAndEquipAvatar(option.shopId, option.cost)
                           }
                         }
@@ -709,9 +709,11 @@ fun ProfileCustomizationScreen(
                 )
               }
 
-              DICE_SKIN_OPTIONS.forEach { skin ->
+              DICE_SKIN_OPTIONS.filter { it.id in SHOP_VISIBLE_DICE_IDS }.forEach { skin ->
                 val isOwned = skin.id in stats.unlockedItems || (skin.cost == 0 && skin.rankRewardId == null)
-                val isRankLocked = !isOwned && skin.rankRewardId != null
+                val minTrophies = com.example.data.CoinEconomyCatalog.requiredTrophiesOf(skin.id)
+                val minWins = com.example.data.CoinEconomyCatalog.requiredWinsOf(skin.id)
+                val isRankLocked = !isOwned && (skin.rankRewardId != null || stats.leagueTrophies < minTrophies || stats.quickOnlineWins < minWins)
                 val isSelected = draftDiceId == skin.id
                 val canAfford = !isRankLocked && stats.isBackendEconomySynced && stats.coins >= skin.cost
 

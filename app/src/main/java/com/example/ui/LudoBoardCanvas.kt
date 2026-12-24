@@ -498,6 +498,7 @@ fun LudoBoardCanvas(
         drawClassicFourPlayerBoard(
           cell = cell,
           rules = rules,
+          boardThemeId = boardThemeId,
           boardTheme = boardTheme,
           playerBySlot = playerBySlot,
           slotColors = slotColors,
@@ -510,6 +511,7 @@ fun LudoBoardCanvas(
           boardSize = boardSize,
           cell = cell,
           rules = rules,
+          boardThemeId = boardThemeId,
           boardTheme = boardTheme,
           playerByColor = playerByColor,
           finishedColors = finishedColors,
@@ -697,6 +699,8 @@ fun LudoBoardCanvas(
           ?.tokenStyleId
           ?.takeIf { it.isNotBlank() }
           ?: tokenStyleId
+        val trackIdx = rt.token.mainTrackIndex()
+        val isOnSafe = trackIdx != null && LudoEngine.isSafeTrackIndex(trackIdx, rules, rt.token.layout)
         drawTokenPiece(
           center = centerPx,
           radius = pieceR,
@@ -706,7 +710,9 @@ fun LudoBoardCanvas(
           isPressed = rt.isLegal && pressedTokenId == rt.token.id,
           isMoving = rt.isMoving,
           pulse = pulseProgress,
-          promotedPiece = if (rt.token.isFinished && playerTokenStyle == "token_chess_pawn") rt.token.promotedPiece else null,
+          promotedPiece = if (rt.token.isFinished && com.example.data.CoinEconomyCatalog.isChessPawnToken(playerTokenStyle)) rt.token.promotedPiece else null,
+          isFinished = rt.token.isFinished,
+          isOnSafeSquare = isOnSafe,
         )
       }
     }
@@ -716,6 +722,7 @@ fun LudoBoardCanvas(
 private fun DrawScope.drawClassicFourPlayerBoard(
   cell: Float,
   rules: LudoRules,
+  boardThemeId: String,
   boardTheme: BoardThemePalette,
   playerBySlot: Map<Int, PlayerConfig>,
   slotColors: Map<Int, PlayerColor>,
@@ -727,16 +734,19 @@ private fun DrawScope.drawClassicFourPlayerBoard(
   val slot1Color = slotColors[1] ?: PlayerColor.GREEN
   val slot2Color = slotColors[2] ?: PlayerColor.YELLOW
   val slot3Color = slotColors[3] ?: PlayerColor.BLUE
+  val isChessTheme = boardThemeId == "board_chess"
 
   // 1. 52 outer track cells
   BoardGeometry.MAIN_TRACK_CELLS.forEachIndexed { idx, (col, row) ->
     val isStart = idx in BoardGeometry.START_TRACK_INDICES.values
     val isMidStar = idx in BoardGeometry.STAR_TRACK_INDICES
+    val isDarkChessTile = isChessTheme && !isStart && ((col + row) % 2 == 1)
     val cellBg = when {
       idx == 0 -> slot0Color.palette().primary
       idx == 13 -> slot1Color.palette().primary
       idx == 26 -> slot2Color.palette().primary
       idx == 39 -> slot3Color.palette().primary
+      isChessTheme -> if (isDarkChessTile) Color(0xFF181C26) else Color(0xFFFFFFFF)
       isMidStar && rules.safeStarSquares -> boardTheme.starTint
       else -> boardTheme.paper
     }
@@ -746,7 +756,11 @@ private fun DrawScope.drawClassicFourPlayerBoard(
       drawStarSymbol(
         center = Offset((col + 0.5f) * cell, (row + 0.5f) * cell),
         outerRadius = cell * 0.34f,
-        color = boardTheme.starIcon,
+        color = if (isChessTheme) {
+          if (isDarkChessTile) Color(0xFFFBBF24) else Color(0xFFB45309)
+        } else {
+          boardTheme.starIcon
+        },
       )
     } else if (isStart) {
       if (rules.safeStarSquares) {
@@ -805,12 +819,14 @@ private fun DrawScope.drawHexSixPlayerBoard(
   boardSize: Float,
   cell: Float,
   rules: LudoRules,
+  boardThemeId: String,
   boardTheme: BoardThemePalette,
   playerByColor: Map<PlayerColor, PlayerConfig>,
   finishedColors: Set<PlayerColor>,
   textMeasurer: TextMeasurer,
   densityScale: Float,
 ) {
+  val isChessTheme = boardThemeId == "board_chess"
   // Subtle circular backdrop framing the hexagonal board
   drawCircle(
     color = boardTheme.hexBackdrop,
@@ -833,8 +849,10 @@ private fun DrawScope.drawHexSixPlayerBoard(
     val frame = BoardGeometry.hexTrackCellFrame(idx)
     val startColor = startColorByIdx[idx]
     val isMidStar = idx in starIndices
+    val isDarkChessTile = isChessTheme && startColor == null && (idx % 2 == 1)
     val cellBg = when {
       startColor != null -> startColor.palette().primary
+      isChessTheme -> if (isDarkChessTile) Color(0xFF181C26) else Color(0xFFFFFFFF)
       isMidStar && rules.safeStarSquares -> boardTheme.starTint
       else -> boardTheme.paper
     }
@@ -842,7 +860,15 @@ private fun DrawScope.drawHexSixPlayerBoard(
 
     val center = Offset(frame.centerX * boardSize, frame.centerY * boardSize)
     if (isMidStar && rules.safeStarSquares) {
-      drawStarSymbol(center = center, outerRadius = cell * 0.34f, color = boardTheme.starIcon)
+      drawStarSymbol(
+        center = center,
+        outerRadius = cell * 0.34f,
+        color = if (isChessTheme) {
+          if (isDarkChessTile) Color(0xFFFBBF24) else Color(0xFFB45309)
+        } else {
+          boardTheme.starIcon
+        },
+      )
     } else if (startColor != null) {
       if (rules.safeStarSquares) {
         drawStarSymbol(center = center, outerRadius = cell * 0.33f, color = Color.White.copy(alpha = 0.92f))

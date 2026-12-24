@@ -78,6 +78,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.CoinEconomyCatalog
 import com.example.data.LudoStats
 import com.example.data.RankRewardSpec
 import com.example.data.ShopCategory
@@ -195,9 +196,24 @@ fun TokenCustomizationScreen(
   val isBoardEquipped = stats.equippedBoardTheme == previewBoardOpt.id
   val isDiceEquipped = stats.equippedDiceTheme == previewDiceOpt.id
 
-  val canAffordToken = stats.isBackendEconomySynced && stats.coins >= previewTokenOpt.cost
-  val canAffordBoard = stats.isBackendEconomySynced && stats.coins >= previewBoardOpt.cost
-  val canAffordDice = stats.isBackendEconomySynced && stats.coins >= previewDiceOpt.cost
+  val tokenMinTrophies = CoinEconomyCatalog.requiredTrophiesOf(previewTokenOpt.id)
+  val tokenMinWins = CoinEconomyCatalog.requiredWinsOf(previewTokenOpt.id)
+  val tokenMilestoneLocked = !isTokenOwned && previewTokenOpt.rankRewardId == null && previewTokenOpt.questRewardHint == null &&
+    (stats.leagueTrophies < tokenMinTrophies || stats.quickOnlineWins < tokenMinWins)
+
+  val boardMinTrophies = CoinEconomyCatalog.requiredTrophiesOf(previewBoardOpt.id)
+  val boardMinWins = CoinEconomyCatalog.requiredWinsOf(previewBoardOpt.id)
+  val boardMilestoneLocked = !isBoardOwned && previewBoardOpt.rankRewardId == null &&
+    (stats.leagueTrophies < boardMinTrophies || stats.quickOnlineWins < boardMinWins)
+
+  val diceMinTrophies = CoinEconomyCatalog.requiredTrophiesOf(previewDiceOpt.id)
+  val diceMinWins = CoinEconomyCatalog.requiredWinsOf(previewDiceOpt.id)
+  val diceMilestoneLocked = !isDiceOwned && previewDiceOpt.rankRewardId == null &&
+    (stats.leagueTrophies < diceMinTrophies || stats.quickOnlineWins < diceMinWins)
+
+  val canAffordToken = stats.isBackendEconomySynced && stats.coins >= previewTokenOpt.cost && !tokenMilestoneLocked
+  val canAffordBoard = stats.isBackendEconomySynced && stats.coins >= previewBoardOpt.cost && !boardMilestoneLocked
+  val canAffordDice = stats.isBackendEconomySynced && stats.coins >= previewDiceOpt.cost && !diceMilestoneLocked
 
   Scaffold(
     containerColor = Color.Transparent,
@@ -230,10 +246,13 @@ fun TokenCustomizationScreen(
                   }
                 !isTokenOwned ->
                   Triple(
-                    if (canAffordToken) "Unlock & Equip ${previewTokenOpt.title} (${previewTokenOpt.cost} Coins)"
-                    else if (!stats.isBackendEconomySynced) "Sign in to Unlock (${previewTokenOpt.cost} Coins)"
-                    else "Need ${previewTokenOpt.cost} Coins",
-                    canAffordToken || !stats.isBackendEconomySynced,
+                    when {
+                      tokenMilestoneLocked -> "Requires ${CoinEconomyCatalog.requiredMilestoneLabelOf(previewTokenOpt.id) ?: "Milestone"} (${previewTokenOpt.cost} Coins)"
+                      canAffordToken -> "Unlock & Equip ${previewTokenOpt.title} (${previewTokenOpt.cost} Coins)"
+                      !stats.isBackendEconomySynced -> "Sign in to Unlock (${previewTokenOpt.cost} Coins)"
+                      else -> "Need ${previewTokenOpt.cost} Coins"
+                    },
+                    (canAffordToken || !stats.isBackendEconomySynced) && !tokenMilestoneLocked,
                   ) {
                     onUnlockOrEquipItem(previewTokenOpt.id, previewTokenOpt.cost, ShopCategory.TOKEN)
                   }
@@ -257,10 +276,13 @@ fun TokenCustomizationScreen(
                   }
                 !isBoardOwned ->
                   Triple(
-                    if (canAffordBoard) "Unlock & Equip ${previewBoardOpt.title} (${previewBoardOpt.cost} Coins)"
-                    else if (!stats.isBackendEconomySynced) "Sign in to Unlock (${previewBoardOpt.cost} Coins)"
-                    else "Need ${previewBoardOpt.cost} Coins",
-                    canAffordBoard || !stats.isBackendEconomySynced,
+                    when {
+                      boardMilestoneLocked -> "Requires ${CoinEconomyCatalog.requiredMilestoneLabelOf(previewBoardOpt.id) ?: "Milestone"} (${previewBoardOpt.cost} Coins)"
+                      canAffordBoard -> "Unlock & Equip ${previewBoardOpt.title} (${previewBoardOpt.cost} Coins)"
+                      !stats.isBackendEconomySynced -> "Sign in to Unlock (${previewBoardOpt.cost} Coins)"
+                      else -> "Need ${previewBoardOpt.cost} Coins"
+                    },
+                    (canAffordBoard || !stats.isBackendEconomySynced) && !boardMilestoneLocked,
                   ) {
                     onUnlockOrEquipItem(previewBoardOpt.id, previewBoardOpt.cost, ShopCategory.BOARD)
                   }
@@ -284,10 +306,13 @@ fun TokenCustomizationScreen(
                   }
                 !isDiceOwned ->
                   Triple(
-                    if (canAffordDice) "Unlock & Equip ${previewDiceOpt.title} (${previewDiceOpt.cost} Coins)"
-                    else if (!stats.isBackendEconomySynced) "Sign in to Unlock (${previewDiceOpt.cost} Coins)"
-                    else "Need ${previewDiceOpt.cost} Coins",
-                    canAffordDice || !stats.isBackendEconomySynced,
+                    when {
+                      diceMilestoneLocked -> "Requires ${CoinEconomyCatalog.requiredMilestoneLabelOf(previewDiceOpt.id) ?: "Milestone"} (${previewDiceOpt.cost} Coins)"
+                      canAffordDice -> "Unlock & Equip ${previewDiceOpt.title} (${previewDiceOpt.cost} Coins)"
+                      !stats.isBackendEconomySynced -> "Sign in to Unlock (${previewDiceOpt.cost} Coins)"
+                      else -> "Need ${previewDiceOpt.cost} Coins"
+                    },
+                    (canAffordDice || !stats.isBackendEconomySynced) && !diceMilestoneLocked,
                   ) {
                     onUnlockOrEquipItem(previewDiceOpt.id, previewDiceOpt.cost, ShopCategory.DICE)
                   }
@@ -340,40 +365,46 @@ fun TokenCustomizationScreen(
       contentModifier = Modifier.padding(innerPadding),
     ) {
       val filteredTokens = remember(styleFilter) {
-        TOKEN_SKIN_OPTIONS.filter { opt ->
-          matchesStyleFilter(
-            filter = styleFilter,
-            title = opt.title,
-            subtitle = opt.subtitle,
-            badgeLabel = if (opt.rankRewardId != null) "Rank" else if (opt.questRewardHint != null) "Quest" else "",
-            cost = opt.cost,
-            rankRewardId = opt.rankRewardId,
-          )
-        }
+        TOKEN_SKIN_OPTIONS
+          .filter { it.id in SHOP_VISIBLE_TOKEN_IDS }
+          .filter { opt ->
+            matchesStyleFilter(
+              filter = styleFilter,
+              title = opt.title,
+              subtitle = opt.subtitle,
+              badgeLabel = opt.rankRequirementLabel ?: opt.questRewardHint ?: "Default",
+              cost = opt.cost,
+              rankRewardId = opt.rankRewardId,
+            )
+          }
       }
       val filteredBoards = remember(styleFilter) {
-        BOARD_SKIN_OPTIONS.filter { opt ->
-          matchesStyleFilter(
-            filter = styleFilter,
-            title = opt.title,
-            subtitle = opt.subtitle,
-            badgeLabel = opt.badgeLabel,
-            cost = opt.cost,
-            rankRewardId = opt.rankRewardId,
-          )
-        }
+        BOARD_SKIN_OPTIONS
+          .filter { it.id in SHOP_VISIBLE_BOARD_IDS }
+          .filter { opt ->
+            matchesStyleFilter(
+              filter = styleFilter,
+              title = opt.title,
+              subtitle = opt.subtitle,
+              badgeLabel = opt.badgeLabel,
+              cost = opt.cost,
+              rankRewardId = opt.rankRewardId,
+            )
+          }
       }
       val filteredDice = remember(styleFilter) {
-        DICE_SKIN_OPTIONS.filter { opt ->
-          matchesStyleFilter(
-            filter = styleFilter,
-            title = opt.title,
-            subtitle = opt.subtitle,
-            badgeLabel = opt.badgeLabel,
-            cost = opt.cost,
-            rankRewardId = opt.rankRewardId,
-          )
-        }
+        DICE_SKIN_OPTIONS
+          .filter { it.id in SHOP_VISIBLE_DICE_IDS }
+          .filter { opt ->
+            matchesStyleFilter(
+              filter = styleFilter,
+              title = opt.title,
+              subtitle = opt.subtitle,
+              badgeLabel = opt.badgeLabel,
+              cost = opt.cost,
+              rankRewardId = opt.rankRewardId,
+            )
+          }
       }
 
       LazyColumn(
@@ -738,7 +769,10 @@ fun TokenCustomizationScreen(
               val previewing = previewTokenId == opt.id
               val isQuestLocked = !owned && opt.questRewardHint != null
               val rankProg = if (!owned) opt.rankRewardId?.let { rankProgressById[it] } else null
-              val canAfford = stats.isBackendEconomySynced && stats.coins >= opt.cost
+              val minTrophies = CoinEconomyCatalog.requiredTrophiesOf(opt.id)
+              val minWins = CoinEconomyCatalog.requiredWinsOf(opt.id)
+              val rankGateLocked = !owned && rankProg == null && (stats.leagueTrophies < minTrophies || stats.quickOnlineWins < minWins)
+              val canAfford = stats.isBackendEconomySynced && stats.coins >= opt.cost && !rankGateLocked
 
               Surface(
                 modifier = Modifier
@@ -876,6 +910,11 @@ fun TokenCustomizationScreen(
                           )
                         }
                         !stats.isBackendEconomySynced -> Text("Sign in", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        rankGateLocked -> {
+                          Icon(imageVector = Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(14.dp))
+                          Spacer(modifier = Modifier.width(4.dp))
+                          Text("${CoinEconomyCatalog.requiredRankLabelOf(opt.id) ?: "Champion II"} • ${opt.cost}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
                         else -> {
                           Icon(imageVector = if (canAfford) Icons.Rounded.MonetizationOn else Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(14.dp))
                           Spacer(modifier = Modifier.width(4.dp))
@@ -889,88 +928,6 @@ fun TokenCustomizationScreen(
           }
 
           StudioSection.BOARDS -> {
-            if (styleFilter == StudioStyleFilter.ALL) {
-              item(key = "studio_signature_boards", contentType = "signature_boards") {
-                val signatureIds = remember {
-                  listOf("board_classic_wood", "board_futuristic_neon", "board_royal_marble")
-                }
-                val signatureBoards = remember {
-                  signatureIds.mapNotNull { id -> BOARD_SKIN_OPTIONS.firstOrNull { it.id == id } }
-                }
-                Column(
-                  modifier = Modifier.widthIn(max = 580.dp).fillMaxWidth(),
-                  verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                  Text(
-                    text = "Signature Board Designs",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = GoldAccent,
-                    fontWeight = FontWeight.Bold,
-                  )
-                  Row(
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .testTag("studio_signature_boards_row"),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                  ) {
-                    signatureBoards.forEach { opt ->
-                      val equipped = stats.equippedBoardTheme == opt.id
-                      Surface(
-                        modifier = Modifier
-                          .weight(1f)
-                          .clip(RoundedCornerShape(16.dp))
-                          .clickable {
-                            previewBoardId = opt.id
-                            bounceTick++
-                            if (!equipped) {
-                              onUnlockOrEquipItem(opt.id, opt.cost, ShopCategory.BOARD)
-                            }
-                          }
-                          .testTag("studio_signature_board_${opt.id}"),
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (equipped) MintSuccess.copy(alpha = 0.14f) else ArenaSurface,
-                        border = BorderStroke(
-                          width = if (equipped) 1.6.dp else 1.dp,
-                          color = if (equipped) MintSuccess else opt.accentColor.copy(alpha = 0.55f),
-                        ),
-                      ) {
-                        Column(
-                          modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 10.dp),
-                          horizontalAlignment = Alignment.CenterHorizontally,
-                          verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                          Box(
-                            modifier = Modifier
-                              .size(52.dp)
-                              .clip(RoundedCornerShape(12.dp))
-                              .border(1.5.dp, opt.accentColor.copy(alpha = 0.85f), RoundedCornerShape(12.dp)),
-                          ) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                              drawBoardThemeMiniPreview(opt.id)
-                            }
-                          }
-                          Text(
-                            text = opt.title,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = ArenaTextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                          )
-                          StudioTagChip(
-                            label = if (equipped) "Active" else opt.badgeLabel,
-                            accent = if (equipped) MintSuccess else opt.accentColor,
-                          )
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-
             if (filteredBoards.isEmpty()) {
               item(key = "boards_empty", contentType = "empty_hint") {
                 Box(modifier = Modifier.widthIn(max = 580.dp).fillMaxWidth()) {
@@ -987,7 +944,10 @@ fun TokenCustomizationScreen(
               val equipped = stats.equippedBoardTheme == opt.id
               val previewing = previewBoardId == opt.id
               val rankProg = if (!owned) opt.rankRewardId?.let { rankProgressById[it] } else null
-              val canAfford = stats.isBackendEconomySynced && stats.coins >= opt.cost
+              val minTrophies = CoinEconomyCatalog.requiredTrophiesOf(opt.id)
+              val minWins = CoinEconomyCatalog.requiredWinsOf(opt.id)
+              val rankGateLocked = !owned && rankProg == null && (stats.leagueTrophies < minTrophies || stats.quickOnlineWins < minWins)
+              val canAfford = stats.isBackendEconomySynced && stats.coins >= opt.cost && !rankGateLocked
 
               Surface(
                 modifier = Modifier
@@ -1099,6 +1059,11 @@ fun TokenCustomizationScreen(
                           )
                         }
                         !stats.isBackendEconomySynced -> Text("Sign in", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        rankGateLocked -> {
+                          Icon(imageVector = Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(14.dp))
+                          Spacer(modifier = Modifier.width(4.dp))
+                          Text("${CoinEconomyCatalog.requiredRankLabelOf(opt.id) ?: "Champion II"} • ${opt.cost}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
                         else -> {
                           Icon(imageVector = if (canAfford) Icons.Rounded.MonetizationOn else Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(14.dp))
                           Spacer(modifier = Modifier.width(4.dp))
@@ -1128,7 +1093,10 @@ fun TokenCustomizationScreen(
               val equipped = stats.equippedDiceTheme == opt.id
               val previewing = previewDiceId == opt.id
               val rankProg = if (!owned) opt.rankRewardId?.let { rankProgressById[it] } else null
-              val canAfford = stats.isBackendEconomySynced && stats.coins >= opt.cost
+              val minTrophies = CoinEconomyCatalog.requiredTrophiesOf(opt.id)
+              val minWins = CoinEconomyCatalog.requiredWinsOf(opt.id)
+              val rankGateLocked = !owned && rankProg == null && (stats.leagueTrophies < minTrophies || stats.quickOnlineWins < minWins)
+              val canAfford = stats.isBackendEconomySynced && stats.coins >= opt.cost && !rankGateLocked
 
               Surface(
                 modifier = Modifier
@@ -1248,6 +1216,11 @@ fun TokenCustomizationScreen(
                           )
                         }
                         !stats.isBackendEconomySynced -> Text("Sign in", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        rankGateLocked -> {
+                          Icon(imageVector = Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(14.dp))
+                          Spacer(modifier = Modifier.width(4.dp))
+                          Text("${CoinEconomyCatalog.requiredRankLabelOf(opt.id) ?: "Champion II"} • ${opt.cost}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
                         else -> {
                           Icon(imageVector = if (canAfford) Icons.Rounded.MonetizationOn else Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(14.dp))
                           Spacer(modifier = Modifier.width(4.dp))

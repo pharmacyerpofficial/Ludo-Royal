@@ -492,6 +492,16 @@ internal fun DrawScope.drawBoardThemeTexture(
         style = Stroke(width = (boardSize * 0.006f).coerceAtLeast(1.5f)),
       )
     }
+    "board_chess" -> {
+      // Alternating black & white tiles are drawn exclusively on neutral outer track cells
+      // inside LudoBoardCanvas so yards, start squares, color columns, and center home stay clear.
+      drawRect(
+        color = Color(0xFFF59E0B).copy(alpha = 0.55f),
+        topLeft = Offset(3f, 3f),
+        size = Size(boardSize - 6f, boardSize - 6f),
+        style = Stroke(width = (boardSize * 0.0065f).coerceAtLeast(1.8f)),
+      )
+    }
   }
 }
 
@@ -524,6 +534,52 @@ internal fun DrawScope.drawBoardThemeMiniPreview(themeId: String) {
 
   // Cross track grid lines
   val unit = innerSize / 9f
+  if (themeId == "board_chess") {
+    // Draw alternating black & white tiles ONLY on the neutral outer track squares
+    // (excluding the 4 corner home yards, 4 start cells, 4 colored home columns, and center goal).
+    for (r in 0 until 9) {
+      for (c in 0 until 9) {
+        val inCrossArm = (r in 3..5) || (c in 3..5)
+        val inCenterHome = (r in 3..5) && (c in 3..5)
+        val inHomeColumn = (r == 4 && c in 1..2) || (r == 4 && c in 6..7) ||
+          (c == 4 && r in 1..2) || (c == 4 && r in 6..7)
+        val isStart = (r == 3 && c == 1) || (r == 1 && c == 5) ||
+          (r == 5 && c == 7) || (r == 7 && c == 3)
+        if (inCrossArm && !inCenterHome && !inHomeColumn && !isStart) {
+          val isDark = (r + c) % 2 == 1
+          drawRect(
+            color = if (isDark) Color(0xFF181C26) else Color.White,
+            topLeft = Offset(inset + c * unit, inset + r * unit),
+            size = Size(unit, unit),
+          )
+        } else if (inHomeColumn) {
+          val colColor = when {
+            r == 4 && c < 4 -> PlayerColor.RED.palette().primary
+            c == 4 && r < 4 -> PlayerColor.GREEN.palette().primary
+            r == 4 && c > 4 -> PlayerColor.YELLOW.palette().primary
+            else -> PlayerColor.BLUE.palette().primary
+          }
+          drawRect(
+            color = colColor,
+            topLeft = Offset(inset + c * unit, inset + r * unit),
+            size = Size(unit, unit),
+          )
+        } else if (isStart) {
+          val startColor = when {
+            r == 3 && c == 1 -> PlayerColor.RED.palette().primary
+            r == 1 && c == 5 -> PlayerColor.GREEN.palette().primary
+            r == 5 && c == 7 -> PlayerColor.YELLOW.palette().primary
+            else -> PlayerColor.BLUE.palette().primary
+          }
+          drawRect(
+            color = startColor,
+            topLeft = Offset(inset + c * unit, inset + r * unit),
+            size = Size(unit, unit),
+          )
+        }
+      }
+    }
+  }
   for (i in 0..9) {
     val p = inset + i * unit
     drawLine(
@@ -608,6 +664,14 @@ internal fun DrawScope.drawBoardThemeMiniPreview(themeId: String) {
       drawCircle(
         color = Color(0xFFFFD54F).copy(alpha = 0.92f),
         radius = unit * 0.68f,
+        center = mid,
+        style = Stroke(width = w * 0.036f),
+      )
+    }
+    "board_chess" -> {
+      drawCircle(
+        color = Color(0xFFF59E0B),
+        radius = unit * 0.72f,
         center = mid,
         style = Stroke(width = w * 0.036f),
       )

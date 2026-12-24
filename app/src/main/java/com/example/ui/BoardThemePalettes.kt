@@ -131,6 +131,15 @@ internal fun boardThemePalette(themeId: String): BoardThemePalette = when (theme
     frameBg = Color(0xFFD94A88),
     frameBorder = Color(0xFFFFD6E8),
   )
+  "board_chess" -> BoardThemePalette(
+    paper = Color(0xFFFFFFFF),
+    gridLine = Color(0xFF1F2937),
+    starTint = Color(0xFFE5E7EB),
+    starIcon = Color(0xFFB45309),
+    hexBackdrop = Color(0xFFF3F4F6),
+    frameBg = Color(0xFF111827),
+    frameBorder = Color(0xFFF59E0B),
+  )
   "board_emerald" -> BoardThemePalette(
     paper = Color(0xFF154B37),
     gridLine = Color(0xFF81C784),
@@ -318,6 +327,7 @@ internal fun boardThemeArenaColors(themeId: String): Pair<Color, Color> = when (
   "board_futuristic_neon" -> Color(0xFF142A7A) to Color(0xFF381478)
   "board_royal_marble" -> Color(0xFF3E2257) to Color(0xFF1F1633)
   "board_candy" -> Color(0xFF7D2266) to Color(0xFF146E6A)
+  "board_chess" -> Color(0xFF1F2937) to Color(0xFF0F172A)
   "board_emerald" -> Color(0xFF0C6847) to Color(0xFF1D4886)
   "board_crimson" -> Color(0xFF6E1128) to Color(0xFF2E0B1A)
   "board_ocean" -> Color(0xFF0E4D7A) to Color(0xFF0B2547)

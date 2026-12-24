@@ -55,6 +55,10 @@ class CoinEconomyRepository(
     val userPath = "users/${auth.currentUser?.uid ?: "guest"}"
     return try {
       val uid = requireUserId()
+      val isStarterFree = itemId in CoinEconomyCatalog.STARTER_FREE_ITEMS
+      if (!isStarterFree && backendApi.isConfigured()) {
+        return backendApi.purchaseShopItem(itemId)
+      }
       val userRef = db.collection("users").document(uid)
       val equipField = equipFieldForCategory(category)
       val avatarIndexForItem = if (category == ShopCategory.AVATAR) {
@@ -107,6 +111,8 @@ class CoinEconomyRepository(
           )
         }
 
+        val requiredTrophies = CoinEconomyCatalog.requiredTrophiesOf(itemId)
+        val requiredWins = CoinEconomyCatalog.requiredWinsOf(itemId)
         val serverCost = CoinEconomyCatalog.PAID_SHOP_COSTS[itemId]
           ?: if (CoinEconomyCatalog.isRankExclusive(itemId)) {
             val rankSpec = AchievementsCatalog.rankSpecForItem(itemId)
@@ -116,6 +122,18 @@ class CoinEconomyRepository(
           } else {
             throw IllegalStateException("This item cannot be purchased with Coins. Unlock it via Online Daily Quests.")
           }
+        if (requiredTrophies > 0 || requiredWins > 0) {
+          val lbSnap = tx.get(db.collection("leaderboard").document(uid))
+          val playerTrophies = ((lbSnap.get("trophies") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+          val playerWins = ((lbSnap.get("wins") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+          if (requiredTrophies > 0 && playerTrophies < requiredTrophies) {
+            val rankLabel = CoinEconomyCatalog.requiredRankLabelOf(itemId) ?: "Champion II"
+            throw IllegalStateException("Requires $rankLabel ($requiredTrophies+ Trophies). Current: $playerTrophies Trophies.")
+          }
+          if (requiredWins > 0 && playerWins < requiredWins) {
+            throw IllegalStateException("Requires $requiredWins Online Wins milestone. Current: $playerWins Wins.")
+          }
+        }
         if (currentCoins < serverCost) {
           throw IllegalStateException("Need $serverCost Coins (you have $currentCoins). Win Random Match or Coin Cup games online!")
         }
@@ -124,6 +142,19 @@ class CoinEconomyRepository(
         val ledgerRef = userRef.collection("coin_ledger").document(txId)
         val afterCoins = currentCoins - serverCost
         val nextUnlocked = (unlocked + itemId).distinct()
+        val existingPurchased = (snap.get("purchasedItems") as? List<*>)
+          ?.mapNotNull { it as? Map<*, *> }
+          ?.filter { (it["itemId"] as? String) != itemId }
+          ?: emptyList()
+        val purchaseRecord = mapOf(
+          "itemId" to itemId,
+          "title" to itemId,
+          "category" to category.name,
+          "priceCoins" to serverCost,
+          "txId" to txId,
+          "purchasedAtMs" to System.currentTimeMillis(),
+        )
+        val nextPurchased = existingPurchased + purchaseRecord
 
         tx.set(
           ledgerRef,
@@ -149,6 +180,7 @@ class CoinEconomyRepository(
           mapOf(
             "coins" to afterCoins,
             "unlockedItems" to nextUnlocked,
+            "purchasedItems" to nextPurchased,
             equipField to (avatarIndexForItem ?: itemId),
             "lastLedgerTxId" to txId,
             "updatedAt" to FieldValue.serverTimestamp(),
