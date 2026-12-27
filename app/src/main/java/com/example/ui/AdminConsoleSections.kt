@@ -1125,8 +1125,8 @@ fun AdminLiveOpsSection(
 
         OutlinedTextField(
           value = bannerTitle,
-          onValueChange = { bannerTitle = it.take(80) },
-          label = { Text("Banner Title") },
+          onValueChange = { bannerTitle = it.take(64) },
+          label = { Text("Banner Title (max 64)") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("admin_banner_title_input"),
         )
@@ -1136,33 +1136,58 @@ fun AdminLiveOpsSection(
           label = { Text("Banner Message") },
           modifier = Modifier.fillMaxWidth().testTag("admin_banner_message_input"),
         )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedTextField(
-            value = bannerCtaLabel,
-            onValueChange = { bannerCtaLabel = it.take(32) },
-            label = { Text("Button Label (opt)") },
-            singleLine = true,
-            modifier = Modifier.weight(1f),
-          )
-          OutlinedTextField(
-            value = bannerCtaTarget,
-            onValueChange = { bannerCtaTarget = it.take(24) },
-            label = { Text("Target (none/online/shop)") },
-            singleLine = true,
-            modifier = Modifier.weight(1f),
-          )
+        OutlinedTextField(
+          value = bannerCtaLabel,
+          onValueChange = { bannerCtaLabel = it.take(28) },
+          label = { Text("Button Label (opt, max 28)") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+          text = "Button Action Target",
+          style = MaterialTheme.typography.labelSmall,
+          color = ArenaTextSecondary,
+        )
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          listOf(
+            "none" to "None",
+            "online_lobby" to "Online Lobby",
+            "shop" to "Shop",
+            "tournaments" to "Tournaments",
+          ).forEach { (key, label) ->
+            FilterChip(
+              selected = bannerCtaTarget == key,
+              onClick = { bannerCtaTarget = key },
+              label = { Text(label) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = GoldAccent,
+                selectedLabelColor = Color(0xFF231900),
+              ),
+            )
+          }
         }
 
         Button(
           onClick = {
+            val safeTarget = when (bannerCtaTarget.trim().lowercase()) {
+              "online", "online_lobby" -> "online_lobby"
+              "shop" -> "shop"
+              "tournaments" -> "tournaments"
+              else -> "none"
+            }
             onSaveBanner(
               LiveOpsBannerConfig(
                 enabled = bannerEnabled,
-                title = bannerTitle.trim(),
-                message = bannerMessage.trim(),
+                title = bannerTitle.trim().take(64),
+                message = bannerMessage.trim().take(240),
                 severity = bannerSeverity,
-                ctaLabel = bannerCtaLabel.trim(),
-                ctaTarget = bannerCtaTarget.trim().ifBlank { "none" },
+                ctaLabel = bannerCtaLabel.trim().take(28),
+                ctaTarget = safeTarget,
               ),
             )
           },

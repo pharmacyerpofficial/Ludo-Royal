@@ -701,17 +701,37 @@ async function hardDeleteUserRecords(db, authAdmin, targetUid) {
     try {
       const clubRef = db.collection("clubs").doc(clubId);
       const memberRef = clubRef.collection("members").doc(cleanTarget);
+      const leavingSnap = await memberRef.get();
+      const leavingTrophies = leavingSnap.exists ? Math.max(0, Number((leavingSnap.data() || {}).trophies || 0)) : 0;
       await memberRef.delete();
       const clubSnap = await clubRef.get();
       if (clubSnap.exists) {
         const clubData = clubSnap.data() || {};
-        const nextCount = Math.max(0, Number(clubData.memberCount || 1) - 1);
-        if (nextCount <= 0) {
+        const prevMemberUids = Array.isArray(clubData.memberUids) ? clubData.memberUids : [];
+        const nextMemberUids = prevMemberUids.filter((m) => m !== cleanTarget);
+        const remainingMembersSnap = await clubRef.collection("members").get();
+        const remainingMembers = ((remainingMembersSnap && remainingMembersSnap.docs) || [])
+          .filter((d) => d.id !== cleanTarget)
+          .map((d) => ({ uid: d.id, ...(d.data() || {}) }))
+          .sort((a, b) => Number(b.trophies || 0) - Number(a.trophies || 0));
+        if (nextMemberUids.length === 0 || (prevMemberUids.length === 0 && remainingMembers.length === 0)) {
           await deleteCollectionDocsInBatches(clubRef.collection("members"));
           await deleteCollectionDocsInBatches(clubRef.collection("messages"));
           await clubRef.delete();
         } else {
-          await clubRef.update({ memberCount: nextCount });
+          const updatePayload = {
+            memberUids: nextMemberUids,
+            memberCount: prevMemberUids.length > 0 ? nextMemberUids.length : remainingMembers.length,
+            totalTrophies: Math.max(0, Number(clubData.totalTrophies || 0) - leavingTrophies),
+          };
+          if (clubData.leaderUid === cleanTarget && remainingMembers.length > 0) {
+            const successor = remainingMembers[0];
+            updatePayload.leaderUid = successor.uid;
+            updatePayload.leaderName = String(successor.displayName || "Leader").slice(0, 24);
+            await clubRef.collection("members").doc(successor.uid).update({ role: "LEADER" }).catch(() => {});
+            await db.collection("users").doc(successor.uid).update({ clubRole: "LEADER" }).catch(() => {});
+          }
+          await clubRef.update(updatePayload);
         }
       }
     } catch (_) {

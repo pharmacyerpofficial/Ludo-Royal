@@ -596,10 +596,27 @@ class OnlineTournamentRepository(
       }
     }
 
+    val deterministicCode = "TM${tourney.tourneyId.take(7)}$matchId".uppercase().take(16)
     val roomCodeCandidate = if (staleClosedCode.isBlank()) {
-      "TM${tourney.tourneyId.take(7)}$matchId".uppercase().take(16)
+      deterministicCode
     } else {
       "TM${tourney.tourneyId.take(5)}$matchId${Random.nextInt(10, 99)}".uppercase().take(16)
+    }
+
+    // Check deterministic room code first so opponents converge on the same pod even without
+    // client-side write permission on online_tournaments/{id}.matches.
+    if (match.roomCode.isBlank()) {
+      val detSnap = runCatching {
+        db.collection("online_rooms").document(deterministicCode).get().await()
+      }.getOrNull()
+      val detRoom = detSnap?.let { OnlineMatchRepository.parseRoomStatic(it) }
+      when (detRoom?.status) {
+        "waiting", "playing" -> return onlineRepo.joinRoom(deterministicCode, playerName, avatarId, tokenStyle)
+        "finished" -> {
+          syncMatchResultFromRoom(tourney.tourneyId, matchId)
+          return Result.failure(IllegalStateException("Match finished — bracket updated."))
+        }
+      }
     }
 
     val createRes = onlineRepo.createTournamentDuelRoom(
@@ -615,28 +632,6 @@ class OnlineTournamentRepository(
     )
     val room = createRes.getOrElse {
       return onlineRepo.joinRoom(roomCodeCandidate, playerName, avatarId, tokenStyle)
-    }
-
-    val tourneyRef = db.collection("online_tournaments").document(tourney.tourneyId)
-    runCatching {
-      db.runTransaction { tx ->
-        val snap = tx.get(tourneyRef)
-        val current = parseTournament(snap) ?: return@runTransaction
-        if (current.status != "playing") return@runTransaction
-        val latestMatch = current.matches.firstOrNull { it.matchId == matchId } ?: return@runTransaction
-        if (latestMatch.winnerUid.isNotBlank()) return@runTransaction
-        if (latestMatch.roomCode.isNotBlank() && latestMatch.roomCode != staleClosedCode) return@runTransaction
-        val updatedMatches = current.matches.map {
-          if (it.matchId == matchId) it.copy(roomCode = room.roomCode) else it
-        }
-        tx.update(
-          tourneyRef,
-          mapOf(
-            "matches" to updatedMatches.map(::encodeMatch),
-            "updatedAt" to FieldValue.serverTimestamp(),
-          ),
-        )
-      }.await()
     }
 
     return Result.success(room)

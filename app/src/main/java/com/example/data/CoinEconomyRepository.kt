@@ -146,9 +146,18 @@ class CoinEconomyRepository(
           ?.mapNotNull { it as? Map<*, *> }
           ?.filter { (it["itemId"] as? String) != itemId }
           ?: emptyList()
+        val readableTitle = itemId
+          .removePrefix("token_")
+          .removePrefix("board_")
+          .removePrefix("dice_")
+          .removePrefix("avatar_")
+          .split('_')
+          .filter { it.isNotBlank() }
+          .joinToString(" ") { part -> part.replaceFirstChar { it.uppercase() } }
+          .ifBlank { itemId }
         val purchaseRecord = mapOf(
           "itemId" to itemId,
-          "title" to itemId,
+          "title" to readableTitle,
           "category" to category.name,
           "priceCoins" to serverCost,
           "txId" to txId,

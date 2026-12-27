@@ -746,7 +746,12 @@ class OnlineMatchRepository(
       if (backendApi.isConfigured()) {
         if (hostTokenStyle != null) {
           runCatching {
-            docRef.update("members", finalizedMembers.map(::encodeMember)).await()
+            docRef.update(
+              mapOf(
+                "members" to finalizedMembers.map(::encodeMember),
+                "updatedAt" to FieldValue.serverTimestamp(),
+              ),
+            ).await()
           }
         }
         backendApi.startMatch(room.roomCode, backfillBots = backfillBots).getOrThrow()

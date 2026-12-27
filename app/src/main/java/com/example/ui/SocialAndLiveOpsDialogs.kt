@@ -243,8 +243,8 @@ fun PlayerInboxDialog(
           items.forEach { item ->
             val accent = when (item.category.lowercase()) {
               "reward" -> GoldAccent
-              "alert" -> RedPalette.highlight
-              "season" -> MintSuccess
+              "alert", "maintenance" -> RedPalette.highlight
+              "season", "event" -> MintSuccess
               else -> BluePalette.highlight
             }
             Surface(

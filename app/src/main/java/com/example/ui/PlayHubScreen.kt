@@ -985,8 +985,9 @@ fun PlayHubScreen(
                       onClaimRankReward = onClaimRankReward,
                       onBannerCtaClick = { target ->
                         when (target.lowercase()) {
-                          "online" -> if (isOnline) onOpenOnline()
+                          "online", "online_lobby" -> if (isOnline) onOpenOnline()
                           "shop" -> onSelectTab(HubTab.SHOP)
+                          "tournaments" -> if (isOnline) onOpenTournament()
                           "inbox" -> if (showOnlineTopActions && modalGuard.canOpen()) showInboxDialog = true
                           else -> Unit
                         }
@@ -1269,10 +1270,25 @@ fun PlayHubScreen(
         ShopCategory.AVATAR -> com.example.data.CoinEconomyCatalog.avatarIdForShopItem(activePreview.id) == stats.avatarId
       }
       val pRankProg = if (!pOwned) activePreview.rankRewardId?.let { id -> stats.rankRewardProgressList.firstOrNull { it.spec.id == id } } else null
+      val pIsRankExclusive = activePreview.rankRewardId != null
+      val pMinTrophies = com.example.data.CoinEconomyCatalog.requiredTrophiesOf(activePreview.id)
+      val pMinWins = com.example.data.CoinEconomyCatalog.requiredWinsOf(activePreview.id)
+      val pMeetsMilestoneGate = pOwned || pIsRankExclusive || (stats.leagueTrophies >= pMinTrophies && stats.quickOnlineWins >= pMinWins)
+      val pMilestoneLockLabel = if (!pOwned && !pIsRankExclusive && !pMeetsMilestoneGate) {
+        when {
+          stats.leagueTrophies < pMinTrophies ->
+            "Requires ${com.example.data.CoinEconomyCatalog.requiredRankLabelOf(activePreview.id) ?: "higher rank"} ($pMinTrophies+)"
+          stats.quickOnlineWins < pMinWins ->
+            "Requires $pMinWins Online Wins (${stats.quickOnlineWins}/$pMinWins)"
+          else -> activePreview.rankRequirementLabel
+        }
+      } else {
+        null
+      }
       val pCanAfford = when {
         activePreview.questRewardHint != null -> pOwned
         pRankProg != null -> pRankProg.canClaim
-        else -> stats.isBackendEconomySynced && stats.coins >= activePreview.cost
+        else -> pMeetsMilestoneGate && stats.isBackendEconomySynced && stats.coins >= activePreview.cost
       }
       CosmeticPreviewDialog(
         visible = true,
@@ -1287,6 +1303,8 @@ fun PlayHubScreen(
           badgeLabel = activePreview.badgeLabel,
           questRewardHint = activePreview.questRewardHint,
           rankRequirementLabel = activePreview.rankRequirementLabel,
+          isRankExclusive = pIsRankExclusive,
+          milestoneLockLabel = pMilestoneLockLabel,
           avatarIcon = activePreview.avatarIcon,
         ),
         owned = pOwned,

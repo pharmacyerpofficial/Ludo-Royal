@@ -383,7 +383,11 @@ class SocialRepository(
       membersSnap.documents.mapNotNull { doc ->
         val d = doc.data ?: return@mapNotNull null
         val memberUid = (d["uid"] as? String).orEmpty().ifBlank { doc.id }
-        val mUserSnap = runCatching { db.collection("users").document(memberUid).get().await() }.getOrNull()
+        val mUserSnap = if (memberUid == uid) {
+          runCatching { db.collection("users").document(memberUid).get().await() }.getOrNull()
+        } else {
+          null
+        }
         val mLbSnap = runCatching { db.collection("leaderboard").document(memberUid).get().await() }.getOrNull()
         val onlineNow = mUserSnap?.getBoolean("onlineNow") == true
         val lastActiveMs = mUserSnap?.getTimestamp("lastActiveAt")?.toDate()?.time ?: 0L

@@ -72,6 +72,8 @@ data class CosmeticPreviewItem(
   val badgeLabel: String? = null,
   val questRewardHint: String? = null,
   val rankRequirementLabel: String? = null,
+  val isRankExclusive: Boolean = false,
+  val milestoneLockLabel: String? = null,
   val avatarIcon: ImageVector? = null,
 )
 
@@ -375,8 +377,9 @@ fun CosmeticPreviewDialog(
     },
     confirmButton = {
       val isQuestLocked = !owned && item.questRewardHint != null
-      val isRankLocked = !owned && item.rankRequirementLabel != null
-      val actionEnabled = !equipped && (owned || canAfford || isQuestLocked || isRankLocked)
+      val isRankExclusiveLocked = !owned && item.isRankExclusive && item.rankRequirementLabel != null
+      val isMilestoneLocked = !owned && !item.isRankExclusive && !item.milestoneLockLabel.isNullOrBlank()
+      val actionEnabled = !equipped && (owned || (canAfford && !isMilestoneLocked) || isQuestLocked || isRankExclusiveLocked)
       Button(
         onClick = {
           onPrimaryAction()
@@ -403,8 +406,12 @@ fun CosmeticPreviewDialog(
           }
           owned -> Text("Equip Now", fontWeight = FontWeight.Bold)
           isQuestLocked -> Text(item.questRewardHint.orEmpty(), fontWeight = FontWeight.Bold)
-          isRankLocked -> Text(
+          isRankExclusiveLocked -> Text(
             text = if (rankReadyToClaim) "Claim Rank Reward" else item.rankRequirementLabel.orEmpty(),
+            fontWeight = FontWeight.Bold,
+          )
+          isMilestoneLocked -> Text(
+            text = item.milestoneLockLabel.orEmpty(),
             fontWeight = FontWeight.Bold,
           )
           requiresSignIn -> Text("Sign in to Unlock", fontWeight = FontWeight.Bold)

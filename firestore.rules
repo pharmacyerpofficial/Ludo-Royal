@@ -1054,6 +1054,7 @@ service cloud.firestore {
              optStr(incoming(), 'equippedBadgeId') == '' &&
              optList(incoming(), 'unlockedItems').size() == 0 &&
              optList(incoming(), 'unlockedBadges').size() == 0 &&
+             optList(incoming(), 'purchasedItems').size() == 0 &&
              incoming().diff(existing()).affectedKeys().hasOnly([
                'accountStatus',
                'displayName',
@@ -1072,6 +1073,7 @@ service cloud.firestore {
                'equippedBadgeId',
                'unlockedItems',
                'unlockedBadges',
+               'purchasedItems',
                'updatedAt'
              ]);
     }
